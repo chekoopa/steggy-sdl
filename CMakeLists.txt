@@ -45,8 +45,15 @@ FetchContent_Declare(tinyxml2
 )
 FetchContent_MakeAvailable(tinyxml2)
 
+add_library(sexy_desc_parser STATIC
+    third_party/sexyappframework/DescParser.cpp
+    third_party/sexyappframework/DataElement.cpp)
+target_compile_features(sexy_desc_parser PUBLIC cxx_std_17)
+target_include_directories(sexy_desc_parser PUBLIC third_party/sexyappframework)
+target_link_libraries(sexy_desc_parser PUBLIC SDL2::SDL2)
+
 add_library(text_resources STATIC src/bitmap_font.cpp src/properties.cpp src/text_renderer.cpp)
-target_link_libraries(text_resources PUBLIC image_loader PRIVATE tinyxml2::tinyxml2)
+target_link_libraries(text_resources PUBLIC image_loader PRIVATE tinyxml2::tinyxml2 sexy_desc_parser)
 
 add_executable(dynomite-sdl src/main.cpp)
 target_compile_features(dynomite-sdl PRIVATE cxx_std_17)
@@ -57,10 +64,12 @@ if(MSVC)
     target_compile_options(dynomite-sdl PRIVATE /W4 /permissive-)
     target_compile_options(image_loader PRIVATE /W4 /permissive-)
     target_compile_options(text_resources PRIVATE /W4 /permissive-)
+    target_compile_options(sexy_desc_parser PRIVATE /W4 /permissive-)
 else()
     target_compile_options(dynomite-sdl PRIVATE -Wall -Wextra -Wpedantic)
     target_compile_options(image_loader PRIVATE -Wall -Wextra -Wpedantic)
     target_compile_options(text_resources PRIVATE -Wall -Wextra -Wpedantic)
+    target_compile_options(sexy_desc_parser PRIVATE -Wall -Wextra -Wpedantic)
 endif()
 
 include(CTest)
@@ -74,14 +83,16 @@ if(BUILD_TESTING)
     set_tests_properties(image-loader PROPERTIES TIMEOUT 15)
     add_executable(text-resources-test tests/text_resources_test.cpp)
     target_compile_definitions(text-resources-test PRIVATE SDL_MAIN_HANDLED)
-    target_link_libraries(text-resources-test PRIVATE text_resources)
+    target_link_libraries(text-resources-test PRIVATE text_resources sexy_desc_parser)
     add_test(NAME text-resources COMMAND text-resources-test
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures" "${CMAKE_CURRENT_BINARY_DIR}")
     set_tests_properties(text-resources PROPERTIES TIMEOUT 15)
 endif()
 
 set(deploymentFiles "${CMAKE_CURRENT_SOURCE_DIR}/third_party/stb_image.LICENSE.txt"
-    "${tinyxml2_SOURCE_DIR}/LICENSE.txt")
+    "${tinyxml2_SOURCE_DIR}/LICENSE.txt"
+    "${CMAKE_CURRENT_SOURCE_DIR}/third_party/sexyappframework/PopCap-Framework-LICENSE.txt"
+    "${CMAKE_CURRENT_SOURCE_DIR}/third_party/sexyappframework/SexyAppFramework-NOTICE.txt")
 if(WIN32 AND MINGW)
     get_filename_component(compilerDirectory "${CMAKE_CXX_COMPILER}" DIRECTORY)
     foreach(runtimeName IN ITEMS libgcc_s_seh-1.dll libstdc++-6.dll libwinpthread-1.dll)

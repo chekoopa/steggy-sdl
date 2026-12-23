@@ -1,8 +1,9 @@
 #include "bitmap_font.h"
+#include <DescParser.h>
 
 #include <algorithm>
 #include <charconv>
-#include <cctype>
+#include <memory>
 #include <limits>
 #include <stdexcept>
 #include <utility>
@@ -32,124 +33,72 @@ struct Command {
     int line = 1;
 };
 
-class DescriptorParser {
+class DescriptorParser final : public Sexy::DescParser {
 public:
-    explicit DescriptorParser(std::string source) : source_(std::move(source))
+    DescriptorParser(std::string_view source, const std::string& descriptor)
     {
-        if (source_.compare(0, 3, "\xef\xbb\xbf") == 0) {
-            position_ = 3;
+        if (source.substr(0, 3) == "\xef\xbb\xbf") {
+            source.remove_prefix(3);
+        }
+        if (source.empty()) {
+            return;
+        }
+        if (source.size() > static_cast<std::size_t>(std::numeric_limits<int>::max())) {
+            throw std::runtime_error("Font descriptor exceeds the SDL memory stream limit");
+        }
+        std::unique_ptr<SDL_RWops, decltype(&SDL_RWclose)> stream(
+            SDL_RWFromConstMem(source.data(), static_cast<int>(source.size())), SDL_RWclose);
+        if (!stream) {
+            throw std::runtime_error(std::string("Could not open font descriptor stream: ") + SDL_GetError());
+        }
+        if (!LoadDescriptor(stream.get())) {
+            throw std::runtime_error(descriptor + ": line " + std::to_string(errorLine_) + ": " + mError);
         }
     }
 
-    std::optional<Command> next()
-    {
-        skipSpace();
-        if (position_ == source_.size()) {
-            return std::nullopt;
-        }
-        Command command;
-        command.line = line_;
-        const auto name = value();
-        if (name.list || name.quoted || name.atom.empty()) {
-            fail("Expected a command name");
-        }
-        command.name = lower(name.atom);
-        skipSpace();
-        while (position_ < source_.size() && source_[position_] != ';') {
-            command.arguments.push_back(value());
-            skipSpace();
-        }
-        if (position_ == source_.size()) {
-            fail("Missing command terminator ';'");
-        }
-        ++position_;
-        return command;
-    }
+    std::vector<Command> commands;
 
 private:
-    [[noreturn]] void fail(const char* message) const
+    bool Error(const std::string& message) override
     {
-        throw std::runtime_error("line " + std::to_string(line_) + ": " + message);
+        errorLine_ = mCurrentLineNum;
+        return Sexy::DescParser::Error(message);
     }
 
-    void skipSpace()
+    Value convert(const Sexy::DataElement& element)
     {
-        while (position_ < source_.size()) {
-            const char character = source_[position_];
-            if (character == '#') {
-                while (position_ < source_.size() && source_[position_] != '\n') {
-                    ++position_;
-                }
-            } else if (std::isspace(static_cast<unsigned char>(character)) || character == ',') {
-                line_ += character == '\n';
-                ++position_;
-            } else {
-                break;
-            }
-        }
-    }
-
-    Value value()
-    {
-        skipSpace();
-        if (position_ == source_.size()) {
-            fail("Unexpected end of descriptor");
-        }
-        Value result;
-        const char first = source_[position_++];
-        if (first == '(') {
-            result.list = true;
-            skipSpace();
-            while (position_ < source_.size() && source_[position_] != ')') {
-                result.items.push_back(value());
-                skipSpace();
-            }
-            if (position_ == source_.size()) {
-                fail("Unterminated list");
-            }
-            ++position_;
-        } else if (first == '\'' || first == '"') {
-            result.quoted = true;
-            bool closed = false;
-            while (position_ < source_.size()) {
-                char character = source_[position_++];
-                if (character == first) {
-                    closed = true;
-                    break;
-                }
-                if (character == '\\') {
-                    if (position_ == source_.size()) {
-                        fail("Unterminated escape");
-                    }
-                    character = source_[position_++];
-                }
-                line_ += character == '\n';
-                result.atom += character;
-            }
-            if (!closed) {
-                fail("Unterminated quoted value");
+        Value value;
+        value.list = element.mIsList;
+        if (value.list) {
+            const auto& list = static_cast<const Sexy::ListDataElement&>(element);
+            for (const auto* item : list.mElementVector) {
+                value.items.push_back(convert(*item));
             }
         } else {
-            if (first == ')' || first == ';') {
-                fail("Unexpected delimiter");
-            }
-            result.atom += first;
-            while (position_ < source_.size()) {
-                const char character = source_[position_];
-                if (std::isspace(static_cast<unsigned char>(character)) || character == ',' ||
-                    character == '(' || character == ')' || character == ';') {
-                    break;
-                }
-                result.atom += character;
-                ++position_;
-            }
+            const auto& raw = static_cast<const Sexy::SingleDataElement&>(element).mString;
+            value.quoted = !raw.empty() && (raw.front() == '\'' || raw.front() == '"');
+            value.atom = value.quoted ? Unquote(raw) : raw;
         }
-        return result;
+        return value;
     }
 
-    std::string source_;
-    std::size_t position_ = 0;
-    int line_ = 1;
+    bool HandleCommand(const Sexy::ListDataElement& parameters) override
+    {
+        const auto name = convert(*parameters.mElementVector.front());
+        if (name.quoted || name.atom.empty()) {
+            return Error("Expected a command name");
+        }
+        Command command;
+        command.name = lower(name.atom);
+        command.line = mCurrentLineNum;
+        for (std::size_t index = 1; index < parameters.mElementVector.size(); ++index) {
+            command.arguments.push_back(convert(*parameters.mElementVector[index]));
+        }
+        commands.push_back(std::move(command));
+        return true;
+    }
+
+    int errorLine_ = 1;
 };
 
 const std::string& atom(const Value& value)
@@ -244,14 +193,14 @@ BitmapFont BitmapFont::load(const ImageLoader& resources, const std::string& des
     std::string normalized = descriptor;
     std::replace(normalized.begin(), normalized.end(), '\\', '/');
     const auto directory = std::filesystem::u8path(normalized).parent_path();
-    DescriptorParser parser(resources.readText(descriptor));
+    DescriptorParser parser(resources.readText(descriptor), descriptor);
     std::map<std::string, Value> definitions;
     int commandLine = 1;
     try {
-        while (auto command = parser.next()) {
-            commandLine = command->line;
-            auto& args = command->arguments;
-            const auto& name = command->name;
+        for (auto& command : parser.commands) {
+            commandLine = command.line;
+            auto& args = command.arguments;
+            const auto& name = command.name;
             if (name == "define") {
                 expectCount(args.size(), 2);
                 definitions.insert_or_assign(lower(atom(args[0])), resolve(args[1], definitions));

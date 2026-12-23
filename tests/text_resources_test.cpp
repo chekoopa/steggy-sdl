@@ -1,8 +1,10 @@
 #include "bitmap_font.h"
 #include "properties.h"
 #include "text_renderer.h"
+#include <DescParser.h>
 
 #include <chrono>
+#include <cstring>
 #include <fstream>
 #include <iostream>
 #include <memory>
@@ -52,6 +54,109 @@ void writeText(const std::filesystem::path& path, const std::string& text)
     std::ofstream output(path, std::ios::binary);
     output << text;
     expect(bool(output), "Could not write font descriptor fixture");
+}
+
+class ParserProbe final : public Sexy::DescParser {
+public:
+    std::vector<int> lines;
+
+private:
+    bool HandleCommand(const Sexy::ListDataElement&) override
+    {
+        lines.push_back(mCurrentLineNum);
+        return true;
+    }
+};
+
+class CountedElement final : public Sexy::DataElement {
+public:
+    explicit CountedElement(bool failCopy) : failCopy_(failCopy) { ++live; }
+    ~CountedElement() override { --live; }
+    Sexy::DataElement* Duplicate() override
+    {
+        if (failCopy_) {
+            throw std::runtime_error("injected clone failure");
+        }
+        return new CountedElement(false);
+    }
+    inline static int live = 0;
+
+private:
+    bool failCopy_;
+};
+
+void testDescriptorParser()
+{
+    {
+        Sexy::ListDataElement source;
+        source.mElementVector.push_back(new CountedElement(false));
+        source.mElementVector.push_back(new CountedElement(true));
+        Sexy::ListDataElement target;
+        target.mElementVector.push_back(new Sexy::SingleDataElement("saved"));
+        auto* original = target.mElementVector.front();
+        target = target;
+        expect(target.mElementVector.front() == original, "AST self-assignment changed the list");
+        expectFailure([&] { target = source; }, "injected clone failure");
+        expect(target.mElementVector.size() == 1 && target.mElementVector.front() == original,
+            "Failed AST copy changed the destination");
+        expect(CountedElement::live == 2, "Failed AST copy leaked a cloned node");
+    }
+    expect(CountedElement::live == 0, "AST list destruction leaked nodes");
+
+    struct FaultingInput {
+        std::string bytes = "Command argument";
+        std::size_t position = 0;
+        bool closed = false;
+    } input;
+    std::unique_ptr<SDL_RWops, decltype(&SDL_RWclose)> stream(SDL_AllocRW(), SDL_RWclose);
+    expect(bool(stream), SDL_GetError());
+    stream->type = SDL_RWOPS_UNKNOWN;
+    stream->hidden.unknown.data1 = &input;
+    stream->read = [](SDL_RWops* context, void* output, std::size_t size, std::size_t count) -> std::size_t {
+        auto& state = *static_cast<FaultingInput*>(context->hidden.unknown.data1);
+        if (state.position == state.bytes.size()) {
+            SDL_SetError("injected stream failure");
+            return 0;
+        }
+        if (size == 0) {
+            return 0;
+        }
+        count = std::min(count, (state.bytes.size() - state.position) / size);
+        std::memcpy(output, state.bytes.data() + state.position, count * size);
+        state.position += count * size;
+        return count;
+    };
+    stream->close = [](SDL_RWops* context) -> int {
+        static_cast<FaultingInput*>(context->hidden.unknown.data1)->closed = true;
+        SDL_FreeRW(context);
+        return 0;
+    };
+    ParserProbe parser;
+    expect(!parser.LoadDescriptor(stream.get()), "A stream read failure was accepted as EOF");
+    expect(parser.mError.find("injected stream failure") != std::string::npos, "Stream error was lost");
+    expect(parser.lines.empty(), "A failed read executed a partial command");
+    expect(!input.closed, "Parser closed a borrowed stream");
+    stream.reset();
+    expect(input.closed, "Caller could not close the borrowed stream");
+
+    const std::string valid = "First;\n # comment\n Second";
+    stream.reset(SDL_RWFromConstMem(valid.data(), static_cast<int>(valid.size())));
+    expect(bool(stream), SDL_GetError());
+    expect(parser.LoadDescriptor(stream.get()), "Parser could not recover after an IO error");
+    expect(parser.mError.empty() && parser.mCurrentLine.empty(), "Parser retained stale error state");
+    expect(parser.lines == std::vector<int>({1, 3}), "Command source line numbers changed");
+
+    ParserProbe indented;
+    indented.mCmdSep = Sexy::DescParser::CMDSEP_NO_INDENT;
+    const std::string indentation = "First\n  ('a')\nSecond\n  ('b')";
+    stream.reset(SDL_RWFromConstMem(indentation.data(), static_cast<int>(indentation.size())));
+    expect(indented.LoadDescriptor(stream.get()), "Indented command mode failed");
+    expect(indented.lines == std::vector<int>({1, 3}), "Indented command boundaries changed");
+
+    Sexy::ListDataElement malformed;
+    expect(!parser.ParseToList("(('A')", &malformed, false, nullptr), "Unclosed nested list accepted");
+    expect(malformed.mElementVector.empty(), "Failed nested parse left an unattached child");
+    stream.reset();
 }
 
 void testProperties()
@@ -200,9 +305,17 @@ void testFonts(const std::filesystem::path& fixtures, const std::filesystem::pat
         writeText(data / "Bad.txt", source);
         expectFailure([&] { BitmapFont::load(resources, "data/bad.txt"); }, expected);
     };
-    invalid("CreateLayer Main", "terminator");
-    invalid("Define X ('A';", "delimiter");
-    invalid("Define X 'unterminated;", "Unterminated quoted");
+    auto withoutTerminator = plain;
+    withoutTerminator.erase(withoutTerminator.find_last_of(';'));
+    writeText(data / "Bad.txt", withoutTerminator);
+    expect(BitmapFont::load(resources, "data/bad.txt").layout("A").width == 1,
+        "The original parser accepts a complete final command without a semicolon");
+    ParserProbe fileParser;
+    expect(fileParser.LoadDescriptor((data / "Plain.txt").u8string()), "File descriptor entry point failed");
+    expect(fileParser.lines.size() == 5, "File descriptor command count differs");
+    expect(!fileParser.LoadDescriptor((data / "missing.txt").u8string()), "Missing descriptor file accepted");
+    invalid("Define X ('A';", "Unterminated List");
+    invalid("Define X 'unterminated;", "Unterminated Single Quotes");
     invalid("", "no layers");
     invalid("LayerSetAscent Missing 1;", "Unknown font layer");
     invalid(plain + "CreateLayer MAIN;", "Duplicate font layer");
@@ -231,6 +344,7 @@ int main(int argc, char** argv)
     try {
         expect(argc == 3, "Expected fixture source and temporary parent directory");
         testProperties();
+        testDescriptorParser();
         testFonts(std::filesystem::u8path(argv[1]), std::filesystem::u8path(argv[2]));
         std::cout << "Font metrics, layout, properties and SDL blending tests passed\n";
         result = 0;

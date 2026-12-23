@@ -1,0 +1,7 @@
+This product includes portions of the PopCap Games Framework, © 2005-2009 PopCap Games, Inc.  All rights reserved. (http://popcapframework.sourceforge.net/).
+
+DescParser and DataElement are adapted from PeggleCommunity/PopCapFramework,
+commit 64e541b8bd74810af1b67156be49103b5b9d22b3.
+
+The adapted sources use SDL stream IO and standard C++ headers.
+See PopCap-Framework-LICENSE.txt for the complete license.
