@@ -368,8 +368,36 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
     capture("stomped-difficulty-preview.bmp");
     click(370, 430);
     expect(title.menuPage() == IntroPage::Modes, "Single-set Back unexpectedly opens the list");
-    click(370, 430);
-    expect(title.menuPage() == IntroPage::Main, "Back does not return to the initial page");
+    click(480, 430);
+    click(480, 430);
+    expect(title.showingBoard() && title.boardRound() == 18 && title.boardTitle() == "Not so Easy",
+        "Let's Play did not load the Hard starting record");
+    capture("stomped-board-preview.bmp");
+    const auto originalLevels = StompedLevels::load(resources, "default.egg");
+    const auto& originalRound = originalLevels.rounds[18];
+    const auto eggAtlas = resources.load("images/eggsheet");
+    std::vector<std::uint32_t> boardPixels(640 * 480);
+    expect(SDL_RenderReadPixels(renderer.get(), nullptr, SDL_PIXELFORMAT_ARGB8888,
+        boardPixels.data(), 640 * sizeof(std::uint32_t)) == 0, SDL_GetError());
+    unsigned checkedEggs = 0;
+    for (int row = 0; row <= int(originalRound.grid.lastRow); ++row) {
+        for (int column = 0; column < StompedGrid::columns; ++column) {
+            const auto type = originalRound.grid.cell(column,row) & 255;
+            if (type < 1 || type > 19) { continue; }
+            const int x = 150 + 250 - originalRound.targetWidth / 2 + 16 + column * 33 + (row % 2 ? 16 : 0);
+            const int y = int(originalRound.grid.originY) + row * 33;
+            const auto expected = eggAtlas.pixels[19 * eggAtlas.width + (type - 1) * 35 + 17];
+            if (x > 300 && x < 500 && y > 40 && y < 300 && (expected >> 24) == 255) {
+                expect(boardPixels[std::size_t(y * 640 + x)] == expected,
+                    "Egg frame selection or grid placement differs from the original atlas");
+                ++checkedEggs;
+            }
+        }
+    }
+    expect(checkedEggs > 0, "No opaque egg centers checked");
+    click(60, 170);
+    expect(!title.showingBoard() && title.menuPage() == IntroPage::Main,
+        "Snapshot New Game did not return to the menu");
 
     // Copy only the assets needed by this flow into an isolated fixture directory.
     // Synthetic EGG files contain preview headers, not playable level bodies.
@@ -430,6 +458,9 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
     customCapture("stomped-limited-preview.bmp");
     customClick(400,190);
     expect(custom.difficulty() == 3, "Disabled Easy choice accepts input");
+    customClick(480,430); // Deliberately header-only fixture; body loading must fail safely.
+    expect(!custom.showingBoard() && custom.menuPage() == IntroPage::Difficulty,
+        "A header-only custom set entered the board viewer");
     customClick(370,430);
     expect(custom.menuPage() == IntroPage::StompedSets && custom.stompedSet() == 2,
         "Back lost the custom set selection");

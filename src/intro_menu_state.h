@@ -8,7 +8,7 @@ enum class IntroPage { Main = 0, Modes = 1, Difficulty = 2, StompedSets = 5, Fos
 enum class GameMode { Stomped = 1, Endless = 2, Fossil = 3, TimeTrial = 4 };
 
 // Supported branches of IntroScreen::ButtonPress/Depress (0x424740/0x42AF50).
-// Saved games, tutorial and launching gameplay are pending.
+// Gameplay is pending; Stomped can emit a request for the level snapshot viewer.
 class IntroMenuState {
 public:
     IntroPage page() const { return page_; }
@@ -20,12 +20,13 @@ public:
     void press(int id);
     void release(int id);
     void newGame();
-    bool transitionPending() const { return pending_.has_value(); }
+    bool transitionPending() const { return pending_.has_value() || stompedStart_; }
     bool commitTransition();
     void setStompedSets(std::vector<std::uint8_t> masks);
     void chooseStompedSet(std::size_t index);
     std::size_t stompedSet() const { return stompedSet_; }
     bool difficultyEnabled(int difficulty) const;
+    bool takeStompedStart();
 private:
     void next();
     void fixDifficulty();
@@ -38,4 +39,5 @@ private:
     bool resetMain_ = false;
     std::vector<std::uint8_t> stompedMasks_;
     std::size_t stompedSet_ = 0;
+    bool stompedStart_ = false;
 };

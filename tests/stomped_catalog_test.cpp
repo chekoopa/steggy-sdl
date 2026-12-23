@@ -92,6 +92,12 @@ void testCatalog(const std::filesystem::path& parent)
     expect(resources.readPrefix("DEFAULT.EGG", 4).size() == 4, "Prefix read did not obey the limit");
     expect(resources.readPrefix("DEFAULT.EGG", StompedSet::maxHeaderBytes).size() == header(7).size(),
         "Prefix read did not stop at EOF");
+    expect(resources.readBinary("DEFAULT.EGG", header(7).size()) == header(7),
+        "Complete binary read changed data or rejected the exact limit");
+    bool limited = false;
+    try { resources.readBinary("DEFAULT.EGG", header(7).size() - 1); }
+    catch (const std::exception&) { limited = true; }
+    expect(limited, "Complete binary read ignored its size limit");
 }
 }
 

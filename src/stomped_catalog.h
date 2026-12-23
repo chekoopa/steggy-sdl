@@ -10,6 +10,7 @@ struct StompedSet {
     std::array<std::int32_t, 3> difficultyEntries{};
     std::uint8_t difficultyMask = 0;
     Image thumbnail;
+    std::size_t bodyOffset = 0;
     static StompedSet parse(const std::vector<std::uint8_t>& bytes, std::string resource);
 };
 

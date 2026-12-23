@@ -1,6 +1,7 @@
 #pragma once
 
 #include "menu_preview.h"
+#include "stomped_board_preview.h"
 
 // Diagnostic title -> IntroScreen configuration path; gameplay is not connected yet.
 class TitlePreview : private Sexy::ButtonListener {
@@ -23,14 +24,20 @@ public:
     std::size_t stompedCount() const { return menu_->stompedCount(); }
     std::size_t stompedSet() const { return menu_->stompedSet(); }
     std::string stompedResource() const { return menu_->stompedResource(); }
+    bool showingBoard() const { return bool(board_); }
+    std::string boardTitle() const { return board_ ? board_->round().title : ""; }
+    std::size_t boardRound() const { return board_ ? board_->roundIndex() : 0; }
 private:
     void ButtonDepress(int id) override;
     SDL_Renderer* renderer_;
+    Uint32 windowId_;
+    const ImageLoader& resources_;
     Properties properties_;
     UiImage title_, greenbar_;
     SdlUiFont font_;
     Sexy::HyperlinkWidget play_;
     WidgetHost host_;
     std::unique_ptr<MenuPreview> menu_;
+    std::unique_ptr<StompedBoardPreview> board_;
     bool playRequested_ = false, showingMenu_ = false;
 };

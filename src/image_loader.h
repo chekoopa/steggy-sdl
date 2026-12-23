@@ -23,6 +23,7 @@ public:
     std::vector<std::string> imageNames() const;
     std::vector<std::string> namesWithExtension(const std::string& extension) const;
     std::vector<std::uint8_t> readPrefix(const std::string& resource, std::size_t limit) const;
+    std::vector<std::uint8_t> readBinary(const std::string& resource, std::size_t limit) const;
 
 private:
     std::optional<Image> loadUnmasked(const std::string& resource) const;

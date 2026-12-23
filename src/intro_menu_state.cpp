@@ -34,6 +34,8 @@ void IntroMenuState::next()
     } else if (page_ == IntroPage::StompedSets && !stompedMasks_.empty()) {
         fixDifficulty();
         pending_ = IntroPage::Difficulty;
+    } else if (page_ == IntroPage::Difficulty && mode_ == GameMode::Stomped && difficultyEnabled(difficulty_)) {
+        stompedStart_ = true;
     }
 }
 
@@ -76,8 +78,16 @@ void IntroMenuState::release(int id)
 
 void IntroMenuState::newGame()
 {
+    stompedStart_ = false;
     pending_ = IntroPage::Main;
     resetMain_ = true;
+}
+
+bool IntroMenuState::takeStompedStart()
+{
+    const bool result = stompedStart_;
+    stompedStart_ = false;
+    return result;
 }
 
 bool IntroMenuState::commitTransition()

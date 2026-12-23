@@ -1,10 +1,12 @@
 #include "title_preview.h"
 
 #include <stdexcept>
+#include <iostream>
 
 TitlePreview::TitlePreview(SDL_Renderer* renderer, Uint32 windowId, const ImageLoader& resources,
     const std::string& propertiesFile)
-    : renderer_(renderer), properties_(Properties::parse(resources.readText(propertiesFile))),
+    : renderer_(renderer), windowId_(windowId), resources_(resources),
+      properties_(Properties::parse(resources.readText(propertiesFile))),
       title_(renderer, resources.load("images/title")), greenbar_(renderer, resources.load("images/greenbar")),
       font_(renderer, BitmapFont::load(resources, "data/whitefont.txt")), play_(1, *this), host_(windowId),
       menu_(std::make_unique<MenuPreview>(renderer, windowId, resources, properties_))
@@ -24,7 +26,9 @@ TitlePreview::TitlePreview(SDL_Renderer* renderer, Uint32 windowId, const ImageL
 
 void TitlePreview::handleEvent(const SDL_Event& event, bool focused)
 {
-    if (showingMenu_) {
+    if (board_) {
+        board_->handleEvent(event, focused);
+    } else if (showingMenu_) {
         menu_->handleEvent(event, focused);
     } else {
         host_.setFocused(focused);
@@ -39,6 +43,15 @@ void TitlePreview::ButtonDepress(int id)
 
 void TitlePreview::update()
 {
+    if (board_) {
+        board_->update();
+        if (board_->returnRequested()) {
+            board_.reset();
+            menu_->returnToMain();
+            menu_->update();
+        }
+        return;
+    }
     if (!ready()) {
         menu_->loadNext();
         play_.mVisible = ready();
@@ -49,12 +62,28 @@ void TitlePreview::update()
         showingMenu_ = true;
         playRequested_ = false;
     }
-    if (showingMenu_) { menu_->update(); }
+    if (showingMenu_) {
+        menu_->update();
+        if (menu_->takeStompedStart()) {
+            try {
+                auto board = std::make_unique<StompedBoardPreview>(renderer_, windowId_, resources_,
+                    StompedLevels::load(resources_, menu_->stompedResource()), menu_->difficulty());
+                menu_->suspendInput();
+                std::cout << "Stomped snapshot: round " << board->roundIndex() << ", " << board->round().title
+                          << ", " << board->visibleEggs() << " eggs (simulation pending)\n";
+                board_ = std::move(board);
+            } catch (const std::exception& error) {
+                menu_->suspendInput();
+                std::cerr << "Could not open Stomped snapshot: " << error.what() << '\n';
+            }
+        }
+    }
     else { host_.update(); }
 }
 
 void TitlePreview::draw()
 {
+    if (board_) { board_->draw(); return; }
     if (showingMenu_) { menu_->draw(); return; }
     SdlUiGraphics graphics(renderer_);
     title_.draw(graphics, 0, 0);

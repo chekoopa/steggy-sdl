@@ -28,6 +28,9 @@ public:
     std::size_t stompedCount() const { return catalog_.sets.size(); }
     std::size_t stompedSet() const { return state_.stompedSet(); }
     std::string stompedResource() const;
+    bool takeStompedStart() { return state_.takeStompedStart(); }
+    void returnToMain() { state_.newGame(); }
+    void suspendInput() { focused_ = false; host_.setFocused(false); }
 private:
     struct SidebarListener : Sexy::ButtonListener {
         explicit SidebarListener(MenuPreview& owner) : owner_(owner) {}

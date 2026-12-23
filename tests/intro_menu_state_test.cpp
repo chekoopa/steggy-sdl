@@ -117,6 +117,11 @@ void testStomped()
     state.release(9); commit(state, IntroPage::StompedSets);
     state.chooseStompedSet(0); state.release(7); commit(state, IntroPage::Difficulty);
     expect(state.difficulty() == 1, "Easy-only set did not wrap from Hard");
+    state.release(7);
+    expect(state.transitionPending() && state.takeStompedStart() && !state.takeStompedStart(),
+        "Let's Play does not emit exactly one Stomped launch request");
+    expect(state.page() == IntroPage::Difficulty && !state.transitionPending(),
+        "Taking the launch request changes the configuration page");
 }
 }
 

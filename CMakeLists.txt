@@ -69,10 +69,11 @@ add_library(intro_menu_state STATIC src/intro_menu_state.cpp)
 target_compile_features(intro_menu_state PUBLIC cxx_std_17)
 target_include_directories(intro_menu_state PUBLIC src)
 
-add_library(stomped_catalog STATIC src/stomped_catalog.cpp)
+add_library(stomped_catalog STATIC src/stomped_catalog.cpp src/stomped_levels.cpp)
 target_link_libraries(stomped_catalog PUBLIC image_loader)
 
-add_library(ui_bridge STATIC src/ui_bridge.cpp src/title_preview.cpp src/menu_preview.cpp src/stomped_picker.cpp)
+add_library(ui_bridge STATIC src/ui_bridge.cpp src/title_preview.cpp src/menu_preview.cpp src/stomped_picker.cpp
+    src/stomped_board_preview.cpp)
 target_link_libraries(ui_bridge PUBLIC sexy_ui text_resources)
 target_link_libraries(ui_bridge PUBLIC intro_menu_state stomped_catalog)
 
@@ -137,6 +138,10 @@ if(BUILD_TESTING)
     target_link_libraries(stomped-catalog-test PRIVATE stomped_catalog)
     add_test(NAME stomped-catalog COMMAND stomped-catalog-test "${CMAKE_CURRENT_BINARY_DIR}")
     set_tests_properties(stomped-catalog PROPERTIES TIMEOUT 15)
+    add_executable(stomped-levels-test tests/stomped_levels_test.cpp)
+    target_link_libraries(stomped-levels-test PRIVATE stomped_catalog)
+    add_test(NAME stomped-levels COMMAND stomped-levels-test)
+    set_tests_properties(stomped-levels PROPERTIES TIMEOUT 15)
 endif()
 
 set(deploymentFiles "${CMAKE_CURRENT_SOURCE_DIR}/third_party/stb_image.LICENSE.txt"
@@ -158,7 +163,7 @@ get_target_property(SDL2_LIBRARY_TYPE SDL2::SDL2 TYPE)
 if(WIN32 AND SDL2_LIBRARY_TYPE STREQUAL "SHARED_LIBRARY")
     list(APPEND deploymentFiles "$<TARGET_FILE:SDL2::SDL2>")
 endif()
-foreach(runtimeTarget IN ITEMS dynomite-sdl image-loader-test text-resources-test platform-loop-test ui-bridge-test intro-menu-state-test stomped-catalog-test)
+foreach(runtimeTarget IN ITEMS dynomite-sdl image-loader-test text-resources-test platform-loop-test ui-bridge-test intro-menu-state-test stomped-catalog-test stomped-levels-test)
     if(TARGET ${runtimeTarget})
         add_custom_command(TARGET ${runtimeTarget} POST_BUILD
             COMMAND ${CMAKE_COMMAND} -E copy_if_different

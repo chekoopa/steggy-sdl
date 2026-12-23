@@ -209,3 +209,22 @@ std::vector<std::uint8_t> ImageLoader::readPrefix(const std::string& resource, s
     bytes.resize(read);
     return bytes;
 }
+
+std::vector<std::uint8_t> ImageLoader::readBinary(const std::string& resource, std::size_t limit) const
+{
+    const auto name = normalizeName(resource);
+    const auto found = files_.find(name);
+    if (found == files_.end()) { throw std::runtime_error("Resource was not found: " + name); }
+    std::unique_ptr<SDL_RWops, decltype(&SDL_RWclose)> stream(
+        SDL_RWFromFile(found->second.u8string().c_str(), "rb"), SDL_RWclose);
+    if (!stream) { throw std::runtime_error("Could not open " + name + ": " + SDL_GetError()); }
+    const auto size = SDL_RWsize(stream.get());
+    if (size < 0 || std::uint64_t(size) > limit) {
+        throw std::runtime_error("Resource size is unavailable or exceeds limit: " + name);
+    }
+    std::vector<std::uint8_t> result(static_cast<std::size_t>(size));
+    if (!result.empty() && SDL_RWread(stream.get(), result.data(), 1, result.size()) != result.size()) {
+        throw std::runtime_error("Could not read complete resource: " + name);
+    }
+    return result;
+}
