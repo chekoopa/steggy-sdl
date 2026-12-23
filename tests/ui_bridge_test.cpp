@@ -456,6 +456,63 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
     hard.draw();
     expect(SDL_SaveBMP(surface.get(),(parent / "stomped-hard-random.bmp").u8string().c_str()) == 0,SDL_GetError());
 
+    // Original Easy: bank the first red egg into the upper pair; the entire chain detaches.
+    StompedBoardPreview cleared(renderer.get(),7,resources,originalLevels,1,24690);
+    cleared.handleEvent(pointer(SDL_MOUSEMOTION,151,0),true);
+    cleared.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,151,0),true);
+    for (unsigned i = 0; i < 200 && cleared.shotInFlight(); ++i) { cleared.update(); }
+    expect(!cleared.clearingRound(),"Completion used a post-projectile count instead of the original cached count");
+    cleared.update();
+    expect(cleared.clearingRound() && cleared.loadedType() == 0 && cleared.visibleEggs() == 0 &&
+        cleared.lastResolution().matched.size() == 3 && cleared.lastResolution().detached.size() == 8,
+        "Original Easy bank shot did not clear the round");
+    cleared.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,400,60),true);
+    expect(!cleared.shotInFlight(),"Clearing round accepted another shot");
+    for (unsigned i = 0; i < 100; ++i) { cleared.update(); }
+    cleared.draw();
+    expect(SDL_SaveBMP(surface.get(),(parent / "stomped-round-cleared.bmp").u8string().c_str()) == 0,SDL_GetError());
+    for (unsigned i = 100; i < 449; ++i) { cleared.update(); }
+    expect(cleared.clearingRound() && cleared.roundIndex() == 0,"Round loaded before the 400-count settlement gate");
+    cleared.update();
+    expect(!cleared.clearingRound() && cleared.roundIndex() == 1 && cleared.roundNumber() == 2 &&
+        cleared.grid().cells == originalLevels.rounds[1].grid.cells &&
+        cleared.loadedType() == 0 && originalLevels.rounds[1].extraSequence[0] == 1,
+        "Round advance did not install Zig Zag or failed to stop at its unsupported first bonus");
+    cleared.draw();
+    expect(SDL_SaveBMP(surface.get(),(parent / "stomped-next-round.bmp").u8string().c_str()) == 0,SDL_GetError());
+
+    // One-record set verifies wrap, ordinary first-egg reload, queue rewind and input recovery.
+    auto oneRound = originalLevels;
+    oneRound.rounds.resize(1);
+    oneRound.header.difficultyEntries = {0,0,0};
+    StompedBoardPreview wrapped(renderer.get(),7,resources,std::move(oneRound),1,24690);
+    wrapped.handleEvent(pointer(SDL_MOUSEMOTION,151,0),true);
+    wrapped.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,151,0),true);
+    for (unsigned i = 0; i < 200 && wrapped.shotInFlight(); ++i) { wrapped.update(); }
+    wrapped.update();
+    for (unsigned i = 0; i < 450; ++i) { wrapped.update(); }
+    expect(!wrapped.clearingRound() && wrapped.roundIndex() == 0 && wrapped.roundNumber() == 2 &&
+        wrapped.loadedType() == 1 && wrapped.roundInterval() == 8 &&
+        wrapped.grid().cells == originalLevels.rounds[0].grid.cells,
+        "One-record wrap did not reload its original layout, queue and cycle interval");
+    wrapped.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,400,60),true);
+    expect(wrapped.shotInFlight(),"Input remained blocked after the next round loaded");
+
+    // A bad later record must leave the cleared current record intact and allow New Game.
+    auto badNext = originalLevels;
+    badNext.rounds[1].targetWidth = 0;
+    StompedBoardPreview blocked(renderer.get(),7,resources,std::move(badNext),1,24690);
+    blocked.handleEvent(pointer(SDL_MOUSEMOTION,151,0),true);
+    blocked.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,151,0),true);
+    for (unsigned i = 0; i < 200 && blocked.shotInFlight(); ++i) { blocked.update(); }
+    blocked.update();
+    for (unsigned i = 0; i < 500; ++i) { blocked.update(); }
+    expect(blocked.clearingRound() && blocked.roundIndex() == 0 && blocked.loadedType() == 0,
+        "Invalid later record partially replaced the current round");
+    blocked.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,60,170),true);
+    blocked.handleEvent(pointer(SDL_MOUSEBUTTONUP,60,170),true);
+    expect(blocked.returnRequested(),"New Game is blocked during a failed round transition");
+
     // Copy only the assets needed by this flow into an isolated fixture directory.
     // Synthetic EGG files contain preview headers, not playable level bodies.
     TestDirectory customDirectory(parent);

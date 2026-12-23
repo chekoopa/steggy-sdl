@@ -73,6 +73,13 @@ void testQueueAndCutoff()
         expect(egg.type == 2 && egg.bonus == 0,"Generated suffix changed type or retained an ignored bonus");
     }
     expect(queue.position() == 2,"Random suffix advanced past the serialized prefix");
+    auto resetRound = source;
+    resetRound.eggSequence.fill(20);
+    random = {};
+    random.values = {4,2}; // 4 is the previous fired type, even after the next round starts.
+    queue.reset(resetRound);
+    expect(queue.next(source.grid,random).type == 2 && random.calls == 2 && queue.position() == 1,
+        "Round reset lost the fired-type exclusion or failed to rewind the queue");
     source.extraSequence[1] = 9; // A bonus at the last nonrandom type retains all 256 entries.
     EggQueue extended(source);
     extended.next(source.grid,random);

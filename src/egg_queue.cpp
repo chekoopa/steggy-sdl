@@ -22,8 +22,12 @@ unsigned EggRandom::range(unsigned bound)
     return ((value >> 6) & (mask-1)) % bound;
 }
 
-EggQueue::EggQueue(const StompedRound& round) : types_(round.eggSequence), bonuses_(round.extraSequence)
+EggQueue::EggQueue(const StompedRound& round) { reset(round); }
+void EggQueue::reset(const StompedRound& round)
 {
+    types_ = round.eggSequence;
+    bonuses_ = round.extraSequence;
+    position_ = 0;
     lastScripted_ = 255;
     while (lastScripted_ > 0 && types_[lastScripted_] == 20) { --lastScripted_; }
     // 0x40FEFB loads bonuses[i] ONCE, not bonuses[j] inside the apparent backward loop.

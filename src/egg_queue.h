@@ -27,6 +27,7 @@ struct QueuedEgg { unsigned type, bonus; };
 class EggQueue {
 public:
     explicit EggQueue(const StompedRound& round);
+    void reset(const StompedRound& round); // Round loading retains previous/excluded fired types.
     QueuedEgg next(const StompedGrid& grid, EggRandomSource& random);
     void fired(unsigned type) { excluded_ = previous_ = int(type); }
     std::size_t position() const { return position_; }

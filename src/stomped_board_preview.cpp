@@ -9,22 +9,22 @@
 StompedBoardPreview::StompedBoardPreview(SDL_Renderer* renderer, Uint32 windowId,
     const ImageLoader& resources, StompedLevels levels, int difficulty, std::uint32_t randomSeed)
     : renderer_(renderer), windowId_(windowId), levels_(std::move(levels)),
-      roundIndex_(levels_.startingRound(difficulty)), grid_(round().grid),
+      progress_(levels_,difficulty), grid_(round().grid),
       queue_(round()), random_(randomSeed >> 1,randomSeed),
       sidebar_(renderer, resources.load("images/sidebar")), background_(renderer, resources.load("images/jungleback")),
       eggs_(renderer, resources.load("images/eggsheet")), buttons_(renderer, resources.load("images/sidebarbuttons")),
       score_(renderer, resources.load("images/scorefont")), leftWall_(renderer, resources.load("images/leftwall")),
       rightWall_(renderer, resources.load("images/rightwall")), overlap_(renderer, resources.load("images/menuoverlap")),
       sling_(renderer, resources.load("images/slingshot")),
+      cleared_(renderer, resources.load("images/cleared")),
       newGame_(0, *this, buttons_, {0,0,102,52}, {103,0,102,52}),
       host_(windowId)
 {
     if (eggs_.bounds().w != 700 || eggs_.bounds().h != 39 || background_.bounds().w != 490 ||
-        background_.bounds().h != 480 || round().targetWidth < 57 || round().targetWidth > 490 ||
-        round().horizontalOffset < -490 || round().horizontalOffset > 490 ||
-        std::abs(round().grid.originY) > 10000) {
+        background_.bounds().h != 480) {
         throw std::runtime_error("Unsupported Stomped snapshot geometry or egg atlas");
     }
+    validateRound(round());
     newGame_.Resize(24, 148, 104, 54);
     host_.add(newGame_);
     loadNextEgg();
@@ -34,7 +34,7 @@ void StompedBoardPreview::handleEvent(const SDL_Event& event, bool focused)
 {
     host_.setFocused(focused);
     if (!returnRequested_) { host_.handleEvent(event); }
-    if (!focused || returnRequested_) { return; }
+    if (!focused || returnRequested_ || progress_.clearing()) { return; }
     if (event.type == SDL_MOUSEMOTION && event.motion.windowID == windowId_ &&
         event.motion.x >= 150 && event.motion.x < 640 && event.motion.y >= 0 && event.motion.y < 480) {
         angle_ = EggFlight::aimAngle(250 + round().horizontalOffset,event.motion.x-150,event.motion.y);
@@ -45,8 +45,46 @@ void StompedBoardPreview::handleEvent(const SDL_Event& event, bool focused)
         event.button.y >= 0 && event.button.y < 480 && loaded_ && !flight_) {
         flight_ = loaded_;
         queue_.fired(loaded_->type());
+        progress_.fired();
         loaded_.reset();
     }
+}
+
+void StompedBoardPreview::validateRound(const StompedRound& round)
+{
+    if (round.targetWidth < 57 || round.targetWidth > 490 || round.horizontalOffset < -490 ||
+        round.horizontalOffset > 490 || !std::isfinite(round.grid.originY) || std::abs(round.grid.originY) > 10000 ||
+        !std::isfinite(round.grid.lastRow) || round.grid.lastRow < -1 || round.grid.lastRow >= StompedGrid::rows ||
+        round.grid.serializedTail[29] != 0) {
+        throw std::runtime_error("Unsupported Stomped round geometry or grid mode");
+    }
+}
+
+void StompedBoardPreview::advanceRound()
+{
+    const auto& next = levels_.rounds.at(progress_.nextIndex());
+    validateRound(next);
+    auto nextGrid = next.grid;
+    auto nextQueue = queue_;
+    nextQueue.reset(next);
+    auto nextRandom = random_;
+    const auto egg = nextQueue.next(nextGrid,nextRandom);
+    std::optional<EggFlight> nextLoaded;
+    if (egg.type >= 1 && egg.type <= 19 && egg.bonus == 0) {
+        nextLoaded = EggFlight::launch(250+next.horizontalOffset,angle_,egg.type);
+    } else {
+        std::cerr << "Stomped next round requires unsupported egg type " << egg.type << " or bonus " << egg.bonus << '\n';
+    }
+    progress_.advance();
+    grid_ = std::move(nextGrid);
+    queue_ = std::move(nextQueue);
+    random_ = std::move(nextRandom);
+    loaded_ = std::move(nextLoaded);
+    flight_.reset();
+    resolution_ = {};
+    // RNG streams continue; next round uses its own grid and the first queue entry.
+    std::cout << "Stomped round " << progress_.roundNumber() << ": record " << roundIndex()
+        << ", " << round().title << ", cycle " << progress_.cycles() << '\n';
 }
 
 void StompedBoardPreview::loadNextEgg()
@@ -66,9 +104,26 @@ void StompedBoardPreview::update()
     if (returnRequested_) { return; }
     falling_.erase(std::remove_if(falling_.begin(),falling_.end(),
         [](FallingEgg& egg) { return !egg.update(); }),falling_.end());
-    if (!flight_) { return; }
-    flight_->update(grid_,round().targetWidth);
-    if (flight_->state() != EggFlight::State::Flying) {
+    if (progress_.clearing()) {
+        if (!transitionFailed_ && progress_.updateClear(grid_)) {
+            try { advanceRound(); }
+            catch (const std::exception& error) {
+                transitionFailed_ = true;
+                std::cerr << "Could not advance Stomped round: " << error.what() << '\n';
+            }
+        }
+        return;
+    }
+    // 0x406AA0 counts the grid before its projectile list updates; 0x411740 then
+    // tests that cached count. A match from this tick is observed on the next tick.
+    if (progress_.beginClear(grid_,round().targetWidth)) {
+        loaded_.reset();
+        flight_.reset();
+        return;
+    }
+    bool reload = false;
+    if (flight_) { flight_->update(grid_,round().targetWidth); }
+    if (flight_ && flight_->state() != EggFlight::State::Flying) {
         if (flight_->state() == EggFlight::State::Stopped) {
             std::cerr << "Stomped shot stopped outside supported flight geometry\n";
             flight_.reset();
@@ -77,9 +132,10 @@ void StompedBoardPreview::update()
         resolution_ = resolveEggMatch(grid_,flight_->landing(),flight_->type());
         for (const auto& egg : resolution_.detached) { falling_.emplace_back(egg,grid_,round().targetWidth); }
         flight_.reset();
-        // Diagnostic re-arm; original character/refill animation is still pending.
-        loadNextEgg();
+        reload = true;
     }
+    // Diagnostic re-arm; original character/refill animation is still pending.
+    if (reload) { loadNextEgg(); }
 }
 
 std::size_t StompedBoardPreview::visibleEggs() const
@@ -131,6 +187,12 @@ void StompedBoardPreview::draw()
         leftWall_.draw(field, 250 - round().targetWidth / 2 - 56, 0);
         rightWall_.draw(field, 250 + round().targetWidth / 2 - 30, 0);
         overlap_.draw(field, 0, 0);
+        if (progress_.clearing() && progress_.fade()) {
+            const auto alpha = static_cast<Uint8>(progress_.fade());
+            const int x = 250-cleared_.bounds().w/2, y = 175-cleared_.bounds().h/2;
+            cleared_.drawRegion(field,cleared_.bounds(),x+3,y+3,{0,0,0,alpha});
+            cleared_.drawRegion(field,cleared_.bounds(),x,y,{255,255,255,alpha});
+        }
     }
     host_.draw(renderer_);
 }
