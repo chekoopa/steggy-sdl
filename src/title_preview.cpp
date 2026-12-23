@@ -70,7 +70,7 @@ void TitlePreview::update()
                     StompedLevels::load(resources_, menu_->stompedResource()), menu_->difficulty());
                 menu_->suspendInput();
                 std::cout << "Stomped preview: round " << board->roundIndex() << ", " << board->round().title
-                          << ", " << board->visibleEggs() << " eggs (scripted flight diagnostic)\n";
+                          << ", " << board->visibleEggs() << " eggs (scripted shot diagnostic)\n";
                 board_ = std::move(board);
             } catch (const std::exception& error) {
                 menu_->suspendInput();

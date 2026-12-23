@@ -1,0 +1,30 @@
+#pragma once
+
+#include "stomped_levels.h"
+
+struct RemovedEgg {
+    EggCellPosition position;
+    std::uint32_t cell; // Preserve bonus/state bits for subsequent effect callbacks.
+};
+struct EggResolution {
+    std::vector<RemovedEgg> matched, detached;
+};
+
+// 0x417BD0 / 0x416B80: grid mutations only; scoring, bonuses and fragments are separate.
+EggResolution resolveEggMatch(StompedGrid& grid, EggCellPosition landing, unsigned type);
+std::vector<RemovedEgg> detachUnanchoredEggs(StompedGrid& grid);
+
+// 0x4147F0 / 0x414840: detached egg, one update per 10 ms.
+class FallingEgg {
+public:
+    FallingEgg(const RemovedEgg& egg, const StompedGrid& grid, int boardWidth);
+    bool update(); // false after passing Y=650
+    float x() const { return x_; }
+    float y() const { return y_; }
+    float velocityY() const { return velocity_; }
+    unsigned type() const { return cell_ & 255; }
+    unsigned bonus() const { return (cell_ >> 9) & 15; }
+private:
+    float x_, y_, velocity_ = 0, acceleration_;
+    std::uint32_t cell_;
+};

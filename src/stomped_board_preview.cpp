@@ -4,6 +4,7 @@
 #include <utility>
 #include <stdexcept>
 #include <iostream>
+#include <algorithm>
 
 StompedBoardPreview::StompedBoardPreview(SDL_Renderer* renderer, Uint32 windowId,
     const ImageLoader& resources, StompedLevels levels, int difficulty)
@@ -62,7 +63,10 @@ void StompedBoardPreview::loadNextEgg()
 void StompedBoardPreview::update()
 {
     host_.update();
-    if (returnRequested_ || !flight_) { return; }
+    if (returnRequested_) { return; }
+    falling_.erase(std::remove_if(falling_.begin(),falling_.end(),
+        [](FallingEgg& egg) { return !egg.update(); }),falling_.end());
+    if (!flight_) { return; }
     flight_->update(grid_,round().targetWidth);
     if (flight_->state() != EggFlight::State::Flying) {
         if (flight_->state() == EggFlight::State::Stopped) {
@@ -70,6 +74,8 @@ void StompedBoardPreview::update()
             flight_.reset();
             return;
         }
+        resolution_ = resolveEggMatch(grid_,flight_->landing(),flight_->type());
+        for (const auto& egg : resolution_.detached) { falling_.emplace_back(egg,grid_,round().targetWidth); }
         flight_.reset();
         // Diagnostic re-arm; original character/refill animation is still pending.
         loadNextEgg();
@@ -114,6 +120,11 @@ void StompedBoardPreview::draw()
             field.DrawImage(eggs_.texture(), {int(egg.type()-1)*35,0,35,39},int(egg.x())-17,int(egg.y())-19);
         };
         if (flight_) { drawEgg(*flight_); }
+        for (const auto& egg : falling_) {
+            if (egg.type() >= 1 && egg.type() <= 19) {
+                field.DrawImage(eggs_.texture(), {int(egg.type()-1)*35,0,35,39},int(egg.x())-17,int(egg.y())-19);
+            }
+        }
         sling_.draw(field,250 + round().horizontalOffset - sling_.bounds().w/2,432-sling_.bounds().h/2);
         if (loaded_) { drawEgg(*loaded_); }
         // Stomped Draw 0x40FFC0, after the base grid drawing.

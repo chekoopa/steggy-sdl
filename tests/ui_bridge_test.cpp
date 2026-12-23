@@ -417,12 +417,35 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
     easy.draw();
     expect(SDL_SaveBMP(surface.get(),(parent / "stomped-shot-flight.bmp").u8string().c_str()) == 0,SDL_GetError());
     for (unsigned i = 0; i < 200 && easy.shotInFlight(); ++i) { easy.update(); }
-    expect(!easy.shotInFlight() && easy.loadedType() == 4 && easy.visibleEggs() == initialEggs + 1,
-        "Shot did not insert into the grid and advance the serialized queue");
+    expect(!easy.shotInFlight() && easy.loadedType() == 4 && easy.visibleEggs() == initialEggs - 2 &&
+        easy.lastResolution().matched.size() == 3 && easy.lastResolution().detached.empty(),
+        "Original Easy shot did not remove the bottom red triple and advance the serialized queue");
     expect(easy.round().grid.cells == originalLevels.rounds[0].grid.cells,
         "Flight modified the preserved source round");
     easy.draw();
     expect(SDL_SaveBMP(surface.get(),(parent / "stomped-shot-landed.bmp").u8string().c_str()) == 0,SDL_GetError());
+
+    // Controlled layout, original textures: matching a bridge detaches two unlike eggs.
+    auto bridgeLevels = originalLevels;
+    auto& bridgeGrid = bridgeLevels.rounds[0].grid;
+    bridgeGrid = {};
+    bridgeGrid.originY = 25;
+    bridgeGrid.lastRow = 3;
+    bridgeGrid.cells[400] = 18;
+    bridgeGrid.cells[401] = bridgeGrid.cells[402] = 1;
+    bridgeGrid.cells[502] = bridgeGrid.cells[503] = 2;
+    StompedBoardPreview bridge(renderer.get(),7,resources,std::move(bridgeLevels),1);
+    bridge.handleEvent(pointer(SDL_MOUSEMOTION,400,60),true);
+    bridge.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,400,60),true);
+    for (unsigned i = 0; i < 200 && bridge.shotInFlight(); ++i) { bridge.update(); }
+    expect(bridge.lastResolution().matched.size() == 3 && bridge.lastResolution().detached.size() == 2 &&
+        bridge.visibleEggs() == 1 && bridge.fallingEggs() == 2 && bridge.grid().cell(4,0) == 18,
+        "Bridge match did not preserve the ceiling egg and detach the unsupported pair");
+    for (unsigned i = 0; i < 20; ++i) { bridge.update(); }
+    bridge.draw();
+    expect(SDL_SaveBMP(surface.get(),(parent / "stomped-detached-eggs.bmp").u8string().c_str()) == 0,SDL_GetError());
+    for (unsigned i = 0; i < 200; ++i) { bridge.update(); }
+    expect(bridge.fallingEggs() == 0,"Detached eggs remained alive after falling offscreen");
     StompedBoardPreview hard(renderer.get(),7,resources,originalLevels,3);
     expect(hard.loadedType() == 0,"Random queue entry was silently replaced with a guessed egg");
 
