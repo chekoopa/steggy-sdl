@@ -21,6 +21,7 @@ public:
     virtual void SetFont(const Font* font) = 0;
     virtual void DrawString(const std::string& text, int x, int baseline) = 0;
     virtual void FillRect(int x, int y, int width, int height) = 0;
+    virtual void DrawImage(SDL_Texture* texture, const SDL_Rect& source, int x, int y) = 0;
 };
 
 class ButtonListener {

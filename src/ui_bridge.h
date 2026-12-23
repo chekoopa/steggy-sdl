@@ -22,11 +22,34 @@ public:
     void SetFont(const Sexy::Font* font) override;
     void DrawString(const std::string& text, int x, int baseline) override;
     void FillRect(int x, int y, int width, int height) override;
+    void DrawImage(SDL_Texture* texture, const SDL_Rect& source, int x, int y) override;
 private:
     SDL_Renderer* renderer_;
     int x_, y_;
     SDL_Color color_{255, 255, 255, 255};
     const SdlUiFont* font_ = nullptr;
+};
+
+class UiImage {
+public:
+    UiImage(SDL_Renderer* renderer, const Image& image);
+    SDL_Texture* texture() const { return texture_.get(); }
+    SDL_Rect bounds() const { return {0, 0, width_, height_}; }
+    void draw(Sexy::Graphics& graphics, int x, int y) const;
+private:
+    std::unique_ptr<SDL_Texture, decltype(&SDL_DestroyTexture)> texture_{nullptr, SDL_DestroyTexture};
+    int width_, height_;
+};
+
+// Dynomite's image-button path (0x437670), using the existing button callbacks.
+class AtlasButton : public Sexy::ButtonWidget {
+public:
+    AtlasButton(int id, Sexy::ButtonListener& listener, const UiImage& image,
+        SDL_Rect normal, SDL_Rect over);
+    void Draw(Sexy::Graphics* graphics) override;
+private:
+    const UiImage& image_;
+    SDL_Rect normal_, over_;
 };
 
 // Borrows a fixed widget list; widgets and listeners outlive the host.

@@ -190,7 +190,7 @@ int runPlatform(const Options& options)
     if (options.titlePreview) {
         titlePreview = std::make_unique<TitlePreview>(renderer.get(), SDL_GetWindowID(window.get()),
             *resources, options.propertiesFile);
-        std::cout << "Title drawing preview (full bar, quit hyperlink; game-start flow pending)\n";
+        std::cout << "Title -> IntroScreen preview (menu resource loading, Play, initial selection)\n";
     }
     SDL_Rect destination{};
     if (!options.imageName.empty()) {
@@ -258,13 +258,15 @@ int runPlatform(const Options& options)
     };
     std::uint64_t updateCount = 0;
     int smokeFrames = 0;
+    int smokeMenuFrames = 0;
+    bool smokePlaySent = false;
     const Uint64 startCounter = SDL_GetPerformanceCounter();
     while (platform.running()) {
         SDL_Event event{};
         while (SDL_PollEvent(&event)) {
             handleEvent(event);
         }
-        if (!platform.running() || (titlePreview && titlePreview->quitRequested())) {
+        if (!platform.running()) {
             break;
         }
         updateClock.beginFrame(SDL_GetTicks64(), platform.suspended());
@@ -299,8 +301,10 @@ int runPlatform(const Options& options)
         SDL_RenderPresent(renderer.get());
 
         // Exercise the same event-driven exit used by a visible window.
-        if (smokeTest && ++smokeFrames == 3) {
-            if (titlePreview) {
+        if (smokeTest) {
+            ++smokeFrames;
+            if (titlePreview && titlePreview->showingMenu()) { ++smokeMenuFrames; }
+            if (titlePreview && titlePreview->ready() && !smokePlaySent && smokeFrames >= 3) {
                 SDL_Event focus{};
                 focus.type = SDL_WINDOWEVENT;
                 focus.window.windowID = SDL_GetWindowID(window.get());
@@ -319,7 +323,9 @@ int runPlatform(const Options& options)
                 if (SDL_PushEvent(&click) != 1) {
                     return reportSdlError("SDL_PushEvent");
                 }
-            } else {
+                smokePlaySent = true;
+            }
+            if ((!titlePreview && smokeFrames == 3) || (titlePreview && smokeMenuFrames == 3)) {
                 SDL_Event quitEvent{};
                 quitEvent.type = SDL_QUIT;
                 if (SDL_PushEvent(&quitEvent) != 1) {
@@ -331,14 +337,15 @@ int runPlatform(const Options& options)
     }
 
     if (smokeTest) {
-        if (smokeFrames != 3 || updateCount == 0 ||
-            (titlePreview && !titlePreview->quitRequested()) || SDL_GetPerformanceFrequency() == 0 ||
+        if ((!titlePreview && smokeFrames != 3) || updateCount == 0 ||
+            (titlePreview && (!smokePlaySent || !titlePreview->showingMenu() || smokeMenuFrames != 3)) ||
+            SDL_GetPerformanceFrequency() == 0 ||
             SDL_GetPerformanceCounter() <= startCounter) {
             std::cerr << "Platform smoke test failed\n";
             return 1;
         }
-        std::cout << "Platform smoke test passed (3 frames, " << updateCount
-                  << " fixed updates, timer, " << (titlePreview ? "quit hyperlink" : "quit event") << ")\n";
+        std::cout << "Platform smoke test passed (" << smokeFrames << " frames, " << updateCount
+                  << " fixed updates, timer, " << (titlePreview ? "Play -> menu -> quit event" : "quit event") << ")\n";
     }
     return 0;
 }

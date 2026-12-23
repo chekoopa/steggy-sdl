@@ -2,6 +2,7 @@
 
 #include <stdexcept>
 #include <utility>
+#include <limits>
 
 SdlUiFont::SdlUiFont(SDL_Renderer* renderer, BitmapFont font)
     : font_(std::move(font)), renderer_(renderer, font_) {}
@@ -40,6 +41,56 @@ void SdlUiGraphics::FillRect(int x, int y, int width, int height)
         SDL_RenderFillRect(renderer_, &rectangle) != 0) {
         throw std::runtime_error(std::string("UI FillRect: ") + SDL_GetError());
     }
+}
+
+void SdlUiGraphics::DrawImage(SDL_Texture* texture, const SDL_Rect& source, int x, int y)
+{
+    const SDL_Rect destination{x_ + x, y_ + y, source.w, source.h};
+    if (SDL_RenderCopy(renderer_, texture, &source, &destination) != 0) {
+        throw std::runtime_error(std::string("UI DrawImage: ") + SDL_GetError());
+    }
+}
+
+UiImage::UiImage(SDL_Renderer* renderer, const Image& image)
+    : width_(image.width), height_(image.height)
+{
+    if (width_ <= 0 || height_ <= 0 || width_ > std::numeric_limits<int>::max() / 4 ||
+        image.pixels.size() != std::size_t(width_) * std::size_t(height_)) {
+        throw std::runtime_error("Invalid UI image dimensions");
+    }
+    texture_.reset(SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ARGB8888,
+        SDL_TEXTUREACCESS_STATIC, width_, height_));
+    if (!texture_ || SDL_UpdateTexture(texture_.get(), nullptr, image.pixels.data(), width_ * 4) != 0 ||
+        SDL_SetTextureBlendMode(texture_.get(), SDL_BLENDMODE_BLEND) != 0) {
+        throw std::runtime_error(std::string("UI image upload: ") + SDL_GetError());
+    }
+}
+
+void UiImage::draw(Sexy::Graphics& graphics, int x, int y) const
+{
+    graphics.DrawImage(texture(), bounds(), x, y);
+}
+
+AtlasButton::AtlasButton(int id, Sexy::ButtonListener& listener, const UiImage& image,
+    SDL_Rect normal, SDL_Rect over)
+    : ButtonWidget(id, listener), image_(image), normal_(normal), over_(over)
+{
+    const auto bounds = image.bounds();
+    for (const auto& rectangle : {normal, over}) {
+        if (rectangle.x < 0 || rectangle.y < 0 || rectangle.w <= 0 || rectangle.h <= 0 ||
+            rectangle.w > bounds.w || rectangle.h > bounds.h ||
+            rectangle.x > bounds.w - rectangle.w || rectangle.y > bounds.h - rectangle.h) {
+            throw std::runtime_error("Button crop is outside its atlas");
+        }
+    }
+}
+
+void AtlasButton::Draw(Sexy::Graphics* graphics)
+{
+    const bool down = IsButtonDown();
+    const auto& source = (mIsOver || mIsDown) && !mDisabled ? over_ : normal_;
+    // The EXE shifts the pressed image by one pixel on both axes.
+    graphics->DrawImage(image_.texture(), source, down ? 1 : 0, down ? 1 : 0);
 }
 
 void WidgetHost::hover(Sexy::Widget* widget)

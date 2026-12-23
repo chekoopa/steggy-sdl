@@ -1,24 +1,29 @@
 #pragma once
 
-#include "ui_bridge.h"
+#include "menu_preview.h"
 
-// Diagnostic port of the title's shared drawing layer, not a game-start flow.
+// Diagnostic title -> initial IntroScreen path; gameplay is not connected yet.
 class TitlePreview : private Sexy::ButtonListener {
 public:
     TitlePreview(SDL_Renderer* renderer, Uint32 windowId, const ImageLoader& resources,
         const std::string& propertiesFile);
+    TitlePreview(TitlePreview&&) = delete;
+    TitlePreview& operator=(TitlePreview&&) = delete;
     void handleEvent(const SDL_Event& event, bool focused);
-    void update() { host_.update(); }
+    void update();
     void draw();
-    bool quitRequested() const { return quitRequested_; }
+    bool ready() const { return menu_->ready(); }
+    bool showingMenu() const { return showingMenu_; }
+    double progress() const { return menu_->progress(); }
+    int menuSelection() const { return menu_->selection(); }
 private:
     void ButtonDepress(int id) override;
     SDL_Renderer* renderer_;
-    std::unique_ptr<SDL_Texture, decltype(&SDL_DestroyTexture)> title_{nullptr, SDL_DestroyTexture};
-    std::unique_ptr<SDL_Texture, decltype(&SDL_DestroyTexture)> greenbar_{nullptr, SDL_DestroyTexture};
-    int barWidth_ = 0, barHeight_ = 0;
+    Properties properties_;
+    UiImage title_, greenbar_;
     SdlUiFont font_;
-    Sexy::HyperlinkWidget quit_;
+    Sexy::HyperlinkWidget play_;
     WidgetHost host_;
-    bool quitRequested_ = false;
+    std::unique_ptr<MenuPreview> menu_;
+    bool playRequested_ = false, showingMenu_ = false;
 };

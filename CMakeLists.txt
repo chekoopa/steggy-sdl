@@ -65,7 +65,7 @@ target_compile_features(sexy_ui PUBLIC cxx_std_17)
 target_include_directories(sexy_ui PUBLIC third_party/sexyappframework)
 target_link_libraries(sexy_ui PUBLIC SDL2::SDL2)
 
-add_library(ui_bridge STATIC src/ui_bridge.cpp src/title_preview.cpp)
+add_library(ui_bridge STATIC src/ui_bridge.cpp src/title_preview.cpp src/menu_preview.cpp)
 target_link_libraries(ui_bridge PUBLIC sexy_ui text_resources)
 
 add_executable(dynomite-sdl src/main.cpp)

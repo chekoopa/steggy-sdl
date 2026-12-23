@@ -164,6 +164,20 @@ void testDrawing(const std::filesystem::path& fixtures, const std::filesystem::p
     widget.mVisible = false;
     pixels = draw();
     expect(pixels[12 * 20 + 8] == 0xff000000u, "Hidden widget draws");
+
+    const UiImage atlas(renderer.get(), Image{2, 1, {0xffff0000u, 0xff00ff00u}});
+    AtlasButton button(0, listener, atlas, {0,0,1,1}, {1,0,1,1});
+    button.Resize(3, 4, 2, 2);
+    host.add(button);
+    pixels = draw();
+    expect(pixels[4 * 20 + 3] == 0xffff0000u, "Normal atlas crop or translation differs");
+    host.handleEvent(pointer(SDL_MOUSEMOTION, 3, 4));
+    pixels = draw();
+    expect(pixels[4 * 20 + 3] == 0xff00ff00u, "Hover atlas crop differs");
+    host.handleEvent(pointer(SDL_MOUSEBUTTONDOWN, 3, 4));
+    pixels = draw();
+    expect(pixels[5 * 20 + 4] == 0xff00ff00u && pixels[4 * 20 + 3] == 0xff000000u,
+        "Pressed atlas image is not shifted by one pixel");
 }
 
 void originalTitleCapture(const std::filesystem::path& data, const std::filesystem::path& parent)
@@ -176,13 +190,38 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
     expect(bool(renderer), SDL_GetError());
     const ImageLoader resources(data);
     TitlePreview title(renderer.get(), 7, resources, "properties/default.xml");
+    expect(title.progress() == 0 && !title.ready(), "Menu resources loaded before update");
+    title.handleEvent(pointer(SDL_MOUSEBUTTONDOWN, 320, 450), true);
+    title.handleEvent(pointer(SDL_MOUSEBUTTONUP, 320, 450), true);
+    title.update();
+    expect(!title.showingMenu() && title.progress() > 0 && title.progress() < 1,
+        "Play was enabled before loading finished or progress did not advance");
+    for (unsigned step = 0; step < 16 && !title.ready(); ++step) { title.update(); }
+    expect(title.ready() && title.progress() == 1, "Menu loading did not finish");
+    title.handleEvent(pointer(SDL_MOUSEBUTTONDOWN, 320, 450), true);
+    title.handleEvent(SDL_Event{}, false);
+    title.handleEvent(pointer(SDL_MOUSEBUTTONUP, 320, 450), true);
+    title.update();
+    expect(!title.showingMenu(), "Focus recovery replays a cancelled Play click");
     title.draw();
     const auto imagePath = parent / "title-preview.bmp";
     expect(SDL_SaveBMP(surface.get(), imagePath.u8string().c_str()) == 0, SDL_GetError());
     title.handleEvent(pointer(SDL_MOUSEBUTTONDOWN, 320, 450), true);
-    title.update();
     title.handleEvent(pointer(SDL_MOUSEBUTTONUP, 320, 450), true);
-    expect(title.quitRequested(), "Original title quit hyperlink did not activate");
+    expect(!title.showingMenu(), "Screen changed inside a widget callback");
+    title.update();
+    expect(title.showingMenu(), "Play did not enter IntroScreen");
+    title.draw();
+    const auto menuPath = parent / "menu-preview.bmp";
+    expect(SDL_SaveBMP(surface.get(), menuPath.u8string().c_str()) == 0, SDL_GetError());
+    title.handleEvent(pointer(SDL_MOUSEMOTION, 400, 270), true);
+    expect(title.menuSelection() == 0, "Hover changed the menu selection");
+    title.handleEvent(pointer(SDL_MOUSEBUTTONDOWN, 400, 270), true);
+    expect(title.menuSelection() == 1, "Press did not select Continue");
+    title.handleEvent(pointer(SDL_MOUSEBUTTONUP, 400, 270), true);
+    title.handleEvent(pointer(SDL_MOUSEBUTTONDOWN, 60, 170), true);
+    title.handleEvent(pointer(SDL_MOUSEBUTTONUP, 60, 170), true);
+    expect(title.menuSelection() == 0, "Sidebar New Game does not reset initial selection");
     std::cout << "Original title drawing captured to " << imagePath.u8string() << '\n';
 }
 } // namespace
