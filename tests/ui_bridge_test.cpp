@@ -399,6 +399,33 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
     expect(!title.showingBoard() && title.menuPage() == IntroPage::Main,
         "Snapshot New Game did not return to the menu");
 
+    // Exercise actual EGG queue -> SDL input -> flight -> modified grid -> drawing.
+    StompedBoardPreview easy(renderer.get(),7,resources,originalLevels,1);
+    expect(easy.loadedType() == 1,"Easy's first scripted egg was not loaded");
+    const auto initialEggs = easy.visibleEggs();
+    easy.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,400,60),false);
+    expect(!easy.shotInFlight(),"Unfocused board accepted a shot");
+    auto foreign = pointer(SDL_MOUSEBUTTONDOWN,400,60);
+    foreign.button.windowID = 8;
+    easy.handleEvent(foreign,true);
+    easy.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,60,100),true);
+    expect(!easy.shotInFlight(),"Foreign-window or sidebar input launched an egg");
+    easy.handleEvent(pointer(SDL_MOUSEMOTION,400,60),true);
+    easy.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,400,60),true);
+    expect(easy.shotInFlight() && easy.loadedType() == 0,"Mouse press did not consume the loaded egg");
+    for (unsigned i = 0; i < 10; ++i) { easy.update(); }
+    easy.draw();
+    expect(SDL_SaveBMP(surface.get(),(parent / "stomped-shot-flight.bmp").u8string().c_str()) == 0,SDL_GetError());
+    for (unsigned i = 0; i < 200 && easy.shotInFlight(); ++i) { easy.update(); }
+    expect(!easy.shotInFlight() && easy.loadedType() == 4 && easy.visibleEggs() == initialEggs + 1,
+        "Shot did not insert into the grid and advance the serialized queue");
+    expect(easy.round().grid.cells == originalLevels.rounds[0].grid.cells,
+        "Flight modified the preserved source round");
+    easy.draw();
+    expect(SDL_SaveBMP(surface.get(),(parent / "stomped-shot-landed.bmp").u8string().c_str()) == 0,SDL_GetError());
+    StompedBoardPreview hard(renderer.get(),7,resources,originalLevels,3);
+    expect(hard.loadedType() == 0,"Random queue entry was silently replaced with a guessed egg");
+
     // Copy only the assets needed by this flow into an isolated fixture directory.
     // Synthetic EGG files contain preview headers, not playable level bodies.
     TestDirectory customDirectory(parent);

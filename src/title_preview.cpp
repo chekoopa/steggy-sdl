@@ -69,8 +69,8 @@ void TitlePreview::update()
                 auto board = std::make_unique<StompedBoardPreview>(renderer_, windowId_, resources_,
                     StompedLevels::load(resources_, menu_->stompedResource()), menu_->difficulty());
                 menu_->suspendInput();
-                std::cout << "Stomped snapshot: round " << board->roundIndex() << ", " << board->round().title
-                          << ", " << board->visibleEggs() << " eggs (simulation pending)\n";
+                std::cout << "Stomped preview: round " << board->roundIndex() << ", " << board->round().title
+                          << ", " << board->visibleEggs() << " eggs (scripted flight diagnostic)\n";
                 board_ = std::move(board);
             } catch (const std::exception& error) {
                 menu_->suspendInput();

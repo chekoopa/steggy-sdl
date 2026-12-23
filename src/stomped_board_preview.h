@@ -1,9 +1,11 @@
 #pragma once
 
 #include "stomped_levels.h"
+#include "egg_flight.h"
 #include "ui_bridge.h"
+#include <optional>
 
-// Serialized layout at its saved Y, using settled board width. No simulation.
+// Settled board diagnostic: ordinary scripted shots, before match/bonus callbacks.
 class StompedBoardPreview : private Sexy::ButtonListener {
 public:
     StompedBoardPreview(SDL_Renderer* renderer, Uint32 windowId, const ImageLoader& resources,
@@ -11,19 +13,28 @@ public:
     StompedBoardPreview(StompedBoardPreview&&) = delete;
     StompedBoardPreview& operator=(StompedBoardPreview&&) = delete;
     void handleEvent(const SDL_Event& event, bool focused);
-    void update() { host_.update(); }
+    void update();
     void draw();
     bool returnRequested() const { return returnRequested_; }
     std::size_t roundIndex() const { return roundIndex_; }
     const StompedRound& round() const { return levels_.rounds.at(roundIndex_); }
     std::size_t visibleEggs() const;
+    const StompedGrid& grid() const { return grid_; }
+    bool shotInFlight() const { return flight_.has_value(); }
+    unsigned loadedType() const { return loaded_ ? loaded_->type() : 0; }
 private:
+    void loadNextEgg();
     void ButtonDepress(int id) override { if (id == 0) { returnRequested_ = true; } }
     SDL_Renderer* renderer_;
+    Uint32 windowId_;
     StompedLevels levels_;
     std::size_t roundIndex_;
-    UiImage sidebar_, background_, eggs_, buttons_, score_, leftWall_, rightWall_, overlap_;
+    StompedGrid grid_;
+    UiImage sidebar_, background_, eggs_, buttons_, score_, leftWall_, rightWall_, overlap_, sling_;
     AtlasButton newGame_;
     WidgetHost host_;
+    std::optional<EggFlight> loaded_, flight_;
+    std::size_t nextEgg_ = 0;
+    int angle_ = 0;
     bool returnRequested_ = false;
 };

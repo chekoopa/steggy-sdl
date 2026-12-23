@@ -1,0 +1,120 @@
+#include "egg_flight.h"
+
+#include <algorithm>
+#include <cmath>
+#include <stdexcept>
+
+namespace {
+// 0x42BB50 builds float sin/-cos tables using this float value of pi.
+constexpr float pi = 3.1415925f;
+bool valid(EggCellPosition p)
+{
+    return p.column >= 0 && p.column < StompedGrid::columns && p.row >= 0 && p.row < StompedGrid::rows;
+}
+EggCellPosition tile(int x, int y)
+{
+    const int row = (y + 16) / 33; // 0x415890: signed division, truncates toward zero.
+    return {(x - (row % 2 ? 16 : 0)) / 33, row};
+}
+EggCellPosition tileAt(float x, float y, const StompedGrid& grid, int width)
+{
+    return tile(int(x) + width / 2 - 250, int(int(y) - double(grid.originY)));
+}
+int collision(int x, int y, const StompedGrid& grid, int width)
+{
+    const int localX = x + width / 2 - 250;
+    const int localY = int(y - double(grid.originY));
+    // 0x4169C0: walls precede ceiling; cell hit boxes are half-open 33x33 rectangles.
+    if (localX <= 8) { return 1; }
+    if (localX >= width - 23) { return 2; }
+    if (localY <= 0) { return 4; }
+    const auto p = tile(localX, localY);
+    if (!valid(p) || !(grid.cell(p.column,p.row) & 255)) { return 0; }
+    const int left = p.column * 33 + (p.row % 2 ? 16 : 0), top = p.row * 33;
+    return localX >= left && localX < left + 33 && localY >= top && localY < top + 33 ? 16 : 0;
+}
+int probe(float x, float y, const StompedGrid& grid, int width, bool rewind)
+{
+    const int side = rewind ? 16 : 9, upperX = rewind ? 10 : 7, lowerX = rewind ? 9 : 5;
+    const float top = rewind ? -18.f : -9.f, lower = rewind ? 9.f : 5.f;
+    // First sample's Y is lost in Hex-Rays; x87 instructions confirm -15/-24.
+    int flags = collision(int(x),int(y - (rewind ? 24.f : 15.f)),grid,width);
+    flags |= collision(int(x)-upperX,int(y+top),grid,width);
+    flags |= collision(int(x)+upperX,int(y+top),grid,width);
+    flags |= collision(int(x)-side,int(y-1.f),grid,width);
+    flags |= collision(int(x)+side,int(y-1.f),grid,width);
+    flags |= collision(int(x)-lowerX,int(y+lower),grid,width);
+    flags |= collision(int(x)+lowerX,int(y+lower),grid,width);
+    return flags | collision(int(x),int(y+(rewind ? 12.f : 7.f)),grid,width);
+}
+void reflect(float& vx, int flags)
+{
+    if (flags & 1) { vx = std::abs(vx); }
+    if (flags & 2) { vx = -std::abs(vx); }
+}
+} // namespace
+
+int EggFlight::aimAngle(int centerX, int pointerX, int pointerY)
+{
+    // 0x401E40 / 0x42BBC0: target stays at least 10 pixels above the sling.
+    const double dx = double(pointerX) - centerX, dy = double(std::min(pointerY,422)) - 432;
+    const double degrees = std::abs(std::atan(dx / dy) / double(pi) * 180.0);
+    return int(dx >= 0 ? degrees : 360.0 - degrees) % 360;
+}
+
+EggFlight EggFlight::launch(int centerX, int angle, unsigned type)
+{
+    if (centerX < -10000 || centerX > 10000 || angle < 0 || angle >= 360 || type < 1 || type > 19) {
+        throw std::invalid_argument("Unsupported ordinary egg flight");
+    }
+    EggFlight result;
+    const double radians = double(pi) * angle / 180.0;
+    result.vx_ = float(std::sin(radians));
+    result.vy_ = float(-std::cos(radians));
+    // Loaded egg 0x401D30; launch copies its position in 0x4012A0.
+    result.x_ = float(centerX - double(result.vx_) * 25.0);
+    result.y_ = float(432 - float(double(result.vy_) * 25.0));
+    result.type_ = type;
+    return result;
+}
+
+void EggFlight::update(StompedGrid& grid, int boardWidth)
+{
+    if (state_ != State::Flying) { return; }
+    // Fail closed on unsupported geometry or runaway shots; these are port guards.
+    if (boardWidth < 57 || boardWidth > 490 || !std::isfinite(grid.originY) ||
+        std::abs(grid.originY) > 10000 || ++ticks_ > 4096) { state_ = State::Stopped; return; }
+    int flags = 0;
+    for (int step = 0; step < 10; ++step) {
+        x_ += vx_;
+        y_ += vy_;
+        flags |= probe(x_,y_,grid,boardWidth,false);
+        reflect(vx_,flags);
+        if (flags & 0x14) { attach(grid,boardWidth); return; }
+    }
+    if (y_ > 570 || y_ < -10000) { state_ = State::Stopped; }
+}
+
+void EggFlight::attach(StompedGrid& grid, int boardWidth)
+{
+    auto p = tileAt(x_,y_,grid,boardWidth);
+    unsigned rewound = 0;
+    // 0x414D60: occupied target -> groups of 15 backwards substeps, then re-map.
+    while (valid(p) && (grid.cell(p.column,p.row) & 255)) {
+        int flags = 0;
+        for (int i = 0; i < 15; ++i) {
+            x_ -= vx_;
+            y_ -= vy_;
+            flags |= probe(x_,y_,grid,boardWidth,true);
+            reflect(vx_,flags);
+            if (y_ > 570 || ++rewound >= 4096) { state_ = State::Stopped; return; }
+        }
+        p = tileAt(x_,y_,grid,boardWidth);
+    }
+    if (!valid(p)) { state_ = State::Stopped; return; }
+    auto& word = grid.cells[std::size_t(p.column * StompedGrid::rows + p.row)];
+    word = (word & 0xffffe000u) | type_; // 0x416590: type byte, clear bonus field for ordinary eggs.
+    grid.lastRow = std::max(grid.lastRow,float(p.row));
+    landing_ = p;
+    state_ = State::Attached;
+}
