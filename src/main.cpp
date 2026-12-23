@@ -1,7 +1,12 @@
 #include <SDL.h>
 #include "image_loader.h"
+#include "bitmap_font.h"
+#include "properties.h"
+#include "text_renderer.h"
 
 #include <algorithm>
+#include <array>
+#include <charconv>
 #include <iostream>
 #include <limits>
 #include <memory>
@@ -20,8 +25,14 @@ int reportSdlError(const char* operation)
 struct Options {
     bool smokeTest = false;
     bool verifyImages = false;
+    bool verifyFonts = false;
     std::filesystem::path dataDirectory = "data-original";
     std::string imageName;
+    std::string fontName;
+    std::optional<std::string> text;
+    std::string stringId;
+    std::string propertiesFile = "properties/default.xml";
+    int wrapWidth = 600;
 };
 
 Options parseOptions(int argc, char** argv)
@@ -33,20 +44,45 @@ Options parseOptions(int argc, char** argv)
             options.smokeTest = true;
         } else if (argument == "--verify-images") {
             options.verifyImages = true;
-        } else if ((argument == "--data-dir" || argument == "--image") && index + 1 < argc) {
+        } else if (argument == "--verify-fonts") {
+            options.verifyFonts = true;
+        } else if ((argument == "--data-dir" || argument == "--image" || argument == "--font" ||
+                    argument == "--text" || argument == "--string-id" || argument == "--properties" ||
+                    argument == "--wrap-width") && index + 1 < argc) {
             const std::string value(argv[++index]);
             if (argument == "--data-dir") {
                 options.dataDirectory = std::filesystem::u8path(value);
-            } else {
+            } else if (argument == "--image") {
                 options.imageName = value;
+            } else if (argument == "--font") {
+                options.fontName = value;
+            } else if (argument == "--text") {
+                options.text = value;
+            } else if (argument == "--string-id") {
+                options.stringId = value;
+            } else if (argument == "--properties") {
+                options.propertiesFile = value;
+            } else {
+                const auto parsed = std::from_chars(value.data(), value.data() + value.size(), options.wrapWidth);
+                if (parsed.ec != std::errc{} || parsed.ptr != value.data() + value.size() || options.wrapWidth < 0) {
+                    throw std::invalid_argument("--wrap-width requires a nonnegative integer");
+                }
             }
         } else {
             throw std::invalid_argument("Usage: dynomite-sdl [--smoke-test] [--data-dir PATH] "
-                                        "[--image RESOURCE | --verify-images]");
+                "[--image RESOURCE] [--font DESCRIPTOR] [--text TEXT | --string-id ID] "
+                "[--properties XML] [--wrap-width PIXELS] [--verify-images] [--verify-fonts]");
         }
     }
-    if (options.verifyImages && (!options.imageName.empty() || options.smokeTest)) {
-        throw std::invalid_argument("--verify-images runs separately from image preview and smoke test");
+    if (options.text && !options.stringId.empty()) {
+        throw std::invalid_argument("Choose --text or --string-id");
+    }
+    if ((options.verifyImages || options.verifyFonts) && (!options.imageName.empty() ||
+        !options.fontName.empty() || options.text || !options.stringId.empty() || options.smokeTest)) {
+        throw std::invalid_argument("Resource verification runs separately from preview and smoke test");
+    }
+    if (options.fontName.empty() && (options.text || !options.stringId.empty())) {
+        options.fontName = "data/TinyFont.txt";
     }
     return options;
 }
@@ -72,6 +108,31 @@ int verifyImages(const ImageLoader& loader)
     }
     std::cout << "Verified " << names.size() << " image files and extension-free resources, "
               << failures << " failures\n";
+    return failures == 0 ? 0 : 1;
+}
+
+int verifyFonts(const ImageLoader& resources, const std::string& propertiesFile)
+{
+    constexpr std::array<const char*, 6> descriptors = {
+        "data/AnnounceFont.txt", "data/TinyFont.txt", "data/Whitefont.txt",
+        "data/whitefont2.txt", "data/Whitefontsmall.txt", "data/WizardFont.txt"
+    };
+    int failures = 0;
+    for (const auto* descriptor : descriptors) {
+        try {
+            const auto font = BitmapFont::load(resources, descriptor);
+            const auto layout = font.layout("ABC abc 0123!?\nAB CD", 60);
+            std::cout << descriptor << ", ascent " << font.ascent() << ", height " << font.height()
+                      << ", line spacing " << font.lineSpacing() << ", sample lines " << layout.lines << '\n';
+        } catch (const std::exception& error) {
+            std::cerr << error.what() << '\n';
+            ++failures;
+        }
+    }
+    const auto properties = Properties::parse(resources.readText(propertiesFile));
+    std::cout << "Loaded " << properties.stringCount() << " string properties and "
+              << properties.arrayCount() << " string arrays\n";
+    std::cout << "Verified " << descriptors.size() << " font descriptors, " << failures << " failures\n";
     return failures == 0 ? 0 : 1;
 }
 
@@ -110,10 +171,13 @@ int runPlatform(const Options& options)
     }
 
     std::unique_ptr<SDL_Texture, decltype(&SDL_DestroyTexture)> texture(nullptr, SDL_DestroyTexture);
+    std::optional<ImageLoader> resources;
+    if (!options.imageName.empty() || !options.fontName.empty()) {
+        resources.emplace(options.dataDirectory);
+    }
     SDL_Rect destination{};
     if (!options.imageName.empty()) {
-        ImageLoader loader(options.dataDirectory);
-        const auto image = loader.load(options.imageName);
+        const auto image = resources->load(options.imageName);
         if (image.width > std::numeric_limits<int>::max() / 4) {
             throw std::runtime_error("Image pitch exceeds the SDL limit");
         }
@@ -130,6 +194,22 @@ int runPlatform(const Options& options)
         destination.x = (logicalWidth - destination.w) / 2;
         destination.y = (logicalHeight - destination.h) / 2;
         std::cout << "Loaded " << options.imageName << " (" << image.width << 'x' << image.height << ")\n";
+    }
+
+    std::unique_ptr<TextRenderer> textRenderer;
+    TextLayout textLayout;
+    if (!options.fontName.empty()) {
+        const auto font = BitmapFont::load(*resources, options.fontName);
+        std::string text = options.text.value_or("ABC abc 0123!?");
+        if (!options.stringId.empty()) {
+            const auto properties = Properties::parse(resources->readText(options.propertiesFile));
+            text = properties.string(options.stringId);
+        }
+        textLayout = font.layout(text, options.wrapWidth);
+        textRenderer = std::make_unique<TextRenderer>(renderer.get(), font);
+        std::cout << "Loaded font " << options.fontName << ", ascent " << font.ascent()
+                  << ", height " << font.height() << ", text " << textLayout.width << 'x'
+                  << textLayout.height << ", " << textLayout.lines << " lines\n";
     }
 
     SDL_RendererInfo rendererInfo{};
@@ -168,6 +248,9 @@ int runPlatform(const Options& options)
         if (texture && SDL_RenderCopy(renderer.get(), texture.get(), nullptr, &destination) != 0) {
             return reportSdlError("SDL_RenderCopy");
         }
+        if (textRenderer) {
+            textRenderer->draw(textLayout, 20, 20);
+        }
         SDL_RenderPresent(renderer.get());
 
         // Exercise the same event-driven exit used by a visible window.
@@ -199,13 +282,13 @@ int main(int argc, char** argv)
     Options options;
     try {
         options = parseOptions(argc, argv);
-    } catch (const std::invalid_argument& error) {
+    } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 2;
     }
 
     SDL_SetMainReady();
-    const Uint32 initializationFlags = options.verifyImages ? 0 :
+    const Uint32 initializationFlags = (options.verifyImages || options.verifyFonts) ? 0 :
         SDL_INIT_VIDEO | SDL_INIT_TIMER | SDL_INIT_EVENTS;
     if (SDL_Init(initializationFlags) != 0) {
         const int result = reportSdlError("SDL_Init");
@@ -214,8 +297,15 @@ int main(int argc, char** argv)
     }
     int result = 1;
     try {
-        if (options.verifyImages) {
-            result = verifyImages(ImageLoader(options.dataDirectory));
+        if (options.verifyImages || options.verifyFonts) {
+            const ImageLoader resources(options.dataDirectory);
+            result = 0;
+            if (options.verifyImages) {
+                result |= verifyImages(resources);
+            }
+            if (options.verifyFonts) {
+                result |= verifyFonts(resources, options.propertiesFile);
+            }
         } else {
             result = runPlatform(options);
         }

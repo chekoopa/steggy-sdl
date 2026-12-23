@@ -37,17 +37,30 @@ target_compile_features(image_loader PUBLIC cxx_std_17)
 target_include_directories(image_loader PUBLIC src)
 target_link_libraries(image_loader PUBLIC SDL2::SDL2 PRIVATE image_decoder)
 
+set(tinyxml2_BUILD_TESTING OFF CACHE BOOL "" FORCE)
+set(tinyxml2_SHARED_LIBS OFF CACHE BOOL "" FORCE)
+FetchContent_Declare(tinyxml2
+    GIT_REPOSITORY https://github.com/leethomason/tinyxml2.git
+    GIT_TAG 321ea883b7190d4e85cae5512a12e5eaa8f8731f
+)
+FetchContent_MakeAvailable(tinyxml2)
+
+add_library(text_resources STATIC src/bitmap_font.cpp src/properties.cpp src/text_renderer.cpp)
+target_link_libraries(text_resources PUBLIC image_loader PRIVATE tinyxml2::tinyxml2)
+
 add_executable(dynomite-sdl src/main.cpp)
 target_compile_features(dynomite-sdl PRIVATE cxx_std_17)
 target_compile_definitions(dynomite-sdl PRIVATE SDL_MAIN_HANDLED)
-target_link_libraries(dynomite-sdl PRIVATE image_loader)
+target_link_libraries(dynomite-sdl PRIVATE text_resources)
 
 if(MSVC)
     target_compile_options(dynomite-sdl PRIVATE /W4 /permissive-)
     target_compile_options(image_loader PRIVATE /W4 /permissive-)
+    target_compile_options(text_resources PRIVATE /W4 /permissive-)
 else()
     target_compile_options(dynomite-sdl PRIVATE -Wall -Wextra -Wpedantic)
     target_compile_options(image_loader PRIVATE -Wall -Wextra -Wpedantic)
+    target_compile_options(text_resources PRIVATE -Wall -Wextra -Wpedantic)
 endif()
 
 include(CTest)
@@ -59,9 +72,16 @@ if(BUILD_TESTING)
     add_test(NAME image-loader COMMAND image-loader-test
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures" "${CMAKE_CURRENT_BINARY_DIR}")
     set_tests_properties(image-loader PROPERTIES TIMEOUT 15)
+    add_executable(text-resources-test tests/text_resources_test.cpp)
+    target_compile_definitions(text-resources-test PRIVATE SDL_MAIN_HANDLED)
+    target_link_libraries(text-resources-test PRIVATE text_resources)
+    add_test(NAME text-resources COMMAND text-resources-test
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures" "${CMAKE_CURRENT_BINARY_DIR}")
+    set_tests_properties(text-resources PROPERTIES TIMEOUT 15)
 endif()
 
-set(deploymentFiles "${CMAKE_CURRENT_SOURCE_DIR}/third_party/stb_image.LICENSE.txt")
+set(deploymentFiles "${CMAKE_CURRENT_SOURCE_DIR}/third_party/stb_image.LICENSE.txt"
+    "${tinyxml2_SOURCE_DIR}/LICENSE.txt")
 if(WIN32 AND MINGW)
     get_filename_component(compilerDirectory "${CMAKE_CXX_COMPILER}" DIRECTORY)
     foreach(runtimeName IN ITEMS libgcc_s_seh-1.dll libstdc++-6.dll libwinpthread-1.dll)
@@ -77,7 +97,7 @@ get_target_property(SDL2_LIBRARY_TYPE SDL2::SDL2 TYPE)
 if(WIN32 AND SDL2_LIBRARY_TYPE STREQUAL "SHARED_LIBRARY")
     list(APPEND deploymentFiles "$<TARGET_FILE:SDL2::SDL2>")
 endif()
-foreach(runtimeTarget IN ITEMS dynomite-sdl image-loader-test)
+foreach(runtimeTarget IN ITEMS dynomite-sdl image-loader-test text-resources-test)
     if(TARGET ${runtimeTarget})
         add_custom_command(TARGET ${runtimeTarget} POST_BUILD
             COMMAND ${CMAKE_COMMAND} -E copy_if_different

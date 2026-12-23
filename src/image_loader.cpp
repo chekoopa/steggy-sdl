@@ -155,6 +155,22 @@ Image ImageLoader::load(const std::string& resource, bool lookForAlpha) const
     return std::move(*image);
 }
 
+std::string ImageLoader::readText(const std::string& resource) const
+{
+    const auto name = normalizeName(resource);
+    const auto found = files_.find(name);
+    if (found == files_.end()) {
+        throw std::runtime_error("Text resource was not found: " + name);
+    }
+    std::size_t size = 0;
+    std::unique_ptr<void, decltype(&SDL_free)> bytes(
+        SDL_LoadFile(found->second.u8string().c_str(), &size), SDL_free);
+    if (!bytes) {
+        throw std::runtime_error("Could not read " + name + ": " + SDL_GetError());
+    }
+    return std::string(static_cast<const char*>(bytes.get()), size);
+}
+
 std::vector<std::string> ImageLoader::imageNames() const
 {
     std::vector<std::string> names;

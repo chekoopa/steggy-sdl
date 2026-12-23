@@ -19,6 +19,7 @@ public:
     explicit ImageLoader(const std::filesystem::path& dataDirectory);
 
     Image load(const std::string& resource, bool lookForAlpha = true) const;
+    std::string readText(const std::string& resource) const;
     std::vector<std::string> imageNames() const;
 
 private:
