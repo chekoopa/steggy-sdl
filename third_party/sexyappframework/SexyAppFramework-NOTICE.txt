@@ -1,7 +1,10 @@
 This product includes portions of the PopCap Games Framework, © 2005-2009 PopCap Games, Inc.  All rights reserved. (http://popcapframework.sourceforge.net/).
 
-DescParser and DataElement are adapted from PeggleCommunity/PopCapFramework,
+DescParser, DataElement and selected ButtonWidget/HyperlinkWidget behavior
+are adapted from PeggleCommunity/PopCapFramework,
 commit 64e541b8bd74810af1b67156be49103b5b9d22b3.
 
-The adapted sources use SDL stream IO and standard C++ headers.
+The adapted sources use SDL stream IO and standard C++ headers. UiWidgets
+contains a limited interface and behavior subset, not the complete widget tree.
+See README.md for the changed ownership and rendering contracts.
 See PopCap-Framework-LICENSE.txt for the complete license.

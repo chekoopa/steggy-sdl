@@ -4,6 +4,7 @@
 #include "properties.h"
 #include "text_renderer.h"
 #include "platform_loop.h"
+#include "title_preview.h"
 
 #include <algorithm>
 #include <array>
@@ -27,6 +28,7 @@ struct Options {
     bool smokeTest = false;
     bool verifyImages = false;
     bool verifyFonts = false;
+    bool titlePreview = false;
     std::filesystem::path dataDirectory = "data-original";
     std::string imageName;
     std::string fontName;
@@ -47,6 +49,8 @@ Options parseOptions(int argc, char** argv)
             options.verifyImages = true;
         } else if (argument == "--verify-fonts") {
             options.verifyFonts = true;
+        } else if (argument == "--title-preview") {
+            options.titlePreview = true;
         } else if ((argument == "--data-dir" || argument == "--image" || argument == "--font" ||
                     argument == "--text" || argument == "--string-id" || argument == "--properties" ||
                     argument == "--wrap-width") && index + 1 < argc) {
@@ -72,15 +76,20 @@ Options parseOptions(int argc, char** argv)
         } else {
             throw std::invalid_argument("Usage: dynomite-sdl [--smoke-test] [--data-dir PATH] "
                 "[--image RESOURCE] [--font DESCRIPTOR] [--text TEXT | --string-id ID] "
-                "[--properties XML] [--wrap-width PIXELS] [--verify-images] [--verify-fonts]");
+                "[--properties XML] [--wrap-width PIXELS] [--verify-images] [--verify-fonts] [--title-preview]");
         }
     }
     if (options.text && !options.stringId.empty()) {
         throw std::invalid_argument("Choose --text or --string-id");
     }
     if ((options.verifyImages || options.verifyFonts) && (!options.imageName.empty() ||
-        !options.fontName.empty() || options.text || !options.stringId.empty() || options.smokeTest)) {
+        !options.fontName.empty() || options.text || !options.stringId.empty() || options.smokeTest ||
+        options.titlePreview)) {
         throw std::invalid_argument("Resource verification runs separately from preview and smoke test");
+    }
+    if (options.titlePreview && (!options.imageName.empty() || !options.fontName.empty() ||
+        options.text || !options.stringId.empty())) {
+        throw std::invalid_argument("Title preview runs separately from image/text preview");
     }
     if (options.fontName.empty() && (options.text || !options.stringId.empty())) {
         options.fontName = "data/TinyFont.txt";
@@ -173,8 +182,15 @@ int runPlatform(const Options& options)
 
     std::unique_ptr<SDL_Texture, decltype(&SDL_DestroyTexture)> texture(nullptr, SDL_DestroyTexture);
     std::optional<ImageLoader> resources;
-    if (!options.imageName.empty() || !options.fontName.empty()) {
+    if (!options.imageName.empty() || !options.fontName.empty() || options.titlePreview) {
         resources.emplace(options.dataDirectory);
+    }
+
+    std::unique_ptr<TitlePreview> titlePreview;
+    if (options.titlePreview) {
+        titlePreview = std::make_unique<TitlePreview>(renderer.get(), SDL_GetWindowID(window.get()),
+            *resources, options.propertiesFile);
+        std::cout << "Title drawing preview (full bar, quit hyperlink; game-start flow pending)\n";
     }
     SDL_Rect destination{};
     if (!options.imageName.empty()) {
@@ -230,6 +246,9 @@ int runPlatform(const Options& options)
     UpdateClock updateClock(SDL_GetTicks64());
     const auto handleEvent = [&](const SDL_Event& event) {
         platform.handleEvent(event);
+        if (titlePreview) {
+            titlePreview->handleEvent(event, platform.focused());
+        }
         if (event.type == SDL_APP_WILLENTERBACKGROUND ||
             event.type == SDL_APP_DIDENTERBACKGROUND ||
             event.type == SDL_APP_DIDENTERFOREGROUND) {
@@ -245,7 +264,7 @@ int runPlatform(const Options& options)
         while (SDL_PollEvent(&event)) {
             handleEvent(event);
         }
-        if (!platform.running()) {
+        if (!platform.running() || (titlePreview && titlePreview->quitRequested())) {
             break;
         }
         updateClock.beginFrame(SDL_GetTicks64(), platform.suspended());
@@ -256,7 +275,9 @@ int runPlatform(const Options& options)
             continue;
         }
         while (updateClock.takeUpdate()) {
-            // The game/widget update will be dispatched here as it is ported.
+            if (titlePreview) {
+                titlePreview->update();
+            }
             ++updateCount;
         }
 
@@ -272,27 +293,52 @@ int runPlatform(const Options& options)
         if (textRenderer) {
             textRenderer->draw(textLayout, 20, 20);
         }
+        if (titlePreview) {
+            titlePreview->draw();
+        }
         SDL_RenderPresent(renderer.get());
 
         // Exercise the same event-driven exit used by a visible window.
         if (smokeTest && ++smokeFrames == 3) {
-            SDL_Event quitEvent{};
-            quitEvent.type = SDL_QUIT;
-            if (SDL_PushEvent(&quitEvent) != 1) {
-                return reportSdlError("SDL_PushEvent");
+            if (titlePreview) {
+                SDL_Event focus{};
+                focus.type = SDL_WINDOWEVENT;
+                focus.window.windowID = SDL_GetWindowID(window.get());
+                focus.window.event = SDL_WINDOWEVENT_FOCUS_GAINED;
+                SDL_Event click{};
+                click.type = SDL_MOUSEBUTTONDOWN;
+                click.button.windowID = SDL_GetWindowID(window.get());
+                click.button.button = SDL_BUTTON_LEFT;
+                click.button.clicks = 1;
+                click.button.x = 320;
+                click.button.y = 450;
+                if (SDL_PushEvent(&focus) != 1 || SDL_PushEvent(&click) != 1) {
+                    return reportSdlError("SDL_PushEvent");
+                }
+                click.type = SDL_MOUSEBUTTONUP;
+                if (SDL_PushEvent(&click) != 1) {
+                    return reportSdlError("SDL_PushEvent");
+                }
+            } else {
+                SDL_Event quitEvent{};
+                quitEvent.type = SDL_QUIT;
+                if (SDL_PushEvent(&quitEvent) != 1) {
+                    return reportSdlError("SDL_PushEvent");
+                }
             }
         }
         SDL_Delay(smokeTest ? UpdateClock::stepMilliseconds : 1);
     }
 
     if (smokeTest) {
-        if (smokeFrames != 3 || updateCount == 0 || SDL_GetPerformanceFrequency() == 0 ||
+        if (smokeFrames != 3 || updateCount == 0 ||
+            (titlePreview && !titlePreview->quitRequested()) || SDL_GetPerformanceFrequency() == 0 ||
             SDL_GetPerformanceCounter() <= startCounter) {
             std::cerr << "Platform smoke test failed\n";
             return 1;
         }
         std::cout << "Platform smoke test passed (3 frames, " << updateCount
-                  << " fixed updates, timer, quit event)\n";
+                  << " fixed updates, timer, " << (titlePreview ? "quit hyperlink" : "quit event") << ")\n";
     }
     return 0;
 }
