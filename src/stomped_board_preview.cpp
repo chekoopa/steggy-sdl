@@ -7,9 +7,10 @@
 #include <algorithm>
 
 StompedBoardPreview::StompedBoardPreview(SDL_Renderer* renderer, Uint32 windowId,
-    const ImageLoader& resources, StompedLevels levels, int difficulty)
+    const ImageLoader& resources, StompedLevels levels, int difficulty, std::uint32_t randomSeed)
     : renderer_(renderer), windowId_(windowId), levels_(std::move(levels)),
       roundIndex_(levels_.startingRound(difficulty)), grid_(round().grid),
+      queue_(round()), random_(randomSeed >> 1,randomSeed),
       sidebar_(renderer, resources.load("images/sidebar")), background_(renderer, resources.load("images/jungleback")),
       eggs_(renderer, resources.load("images/eggsheet")), buttons_(renderer, resources.load("images/sidebarbuttons")),
       score_(renderer, resources.load("images/scorefont")), leftWall_(renderer, resources.load("images/leftwall")),
@@ -43,21 +44,20 @@ void StompedBoardPreview::handleEvent(const SDL_Event& event, bool focused)
         event.button.button == SDL_BUTTON_LEFT && event.button.x >= 150 && event.button.x < 640 &&
         event.button.y >= 0 && event.button.y < 480 && loaded_ && !flight_) {
         flight_ = loaded_;
+        queue_.fired(loaded_->type());
         loaded_.reset();
     }
 }
 
 void StompedBoardPreview::loadNextEgg()
 {
-    if (nextEgg_ >= round().eggSequence.size()) { return; }
-    const auto type = round().eggSequence[nextEgg_];
-    if (type < 1 || type > 19 || round().extraSequence[nextEgg_] != 0) {
-        std::cerr << "Stomped shot preview stopped at queue entry " << nextEgg_
-            << ": random, bomb and bonus egg generation is not ported yet\n";
+    const auto egg = queue_.next(grid_,random_);
+    if (egg.type < 1 || egg.type > 19 || egg.bonus != 0) {
+        std::cerr << "Stomped shot preview stopped at queue position " << queue_.position()
+            << ": unsupported egg type " << egg.type << " or bonus " << egg.bonus << '\n';
         return;
     }
-    loaded_ = EggFlight::launch(250 + round().horizontalOffset,angle_,type);
-    ++nextEgg_;
+    loaded_ = EggFlight::launch(250 + round().horizontalOffset,angle_,egg.type);
 }
 
 void StompedBoardPreview::update()

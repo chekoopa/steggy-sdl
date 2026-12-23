@@ -8,3 +8,6 @@ The adapted sources use SDL stream IO and standard C++ headers. UiWidgets
 contains a limited interface and behavior subset, not the complete widget tree.
 See README.md for the changed ownership and rendering contracts.
 See PopCap-Framework-LICENSE.txt for the complete license.
+
+LegacyMTRand is a reduced MTRand adaptation with EXE-compatible older seeding.
+See MTRand-LICENSE.txt for the Matsumoto/Nishimura notice and terms.

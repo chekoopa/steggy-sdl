@@ -78,10 +78,14 @@ target_link_libraries(egg_flight PUBLIC stomped_catalog)
 add_library(egg_resolution STATIC src/egg_resolution.cpp)
 target_link_libraries(egg_resolution PUBLIC stomped_catalog)
 
+add_library(egg_queue STATIC src/egg_queue.cpp third_party/sexyappframework/LegacyMTRand.cpp)
+target_include_directories(egg_queue PUBLIC third_party/sexyappframework)
+target_link_libraries(egg_queue PUBLIC stomped_catalog)
+
 add_library(ui_bridge STATIC src/ui_bridge.cpp src/title_preview.cpp src/menu_preview.cpp src/stomped_picker.cpp
     src/stomped_board_preview.cpp)
 target_link_libraries(ui_bridge PUBLIC sexy_ui text_resources)
-target_link_libraries(ui_bridge PUBLIC intro_menu_state stomped_catalog egg_flight egg_resolution)
+target_link_libraries(ui_bridge PUBLIC intro_menu_state stomped_catalog egg_flight egg_resolution egg_queue)
 
 add_executable(dynomite-sdl src/main.cpp)
 target_compile_features(dynomite-sdl PRIVATE cxx_std_17)
@@ -100,6 +104,7 @@ if(MSVC)
     target_compile_options(stomped_catalog PRIVATE /W4 /permissive-)
     target_compile_options(egg_flight PRIVATE /W4 /permissive-)
     target_compile_options(egg_resolution PRIVATE /W4 /permissive-)
+    target_compile_options(egg_queue PRIVATE /W4 /permissive-)
 else()
     target_compile_options(dynomite-sdl PRIVATE -Wall -Wextra -Wpedantic)
     target_compile_options(image_loader PRIVATE -Wall -Wextra -Wpedantic)
@@ -112,6 +117,7 @@ else()
     target_compile_options(stomped_catalog PRIVATE -Wall -Wextra -Wpedantic)
     target_compile_options(egg_flight PRIVATE -Wall -Wextra -Wpedantic)
     target_compile_options(egg_resolution PRIVATE -Wall -Wextra -Wpedantic)
+    target_compile_options(egg_queue PRIVATE -Wall -Wextra -Wpedantic)
 endif()
 
 include(CTest)
@@ -160,12 +166,17 @@ if(BUILD_TESTING)
     target_link_libraries(egg-resolution-test PRIVATE egg_resolution)
     add_test(NAME egg-resolution COMMAND egg-resolution-test)
     set_tests_properties(egg-resolution PROPERTIES TIMEOUT 15)
+    add_executable(egg-queue-test tests/egg_queue_test.cpp)
+    target_link_libraries(egg-queue-test PRIVATE egg_queue)
+    add_test(NAME egg-queue COMMAND egg-queue-test)
+    set_tests_properties(egg-queue PROPERTIES TIMEOUT 15)
 endif()
 
 set(deploymentFiles "${CMAKE_CURRENT_SOURCE_DIR}/third_party/stb_image.LICENSE.txt"
     "${tinyxml2_SOURCE_DIR}/LICENSE.txt"
     "${CMAKE_CURRENT_SOURCE_DIR}/third_party/sexyappframework/PopCap-Framework-LICENSE.txt"
-    "${CMAKE_CURRENT_SOURCE_DIR}/third_party/sexyappframework/SexyAppFramework-NOTICE.txt")
+    "${CMAKE_CURRENT_SOURCE_DIR}/third_party/sexyappframework/SexyAppFramework-NOTICE.txt"
+    "${CMAKE_CURRENT_SOURCE_DIR}/third_party/sexyappframework/MTRand-LICENSE.txt")
 if(WIN32 AND MINGW)
     get_filename_component(compilerDirectory "${CMAKE_CXX_COMPILER}" DIRECTORY)
     foreach(runtimeName IN ITEMS libgcc_s_seh-1.dll libstdc++-6.dll libwinpthread-1.dll)
@@ -181,7 +192,7 @@ get_target_property(SDL2_LIBRARY_TYPE SDL2::SDL2 TYPE)
 if(WIN32 AND SDL2_LIBRARY_TYPE STREQUAL "SHARED_LIBRARY")
     list(APPEND deploymentFiles "$<TARGET_FILE:SDL2::SDL2>")
 endif()
-foreach(runtimeTarget IN ITEMS dynomite-sdl image-loader-test text-resources-test platform-loop-test ui-bridge-test intro-menu-state-test stomped-catalog-test stomped-levels-test egg-flight-test egg-resolution-test)
+foreach(runtimeTarget IN ITEMS dynomite-sdl image-loader-test text-resources-test platform-loop-test ui-bridge-test intro-menu-state-test stomped-catalog-test stomped-levels-test egg-flight-test egg-resolution-test egg-queue-test)
     if(TARGET ${runtimeTarget})
         add_custom_command(TARGET ${runtimeTarget} POST_BUILD
             COMMAND ${CMAKE_COMMAND} -E copy_if_different

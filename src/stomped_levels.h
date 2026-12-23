@@ -14,6 +14,8 @@ struct StompedGrid {
     std::array<std::uint8_t, 43> serializedTail{};
     std::vector<EggCellPosition> attachments;
     std::uint32_t cell(int column, int row) const;
+    std::uint32_t eggTypeLimit() const; // EXE grid +16, serializedTail +8
+    void setEggTypeLimit(std::uint32_t value);
 };
 
 struct StompedRound {

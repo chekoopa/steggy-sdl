@@ -115,6 +115,7 @@ void EggFlight::attach(StompedGrid& grid, int boardWidth)
     auto& word = grid.cells[std::size_t(p.column * StompedGrid::rows + p.row)];
     word = (word & 0xffffe000u) | type_; // 0x416590: type byte, clear bonus field for ordinary eggs.
     grid.lastRow = std::max(grid.lastRow,float(p.row));
+    if (type_ > grid.eggTypeLimit()) { grid.setEggTypeLimit(type_); }
     landing_ = p;
     state_ = State::Attached;
 }

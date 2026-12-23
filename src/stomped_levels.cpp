@@ -12,6 +12,17 @@ std::uint32_t StompedGrid::cell(int column, int row) const
     return cells[std::size_t(column * rows + row)];
 }
 
+std::uint32_t StompedGrid::eggTypeLimit() const
+{
+    std::uint32_t value = 0;
+    for (unsigned i = 0; i < 4; ++i) { value |= std::uint32_t(serializedTail[8+i]) << (8*i); }
+    return value;
+}
+void StompedGrid::setEggTypeLimit(std::uint32_t value)
+{
+    for (unsigned i = 0; i < 4; ++i) { serializedTail[8+i] = std::uint8_t(value >> (8*i)); }
+}
+
 StompedLevels StompedLevels::parse(const std::vector<std::uint8_t>& bytes, const std::string& resource)
 {
     StompedLevels result;

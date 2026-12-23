@@ -49,16 +49,19 @@ void testCeilingAndGrid()
     expect(egg.state() == EggFlight::State::Attached && egg.y() == 40,"First probe must hit at center Y=40");
     expect(egg.landing().column == 4 && egg.landing().row == 0 && grid.cell(4,0) == 0x10000003 && grid.lastRow == 0,
         "Ceiling insertion mapped to the wrong cell");
+    expect(grid.eggTypeLimit() == 3,"Insertion did not raise the grid's random type limit");
     egg.update(grid,306);
     expect(egg.y() == 40,"Attached egg kept moving");
 
     grid = emptyGrid();
     grid.cells[400] = 2;
     grid.lastRow = 0;
+    grid.setEggTypeLimit(20);
     egg = EggFlight::launch(250,0,1);
     finish(egg,grid);
     expect(egg.landing().column == 4 && egg.landing().row == 1 && grid.cell(4,0) == 2 && grid.cell(4,1) == 1,
         "Cell collision did not insert into the staggered next row");
+    expect(grid.eggTypeLimit() == 20,"Insertion reduced the grid's random type limit");
     // Both existing and inserted eggs remain: match callbacks are deliberately outside this module.
 
     grid = emptyGrid();

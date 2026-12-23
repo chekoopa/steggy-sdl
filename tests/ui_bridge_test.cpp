@@ -446,8 +446,15 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
     expect(SDL_SaveBMP(surface.get(),(parent / "stomped-detached-eggs.bmp").u8string().c_str()) == 0,SDL_GetError());
     for (unsigned i = 0; i < 200; ++i) { bridge.update(); }
     expect(bridge.fallingEggs() == 0,"Detached eggs remained alive after falling offscreen");
-    StompedBoardPreview hard(renderer.get(),7,resources,originalLevels,3);
-    expect(hard.loadedType() == 0,"Random queue entry was silently replaced with a guessed egg");
+    StompedBoardPreview hard(renderer.get(),7,resources,originalLevels,3,24690);
+    expect(hard.loadedType() == 3,"Hard did not resolve its first random egg from the fixed game seed");
+    hard.handleEvent(pointer(SDL_MOUSEMOTION,400,60),true);
+    hard.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,400,60),true);
+    for (unsigned i = 0; i < 200 && hard.shotInFlight(); ++i) { hard.update(); }
+    expect(!hard.shotInFlight() && hard.loadedType() >= 1 && hard.loadedType() <= 7 && hard.loadedType() != 3,
+        "Hard did not reload a random eligible color excluding the previous shot");
+    hard.draw();
+    expect(SDL_SaveBMP(surface.get(),(parent / "stomped-hard-random.bmp").u8string().c_str()) == 0,SDL_GetError());
 
     // Copy only the assets needed by this flow into an isolated fixture directory.
     // Synthetic EGG files contain preview headers, not playable level bodies.

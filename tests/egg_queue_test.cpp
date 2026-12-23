@@ -1,0 +1,138 @@
+#include "egg_queue.h"
+
+#include <iostream>
+#include <stdexcept>
+
+namespace {
+void expect(bool condition, const char* message)
+{
+    if (!condition) { throw std::runtime_error(message); }
+}
+StompedRound round()
+{
+    StompedRound result;
+    result.eggSequence.fill(20);
+    result.grid.lastRow = 0;
+    result.grid.setEggTypeLimit(4);
+    result.grid.cells[0] = 1;
+    result.grid.cells[100] = 2;
+    return result;
+}
+struct ScriptedRandom : EggRandomSource {
+    std::vector<unsigned> values;
+    unsigned repeat = 2, calls = 0, fallbackCalls = 0;
+    std::uint32_t fallbackValue = 13;
+    std::vector<unsigned> bounds;
+    unsigned range(unsigned bound) override
+    {
+        bounds.push_back(bound);
+        const auto value = calls < values.size() ? values[calls] : repeat;
+        ++calls;
+        expect(value < bound,"Invalid scripted random input");
+        return value;
+    }
+    std::uint32_t fallback() override { ++fallbackCalls; return fallbackValue; }
+};
+void testStreams()
+{
+    EggRandom random(12345,0);
+    const unsigned prefix[] = {3,0,4,5,18,12,11,11,10,2,1,4};
+    for (unsigned i = 0; i < 1000; ++i) {
+        const auto value = random.range(20);
+        if (i < 12) { expect(value == prefix[i],"55-word stream prefix differs from the EXE recurrence"); }
+        if (i == 54 || i == 55 || i == 999) {
+            expect(value == (i == 54 ? 8u : i == 55 ? 6u : 7u),"55-word wraparound differs");
+        }
+    }
+    const std::uint32_t mtPrefix[] = {1362922229,2143450242,44471691,564929546,152112058,2115140544,539914770,268830360};
+    for (unsigned i = 0; i < 1000; ++i) {
+        const auto value = random.fallback();
+        if (i < 8) { expect(value == mtPrefix[i],"Legacy MT stream prefix differs"); }
+        if (i == 623 || i == 624 || i == 999) {
+            expect(value == (i == 623 ? 730882493u : i == 624 ? 74634703u : 1309179303u),"Legacy MT block boundary differs");
+        }
+    }
+    EggRandom zero(0,0), explicitDefault(0x40000000u,4357);
+    for (unsigned i = 0; i < 100; ++i) {
+        expect(zero.range(7) == explicitDefault.range(7) && zero.fallback() == explicitDefault.fallback(),
+            "Seed masking or zero-to-4357 MT initialization differs");
+    }
+}
+void testQueueAndCutoff()
+{
+    auto source = round();
+    source.eggSequence[0] = 1; source.eggSequence[1] = 4;
+    source.extraSequence[20] = 7; // EXE's fixed bonus-index scan does not extend the prefix here.
+    EggQueue queue(source);
+    ScriptedRandom random;
+    expect(queue.next(source.grid,random).type == 1 && queue.next(source.grid,random).type == 4 && random.calls == 0,
+        "Scripted queue consumed randomness or changed order");
+    queue.fired(4);
+    for (unsigned i = 0; i < 300; ++i) {
+        const auto egg = queue.next(source.grid,random);
+        expect(egg.type == 2 && egg.bonus == 0,"Generated suffix changed type or retained an ignored bonus");
+    }
+    expect(queue.position() == 2,"Random suffix advanced past the serialized prefix");
+    source.extraSequence[1] = 9; // A bonus at the last nonrandom type retains all 256 entries.
+    EggQueue extended(source);
+    extended.next(source.grid,random);
+    expect(extended.next(source.grid,random).bonus == 9,"Explicit bonus was lost");
+    for (unsigned i = 2; i < 256; ++i) {
+        const auto egg = extended.next(source.grid,random);
+        if (i == 20) { expect(egg.bonus == 7,"Retained late bonus was lost"); }
+    }
+    expect(extended.position() == 256 && extended.next(source.grid,random).bonus == 0 && extended.position() == 256,
+        "Full-length queue crossed its array boundary");
+}
+void testCandidateRules()
+{
+    auto source = round();
+    source.grid.lastRow = 20;
+    source.grid.cells.fill(0);
+    source.grid.cells[9] = 1; // Above the last eleven rows: not eligible.
+    source.grid.cells[10] = 2;
+    source.grid.cells[120] = 0x1203; // Low byte is used despite bonus bits.
+    source.grid.cells[220] = 18; source.grid.cells[320] = 19;
+    EggQueue queue(source);
+    queue.fired(2);
+    ScriptedRandom random;
+    random.values = {0,1,18,19,2,3};
+    expect(queue.next(source.grid,random).type == 3 && random.calls == 6,
+        "Empty/special/old-row/previous color rejection differs");
+
+    source = round();
+    source.grid.cells[100] = 0;
+    EggQueue single(source);
+    single.fired(1);
+    random = {};
+    random.repeat = 1;
+    expect(single.next(source.grid,random).type == 1 && random.calls == 52,
+        "One-color retry did not retain the 51+1-call fallback behavior");
+
+    // A valid candidate arriving on call 51 is still replaced with the previous type.
+    EggQueue late(source);
+    late.fired(2);
+    random = {};
+    random.values.assign(50,0); random.values.push_back(1);
+    expect(late.next(source.grid,random).type == 2 && random.calls == 51,
+        "Accepted 51st candidate bypassed original fallback behavior");
+
+    source.grid.cells.fill(0);
+    source.grid.lastRow = -1;
+    EggQueue initial(source);
+    random = {}; random.repeat = 0;
+    expect(initial.next(source.grid,random).type == 1 && random.calls == 52 && random.bounds.back() == 4,
+        "No-previous-type fallback did not use range(limit)+1");
+    EggQueue bomb(source);
+    bomb.fired(0);
+    random = {}; random.repeat = 0;
+    expect(bomb.next(source.grid,random).type == 2 && random.calls == 52 && random.fallbackCalls == 1,
+        "Previous bomb did not use the separate MT fallback");
+}
+} // namespace
+int main()
+{
+    try { testStreams(); testQueueAndCutoff(); testCandidateRules(); }
+    catch (const std::exception& error) { std::cerr << error.what() << '\n'; return 1; }
+    std::cout << "Legacy game RNG streams, scripted queue and random color selection checks passed\n";
+}
