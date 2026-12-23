@@ -190,7 +190,7 @@ int runPlatform(const Options& options)
     if (options.titlePreview) {
         titlePreview = std::make_unique<TitlePreview>(renderer.get(), SDL_GetWindowID(window.get()),
             *resources, options.propertiesFile);
-        std::cout << "Title -> IntroScreen preview (menu resource loading, Play, initial selection)\n";
+        std::cout << "Title -> IntroScreen preview (loading, modes, difficulty, Fossil rules)\n";
     }
     SDL_Rect destination{};
     if (!options.imageName.empty()) {
@@ -260,6 +260,23 @@ int runPlatform(const Options& options)
     int smokeFrames = 0;
     int smokeMenuFrames = 0;
     bool smokePlaySent = false;
+    int smokeRouteStep = 0;
+    const auto queueClick = [&](int x, int y) {
+        SDL_Event focus{};
+        focus.type = SDL_WINDOWEVENT;
+        focus.window.windowID = SDL_GetWindowID(window.get());
+        focus.window.event = SDL_WINDOWEVENT_FOCUS_GAINED;
+        SDL_Event click{};
+        click.type = SDL_MOUSEBUTTONDOWN;
+        click.button.windowID = SDL_GetWindowID(window.get());
+        click.button.button = SDL_BUTTON_LEFT;
+        click.button.clicks = 1;
+        click.button.x = x;
+        click.button.y = y;
+        if (SDL_PushEvent(&focus) != 1 || SDL_PushEvent(&click) != 1) { return false; }
+        click.type = SDL_MOUSEBUTTONUP;
+        return SDL_PushEvent(&click) == 1;
+    };
     const Uint64 startCounter = SDL_GetPerformanceCounter();
     while (platform.running()) {
         SDL_Event event{};
@@ -305,27 +322,28 @@ int runPlatform(const Options& options)
             ++smokeFrames;
             if (titlePreview && titlePreview->showingMenu()) { ++smokeMenuFrames; }
             if (titlePreview && titlePreview->ready() && !smokePlaySent && smokeFrames >= 3) {
-                SDL_Event focus{};
-                focus.type = SDL_WINDOWEVENT;
-                focus.window.windowID = SDL_GetWindowID(window.get());
-                focus.window.event = SDL_WINDOWEVENT_FOCUS_GAINED;
-                SDL_Event click{};
-                click.type = SDL_MOUSEBUTTONDOWN;
-                click.button.windowID = SDL_GetWindowID(window.get());
-                click.button.button = SDL_BUTTON_LEFT;
-                click.button.clicks = 1;
-                click.button.x = 320;
-                click.button.y = 450;
-                if (SDL_PushEvent(&focus) != 1 || SDL_PushEvent(&click) != 1) {
-                    return reportSdlError("SDL_PushEvent");
-                }
-                click.type = SDL_MOUSEBUTTONUP;
-                if (SDL_PushEvent(&click) != 1) {
-                    return reportSdlError("SDL_PushEvent");
-                }
+                if (!queueClick(320, 450)) { return reportSdlError("SDL_PushEvent"); }
                 smokePlaySent = true;
             }
-            if ((!titlePreview && smokeFrames == 3) || (titlePreview && smokeMenuFrames == 3)) {
+            if (titlePreview && titlePreview->showingMenu()) {
+                const auto page = titlePreview->menuPage();
+                if (smokeRouteStep == 0 && smokeMenuFrames >= 3) {
+                    if (!queueClick(480, 430)) { return reportSdlError("SDL_PushEvent"); }
+                    smokeRouteStep = 1;
+                } else if (smokeRouteStep == 1 && page == IntroPage::Modes) {
+                    if (!queueClick(480, 430)) { return reportSdlError("SDL_PushEvent"); }
+                    smokeRouteStep = 2;
+                } else if (smokeRouteStep == 2 && page == IntroPage::Difficulty) {
+                    if (!queueClick(370, 430)) { return reportSdlError("SDL_PushEvent"); }
+                    smokeRouteStep = 3;
+                } else if (smokeRouteStep == 3 && page == IntroPage::Modes) {
+                    if (!queueClick(370, 430)) { return reportSdlError("SDL_PushEvent"); }
+                    smokeRouteStep = 4;
+                } else if (smokeRouteStep == 4 && page == IntroPage::Main) {
+                    smokeRouteStep = 5;
+                }
+            }
+            if ((!titlePreview && smokeFrames == 3) || (titlePreview && smokeRouteStep == 5)) {
                 SDL_Event quitEvent{};
                 quitEvent.type = SDL_QUIT;
                 if (SDL_PushEvent(&quitEvent) != 1) {
@@ -338,14 +356,14 @@ int runPlatform(const Options& options)
 
     if (smokeTest) {
         if ((!titlePreview && smokeFrames != 3) || updateCount == 0 ||
-            (titlePreview && (!smokePlaySent || !titlePreview->showingMenu() || smokeMenuFrames != 3)) ||
+            (titlePreview && (!smokePlaySent || !titlePreview->showingMenu() || smokeRouteStep != 5)) ||
             SDL_GetPerformanceFrequency() == 0 ||
             SDL_GetPerformanceCounter() <= startCounter) {
             std::cerr << "Platform smoke test failed\n";
             return 1;
         }
         std::cout << "Platform smoke test passed (" << smokeFrames << " frames, " << updateCount
-                  << " fixed updates, timer, " << (titlePreview ? "Play -> menu -> quit event" : "quit event") << ")\n";
+                  << " fixed updates, timer, " << (titlePreview ? "Play -> modes -> difficulty -> Back -> quit event" : "quit event") << ")\n";
     }
     return 0;
 }

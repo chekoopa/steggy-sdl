@@ -2,7 +2,7 @@
 
 #include "menu_preview.h"
 
-// Diagnostic title -> initial IntroScreen path; gameplay is not connected yet.
+// Diagnostic title -> IntroScreen configuration path; gameplay is not connected yet.
 class TitlePreview : private Sexy::ButtonListener {
 public:
     TitlePreview(SDL_Renderer* renderer, Uint32 windowId, const ImageLoader& resources,
@@ -16,6 +16,10 @@ public:
     bool showingMenu() const { return showingMenu_; }
     double progress() const { return menu_->progress(); }
     int menuSelection() const { return menu_->selection(); }
+    IntroPage menuPage() const { return menu_->page(); }
+    GameMode gameMode() const { return menu_->mode(); }
+    int difficulty() const { return menu_->difficulty(); }
+    int fossilRule() const { return menu_->fossilRule(); }
 private:
     void ButtonDepress(int id) override;
     SDL_Renderer* renderer_;

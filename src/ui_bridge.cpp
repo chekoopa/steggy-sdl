@@ -75,7 +75,12 @@ AtlasButton::AtlasButton(int id, Sexy::ButtonListener& listener, const UiImage& 
     SDL_Rect normal, SDL_Rect over)
     : ButtonWidget(id, listener), image_(image), normal_(normal), over_(over)
 {
-    const auto bounds = image.bounds();
+    setCrops(normal, over);
+}
+
+void AtlasButton::setCrops(SDL_Rect normal, SDL_Rect over)
+{
+    const auto bounds = image_.bounds();
     for (const auto& rectangle : {normal, over}) {
         if (rectangle.x < 0 || rectangle.y < 0 || rectangle.w <= 0 || rectangle.h <= 0 ||
             rectangle.w > bounds.w || rectangle.h > bounds.h ||
@@ -83,6 +88,8 @@ AtlasButton::AtlasButton(int id, Sexy::ButtonListener& listener, const UiImage& 
             throw std::runtime_error("Button crop is outside its atlas");
         }
     }
+    normal_ = normal;
+    over_ = over;
 }
 
 void AtlasButton::Draw(Sexy::Graphics* graphics)

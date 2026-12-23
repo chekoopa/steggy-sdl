@@ -47,6 +47,7 @@ public:
     AtlasButton(int id, Sexy::ButtonListener& listener, const UiImage& image,
         SDL_Rect normal, SDL_Rect over);
     void Draw(Sexy::Graphics* graphics) override;
+    void setCrops(SDL_Rect normal, SDL_Rect over);
 private:
     const UiImage& image_;
     SDL_Rect normal_, over_;

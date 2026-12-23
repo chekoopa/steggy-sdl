@@ -2,10 +2,11 @@
 
 #include "ui_bridge.h"
 #include "properties.h"
+#include "intro_menu_state.h"
 
 #include <array>
 
-// Initial IntroScreen state, recovered from 0x425790 case 0.
+// Supported IntroScreen pages, recovered from 0x425790 cases 0, 1, 2 and 6.
 class MenuPreview : private Sexy::ButtonListener {
 public:
     MenuPreview(SDL_Renderer* renderer, Uint32 windowId, const ImageLoader& resources,
@@ -16,12 +17,22 @@ public:
     double progress() const { return double(loadStep_) / loadSteps; }
     void loadNext();
     void handleEvent(const SDL_Event& event, bool focused);
-    void update() { host_.update(); }
+    void update();
     void draw();
-    int selection() const { return selection_; }
+    int selection() const { return state_.mainSelection(); }
+    IntroPage page() const { return state_.page(); }
+    GameMode mode() const { return state_.mode(); }
+    int difficulty() const { return state_.difficulty(); }
+    int fossilRule() const { return state_.fossilRule(); }
 private:
+    struct SidebarListener : Sexy::ButtonListener {
+        explicit SidebarListener(MenuPreview& owner) : owner_(owner) {}
+        void ButtonDepress(int id) override;
+        MenuPreview& owner_;
+    } sidebarListener_{*this};
     void ButtonPress(int id) override;
     void ButtonDepress(int id) override;
+    void layout();
     static constexpr unsigned loadSteps = 9;
     SDL_Renderer* renderer_;
     const ImageLoader& resources_;
@@ -30,7 +41,10 @@ private:
     std::unique_ptr<UiImage> sidebar_, intro_, sidebarButtons_, welcome_, wizard_, score_;
     std::unique_ptr<SdlUiFont> white_, heading_, tiny_;
     std::vector<std::unique_ptr<Sexy::ButtonWidget>> buttons_;
+    std::vector<Sexy::ButtonWidget*> choices_;
+    AtlasButton* next_ = nullptr;
+    AtlasButton* back_ = nullptr;
     WidgetHost host_;
-    std::array<SDL_Rect, 3> choices_{{{368,180,236,67}, {369,253,236,67}, {369,326,236,67}}};
-    int selection_ = 0;
+    IntroMenuState state_;
+    bool focused_ = false;
 };

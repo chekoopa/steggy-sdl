@@ -221,7 +221,67 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
     title.handleEvent(pointer(SDL_MOUSEBUTTONUP, 400, 270), true);
     title.handleEvent(pointer(SDL_MOUSEBUTTONDOWN, 60, 170), true);
     title.handleEvent(pointer(SDL_MOUSEBUTTONUP, 60, 170), true);
+    title.update();
     expect(title.menuSelection() == 0, "Sidebar New Game does not reset initial selection");
+    const auto click = [&](int x, int y) {
+        title.handleEvent(pointer(SDL_MOUSEBUTTONDOWN, x, y), true);
+        title.handleEvent(pointer(SDL_MOUSEBUTTONUP, x, y), true);
+        title.update();
+    };
+    const auto capture = [&](const char* name) {
+        title.draw();
+        expect(SDL_SaveBMP(surface.get(), (parent / name).u8string().c_str()) == 0, SDL_GetError());
+    };
+    title.handleEvent(pointer(SDL_MOUSEBUTTONDOWN, 480, 430), true);
+    expect(title.menuPage() == IntroPage::Main, "Next activates before release");
+    title.handleEvent(pointer(SDL_MOUSEBUTTONUP, 480, 430), true);
+    expect(title.menuPage() == IntroPage::Main, "Menu page changes inside callback");
+    title.update();
+    expect(title.menuPage() == IntroPage::Modes && title.gameMode() == GameMode::Endless,
+        "Next did not open mode selection with default Endless");
+    capture("modes-preview.bmp");
+    title.handleEvent(pointer(SDL_MOUSEBUTTONDOWN, 480, 430), true);
+    title.handleEvent(SDL_Event{}, false);
+    title.handleEvent(pointer(SDL_MOUSEBUTTONUP, 480, 430), true);
+    title.update();
+    expect(title.menuPage() == IntroPage::Modes, "Focus loss does not cancel Next");
+    click(480, 430);
+    expect(title.menuPage() == IntroPage::Difficulty, "Endless does not open difficulty selection");
+    capture("difficulty-preview.bmp");
+    click(400, 330);
+    expect(title.difficulty() == 3, "Hard difficulty hit region is misplaced");
+    click(370, 430);
+    expect(title.menuPage() == IntroPage::Modes && title.gameMode() == GameMode::Endless,
+        "Back lost the mode selection");
+    title.handleEvent(pointer(SDL_MOUSEMOTION, 400, 280), true);
+    expect(title.gameMode() == GameMode::Endless, "Hover selects a mode");
+    click(400, 280);
+    expect(title.gameMode() == GameMode::Fossil && title.menuPage() == IntroPage::Modes,
+        "Fossil mode hit region or selection behavior differs");
+    click(480, 430);
+    expect(title.menuPage() == IntroPage::FossilRules, "Fossil does not open Strategic/Panic selection");
+    capture("fossil-rules-preview.bmp");
+    click(400, 270);
+    expect(title.fossilRule() == 1, "Panic hit region is misplaced");
+    click(370, 430);
+    expect(title.menuPage() == IntroPage::Modes && title.gameMode() == GameMode::Fossil,
+        "Back lost Fossil configuration");
+    click(400, 350);
+    expect(title.gameMode() == GameMode::TimeTrial && title.menuPage() == IntroPage::Modes,
+        "Time Trial hit region differs");
+    // Re-selecting the same choice advances on press, matching 0x424740.
+    title.handleEvent(pointer(SDL_MOUSEBUTTONDOWN, 400, 350), true);
+    title.update();
+    expect(title.menuPage() == IntroPage::Difficulty && title.difficulty() == 3,
+        "Repeated choice does not advance or lost difficulty");
+    title.handleEvent(pointer(SDL_MOUSEBUTTONUP, 480, 430), true);
+    title.update();
+    expect(title.menuPage() == IntroPage::Difficulty, "Old-page release activates a new-page control");
+    click(370, 430);
+    click(400, 210);
+    expect(title.gameMode() == GameMode::Stomped, "Stomped hit region differs");
+    click(370, 430);
+    expect(title.menuPage() == IntroPage::Main, "Back does not return to the initial page");
     std::cout << "Original title drawing captured to " << imagePath.u8string() << '\n';
 }
 } // namespace
