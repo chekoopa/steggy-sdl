@@ -178,6 +178,87 @@ void testDrawing(const std::filesystem::path& fixtures, const std::filesystem::p
     pixels = draw();
     expect(pixels[5 * 20 + 4] == 0xff00ff00u && pixels[4 * 20 + 3] == 0xff000000u,
         "Pressed atlas image is not shifted by one pixel");
+    expect(SDL_SetRenderDrawColor(renderer.get(), 0, 0, 0, 255) == 0, SDL_GetError());
+    expect(SDL_RenderClear(renderer.get()) == 0, SDL_GetError());
+    const SDL_Rect outer{2,2,15,15};
+    expect(SDL_RenderSetClipRect(renderer.get(), &outer) == 0, SDL_GetError());
+    {
+        SdlUiGraphics clipped(renderer.get(), 3, 3);
+        clipped.ClipRect(0, 0, 2, 2);
+        clipped.SetColor({255,255,255,255});
+        clipped.FillRect(-3, -3, 20, 20);
+    }
+    SDL_Rect restored{};
+    SDL_RenderGetClipRect(renderer.get(), &restored);
+    expect(SDL_RenderIsClipEnabled(renderer.get()) && restored.x == outer.x && restored.y == outer.y &&
+        restored.w == outer.w && restored.h == outer.h, "Widget clip state was not restored");
+    expect(SDL_RenderSetClipRect(renderer.get(), nullptr) == 0, SDL_GetError());
+    expect(SDL_RenderReadPixels(renderer.get(), nullptr, SDL_PIXELFORMAT_ARGB8888,
+        pixels.data(), 20 * sizeof(std::uint32_t)) == 0, SDL_GetError());
+    expect(pixels[3 * 20 + 3] == 0xffffffffu && pixels[5 * 20 + 5] == 0xff000000u,
+        "Local widget clip rectangle differs");
+    SdlUiFont legacy(renderer.get(), BitmapFont::load(resources, "font.txt"), -1);
+    expect(legacy.StringWidth("AA") == 2, "Legacy glyph advance adjustment differs");
+    SDL_SetRenderDrawColor(renderer.get(), 0,0,0,255);
+    SDL_RenderClear(renderer.get());
+    legacy.draw("AA", 2, 3, {255,255,255,255});
+    expect(SDL_RenderReadPixels(renderer.get(), nullptr, SDL_PIXELFORMAT_ARGB8888,
+        pixels.data(), 20 * sizeof(std::uint32_t)) == 0, SDL_GetError());
+    expect(pixels[2 * 20 + 2] != 0xff000000u && pixels[2 * 20 + 3] != 0xff000000u &&
+        pixels[2 * 20 + 4] == 0xff000000u, "Legacy text spacing was not applied to drawing");
+
+    // Real SDL drawing/input with synthetic EGG metadata, independent of game assets.
+    std::unique_ptr<SDL_Surface, decltype(&SDL_FreeSurface)> panelSurface(
+        SDL_CreateRGBSurfaceWithFormat(0, 640, 480, 32, SDL_PIXELFORMAT_ARGB8888), SDL_FreeSurface);
+    expect(bool(panelSurface), SDL_GetError());
+    std::unique_ptr<SDL_Renderer, decltype(&SDL_DestroyRenderer)> panelRenderer(
+        SDL_CreateSoftwareRenderer(panelSurface.get()), SDL_DestroyRenderer);
+    expect(bool(panelRenderer), SDL_GetError());
+    SdlUiFont panelFont(panelRenderer.get(), BitmapFont::load(resources, "font.txt"));
+    StompedCatalog catalog;
+    for (unsigned i = 0; i < 6; ++i) {
+        StompedSet set;
+        set.name = "A";
+        set.difficultyMask = i == 4 ? 4 : 7;
+        set.thumbnail = Image{108,106,std::vector<std::uint32_t>(108 * 106, 0xff123456u)};
+        catalog.sets.push_back(std::move(set));
+    }
+    IntroMenuState state;
+    state.setStompedSets({7,7,7,7,4,7});
+    state.release(7); state.commitTransition();
+    state.press(3); state.release(7); state.commitTransition();
+    expect(state.page() == IntroPage::StompedSets, "Synthetic catalog did not open");
+    StompedPicker picker(panelRenderer.get(), catalog, state, panelFont, panelFont, "A");
+    WidgetHost panelHost(7);
+    panelHost.add(picker);
+    panelHost.setFocused(true);
+    SDL_SetRenderDrawColor(panelRenderer.get(), 0,0,0,255);
+    SDL_RenderClear(panelRenderer.get());
+    panelHost.draw(panelRenderer.get());
+    expect(!SDL_RenderIsClipEnabled(panelRenderer.get()), "Picker left the renderer clipped");
+    std::vector<std::uint32_t> panelPixels(640 * 480);
+    expect(SDL_RenderReadPixels(panelRenderer.get(), nullptr, SDL_PIXELFORMAT_ARGB8888,
+        panelPixels.data(), 640 * sizeof(std::uint32_t)) == 0, SDL_GetError());
+    expect(panelPixels[399 * 640 + 340] == 0xff123456u && panelPixels[400 * 640 + 340] == 0xff000000u,
+        "Thumbnails draw outside the picker panel");
+    panelHost.handleEvent(pointer(SDL_MOUSEMOTION, 345, 160));
+    SDL_Event wheel{};
+    wheel.type = SDL_MOUSEWHEEL;
+    wheel.wheel.windowID = 7;
+    wheel.wheel.y = -10;
+    panelHost.handleEvent(wheel);
+    expect(picker.scrollOffset() == 160, "Picker wheel scrolling or bottom clamp differs");
+    panelHost.handleEvent(pointer(SDL_MOUSEBUTTONDOWN, 345, 220));
+    panelHost.handleEvent(pointer(SDL_MOUSEBUTTONUP, 345, 220));
+    expect(state.stompedSet() == 4 && !state.transitionPending(), "Scrolled picker hit testing differs");
+    panelHost.handleEvent(pointer(SDL_MOUSEBUTTONDOWN, 345, 220));
+    expect(state.transitionPending(), "Repeated set choice does not advance");
+    state.commitTransition();
+    expect(state.page() == IntroPage::Difficulty && state.difficulty() == 3,
+        "Selected set's difficulty mask was not applied");
+    panelHost.setFocused(false);
+    panelHost.handleEvent(wheel);
+    expect(picker.scrollOffset() == 160, "Inactive picker accepts wheel input");
 }
 
 void originalTitleCapture(const std::filesystem::path& data, const std::filesystem::path& parent)
@@ -280,8 +361,97 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
     click(370, 430);
     click(400, 210);
     expect(title.gameMode() == GameMode::Stomped, "Stomped hit region differs");
+    expect(title.stompedCount() == 1 && title.stompedResource() == "default.egg",
+        "Original DEFAULT.EGG was not discovered");
+    click(480, 430);
+    expect(title.menuPage() == IntroPage::Difficulty, "Single Stomped set did not skip the list");
+    capture("stomped-difficulty-preview.bmp");
+    click(370, 430);
+    expect(title.menuPage() == IntroPage::Modes, "Single-set Back unexpectedly opens the list");
     click(370, 430);
     expect(title.menuPage() == IntroPage::Main, "Back does not return to the initial page");
+
+    // Copy only the assets needed by this flow into an isolated fixture directory.
+    // Synthetic EGG files contain preview headers, not playable level bodies.
+    TestDirectory customDirectory(parent);
+    const auto writeResource = [&](const std::string& name, const std::string& bytes) {
+        const auto path = customDirectory.path / std::filesystem::u8path(name);
+        std::filesystem::create_directories(path.parent_path());
+        std::ofstream output(path, std::ios::binary);
+        output.write(bytes.data(), std::streamsize(bytes.size()));
+        expect(bool(output), "Could not write isolated menu fixture");
+    };
+    for (const auto* name : {"properties/default.xml", "images/title.jpg", "images/greenbar.jpg",
+        "images/sidebar.jpg", "images/introscreen.jpg", "images/sidebarbuttons.gif",
+        "images/welcomescreen.gif", "images/_welcomescreen.gif", "images/wizardgraphics.jpg",
+        "images/_wizardgraphics.jpg", "images/whitefont.png", "images/whitefontsmall.png",
+        "images/wizardfont.gif", "images/_wizardfont.gif", "images/tinyfont.gif", "images/_tinyfont.gif",
+        "images/scorefont.gif", "images/_scorefont.gif", "images/announcefont.gif", "images/_announcefont.gif",
+        "data/whitefont.txt", "data/whitefontsmall.txt", "data/wizardfont.txt", "data/tinyfont.txt",
+        "data/announcefont.txt", "default.egg"}) {
+        writeResource(name, resources.readText(name));
+    }
+    const auto writeSet = [&](const char* path, const std::string& name, unsigned mask, std::uint32_t color) {
+        std::string bytes;
+        const auto append = [&](std::uint32_t value) {
+            for (unsigned shift = 0; shift < 32; shift += 8) { bytes.push_back(char((value >> shift) & 255)); }
+        };
+        append(std::uint32_t(name.size() + 1));
+        bytes += name;
+        bytes.push_back('\0');
+        for (unsigned i = 0; i < 3; ++i) { append(mask & (1u << i) ? 0u : 0xffffffffu); }
+        for (unsigned i = 0; i < 108 * 106; ++i) { append(color); }
+        writeResource(path, bytes);
+    };
+    writeSet("stomped/easy.egg", "EASY TEST", 1, 0xff225588u);
+    writeSet("stomped/hard.egg", "HARD TEST", 4, 0xff884422u);
+    const ImageLoader customResources(customDirectory.path);
+    TitlePreview custom(renderer.get(), 7, customResources, "properties/default.xml");
+    for (unsigned step = 0; step < 16 && !custom.ready(); ++step) { custom.update(); }
+    expect(custom.ready() && custom.stompedCount() == 3, "Custom sets were not discovered by the menu");
+    const auto customClick = [&](int x, int y) {
+        custom.handleEvent(pointer(SDL_MOUSEBUTTONDOWN, x, y), true);
+        custom.handleEvent(pointer(SDL_MOUSEBUTTONUP, x, y), true);
+        custom.update();
+    };
+    const auto customCapture = [&](const char* name) {
+        custom.draw();
+        expect(SDL_SaveBMP(surface.get(), (parent / name).u8string().c_str()) == 0, SDL_GetError());
+    };
+    customClick(320,450); customClick(480,430); customClick(400,210); customClick(480,430);
+    expect(custom.menuPage() == IntroPage::StompedSets, "Multiple sets did not open the picker");
+    customCapture("stomped-sets-preview.bmp");
+    customClick(345,270);
+    expect(custom.stompedSet() == 2 && custom.stompedResource() == "stomped/hard.egg",
+        "Picker selected the wrong resource");
+    customClick(480,430);
+    expect(custom.menuPage() == IntroPage::Difficulty && custom.difficulty() == 3,
+        "Custom difficulty mask was not applied to the menu");
+    customCapture("stomped-limited-preview.bmp");
+    customClick(400,190);
+    expect(custom.difficulty() == 3, "Disabled Easy choice accepts input");
+    customClick(370,430);
+    expect(custom.menuPage() == IntroPage::StompedSets && custom.stompedSet() == 2,
+        "Back lost the custom set selection");
+    std::filesystem::remove(customDirectory.path / "default.egg");
+    std::filesystem::remove(customDirectory.path / "stomped/easy.egg");
+    std::filesystem::remove(customDirectory.path / "stomped/hard.egg");
+    const ImageLoader emptyResources(customDirectory.path);
+    TitlePreview empty(renderer.get(), 7, emptyResources, "properties/default.xml");
+    for (unsigned step = 0; step < 16 && !empty.ready(); ++step) { empty.update(); }
+    const auto emptyClick = [&](int x, int y) {
+        empty.handleEvent(pointer(SDL_MOUSEBUTTONDOWN, x, y), true);
+        empty.handleEvent(pointer(SDL_MOUSEBUTTONUP, x, y), true);
+        empty.update();
+    };
+    emptyClick(320,450); emptyClick(480,430); emptyClick(400,210); emptyClick(480,430);
+    expect(empty.menuPage() == IntroPage::StompedSets && empty.stompedCount() == 0,
+        "Missing sets do not open the empty catalog page");
+    empty.draw();
+    expect(SDL_SaveBMP(surface.get(), (parent / "stomped-empty-preview.bmp").u8string().c_str()) == 0,
+        SDL_GetError());
+    emptyClick(480,430);
+    expect(empty.menuPage() == IntroPage::StompedSets, "Empty catalog's Next control is active");
     std::cout << "Original title drawing captured to " << imagePath.u8string() << '\n';
 }
 } // namespace

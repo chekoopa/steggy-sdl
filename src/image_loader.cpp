@@ -182,3 +182,30 @@ std::vector<std::string> ImageLoader::imageNames() const
     }
     return names;
 }
+
+std::vector<std::string> ImageLoader::namesWithExtension(const std::string& extension) const
+{
+    std::vector<std::string> names;
+    for (const auto& file : files_) {
+        if (std::filesystem::u8path(file.first).extension().string() == extension) {
+            names.push_back(file.first);
+        }
+    }
+    return names;
+}
+
+std::vector<std::uint8_t> ImageLoader::readPrefix(const std::string& resource, std::size_t limit) const
+{
+    const auto name = normalizeName(resource);
+    const auto found = files_.find(name);
+    if (found == files_.end()) { throw std::runtime_error("Resource was not found: " + name); }
+    std::unique_ptr<SDL_RWops, decltype(&SDL_RWclose)> stream(
+        SDL_RWFromFile(found->second.u8string().c_str(), "rb"), SDL_RWclose);
+    if (!stream) { throw std::runtime_error("Could not open " + name + ": " + SDL_GetError()); }
+    std::vector<std::uint8_t> bytes(limit);
+    SDL_ClearError();
+    const auto read = SDL_RWread(stream.get(), bytes.data(), 1, bytes.size());
+    if (*SDL_GetError()) { throw std::runtime_error("Could not read " + name + ": " + SDL_GetError()); }
+    bytes.resize(read);
+    return bytes;
+}

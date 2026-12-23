@@ -1,12 +1,14 @@
 #pragma once
 
 #include <optional>
+#include <vector>
+#include <cstdint>
 
-enum class IntroPage { Main = 0, Modes = 1, Difficulty = 2, FossilRules = 6 };
+enum class IntroPage { Main = 0, Modes = 1, Difficulty = 2, StompedSets = 5, FossilRules = 6 };
 enum class GameMode { Stomped = 1, Endless = 2, Fossil = 3, TimeTrial = 4 };
 
 // Supported branches of IntroScreen::ButtonPress/Depress (0x424740/0x42AF50).
-// Stomped level lists, saved games, tutorial and launching gameplay are pending.
+// Saved games, tutorial and launching gameplay are pending.
 class IntroMenuState {
 public:
     IntroPage page() const { return page_; }
@@ -20,8 +22,13 @@ public:
     void newGame();
     bool transitionPending() const { return pending_.has_value(); }
     bool commitTransition();
+    void setStompedSets(std::vector<std::uint8_t> masks);
+    void chooseStompedSet(std::size_t index);
+    std::size_t stompedSet() const { return stompedSet_; }
+    bool difficultyEnabled(int difficulty) const;
 private:
     void next();
+    void fixDifficulty();
     IntroPage page_ = IntroPage::Main;
     GameMode mode_ = GameMode::Endless;
     int mainSelection_ = 0;
@@ -29,4 +36,6 @@ private:
     int fossilRule_ = 0;
     std::optional<IntroPage> pending_;
     bool resetMain_ = false;
+    std::vector<std::uint8_t> stompedMasks_;
+    std::size_t stompedSet_ = 0;
 };

@@ -5,29 +5,36 @@
 
 class SdlUiFont : public Sexy::Font {
 public:
-    SdlUiFont(SDL_Renderer* renderer, BitmapFont font);
+    SdlUiFont(SDL_Renderer* renderer, BitmapFont font, int legacyAdvanceAdjustment = 0);
     int StringWidth(const std::string& text) const override;
     int GetAscent() const override { return font_.ascent(); }
     void draw(const std::string& text, int x, int baseline, SDL_Color color) const;
 private:
+    TextLayout layout(const std::string& text) const;
     BitmapFont font_;
     TextRenderer renderer_;
+    int legacyAdvanceAdjustment_ = 0;
 };
 
 class SdlUiGraphics : public Sexy::Graphics {
 public:
-    SdlUiGraphics(SDL_Renderer* renderer, int x = 0, int y = 0)
-        : renderer_(renderer), x_(x), y_(y) {}
+    SdlUiGraphics(SDL_Renderer* renderer, int x = 0, int y = 0);
+    ~SdlUiGraphics() override;
+    SdlUiGraphics(const SdlUiGraphics&) = delete;
+    SdlUiGraphics& operator=(const SdlUiGraphics&) = delete;
     void SetColor(SDL_Color color) override { color_ = color; }
     void SetFont(const Sexy::Font* font) override;
     void DrawString(const std::string& text, int x, int baseline) override;
     void FillRect(int x, int y, int width, int height) override;
     void DrawImage(SDL_Texture* texture, const SDL_Rect& source, int x, int y) override;
+    void ClipRect(int x, int y, int width, int height) override;
 private:
     SDL_Renderer* renderer_;
     int x_, y_;
     SDL_Color color_{255, 255, 255, 255};
     const SdlUiFont* font_ = nullptr;
+    SDL_Rect originalClip_{};
+    bool hadClip_ = false, clipChanged_ = false;
 };
 
 class UiImage {
@@ -36,6 +43,8 @@ public:
     SDL_Texture* texture() const { return texture_.get(); }
     SDL_Rect bounds() const { return {0, 0, width_, height_}; }
     void draw(Sexy::Graphics& graphics, int x, int y) const;
+    void drawRegion(Sexy::Graphics& graphics, const SDL_Rect& source, int x, int y,
+        SDL_Color color = {255,255,255,255}) const;
 private:
     std::unique_ptr<SDL_Texture, decltype(&SDL_DestroyTexture)> texture_{nullptr, SDL_DestroyTexture};
     int width_, height_;

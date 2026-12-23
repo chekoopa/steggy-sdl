@@ -64,8 +64,11 @@ void testNavigation()
     commit(state, IntroPage::Modes);
     state.press(3);
     state.release(7);
-    expect(state.mode() == GameMode::Stomped && !state.transitionPending(),
-        "Unported Stomped level-list branch takes an invented route");
+    commit(state, IntroPage::StompedSets);
+    state.release(7);
+    expect(!state.transitionPending(), "An empty Stomped catalog allows Next");
+    state.release(9);
+    commit(state, IntroPage::Modes);
     state.release(9);
     commit(state, IntroPage::Main);
     state.press(11);
@@ -84,10 +87,41 @@ void testNavigation()
     expect(state.mode() == GameMode::Stomped && !state.transitionPending(),
         "A hidden page's control changes state");
 }
+
+void testStomped()
+{
+    IntroMenuState state;
+    state.setStompedSets({5}); // Easy and Hard.
+    state.release(7); commit(state, IntroPage::Modes);
+    state.press(3); state.release(7); commit(state, IntroPage::Difficulty);
+    expect(state.difficultyEnabled(1) && !state.difficultyEnabled(2) && state.difficultyEnabled(3),
+        "Single-set difficulty mask ignored");
+    state.press(1);
+    expect(state.difficulty() == 1, "A missing difficulty can be selected");
+    state.press(2);
+    state.release(9); commit(state, IntroPage::Modes);
+    expect(state.difficulty() == 3, "Back lost the difficulty for a single set");
+    state.setStompedSets({1, 2, 4});
+    state.release(7); commit(state, IntroPage::StompedSets);
+    state.chooseStompedSet(1);
+    expect(state.stompedSet() == 1 && !state.transitionPending(), "Changing a set advances immediately");
+    state.chooseStompedSet(1);
+    commit(state, IntroPage::Difficulty);
+    expect(state.difficulty() == 2, "Difficulty did not wrap to the next available value");
+    state.release(9); commit(state, IntroPage::StompedSets);
+    expect(state.stompedSet() == 1, "Back lost the selected set");
+    state.chooseStompedSet(20);
+    expect(state.stompedSet() == 1, "Out-of-range set was accepted");
+    state.chooseStompedSet(2); state.release(7); commit(state, IntroPage::Difficulty);
+    expect(state.difficulty() == 3, "Hard-only set selected another difficulty");
+    state.release(9); commit(state, IntroPage::StompedSets);
+    state.chooseStompedSet(0); state.release(7); commit(state, IntroPage::Difficulty);
+    expect(state.difficulty() == 1, "Easy-only set did not wrap from Hard");
+}
 }
 
 int main()
 {
-    try { testNavigation(); std::cout << "IntroScreen navigation checks passed\n"; return 0; }
+    try { testNavigation(); testStomped(); std::cout << "IntroScreen navigation checks passed\n"; return 0; }
     catch (const std::exception& error) { std::cerr << error.what() << '\n'; return 1; }
 }

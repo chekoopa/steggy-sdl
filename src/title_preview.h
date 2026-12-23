@@ -20,6 +20,9 @@ public:
     GameMode gameMode() const { return menu_->mode(); }
     int difficulty() const { return menu_->difficulty(); }
     int fossilRule() const { return menu_->fossilRule(); }
+    std::size_t stompedCount() const { return menu_->stompedCount(); }
+    std::size_t stompedSet() const { return menu_->stompedSet(); }
+    std::string stompedResource() const { return menu_->stompedResource(); }
 private:
     void ButtonDepress(int id) override;
     SDL_Renderer* renderer_;

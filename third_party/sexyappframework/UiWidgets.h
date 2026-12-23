@@ -22,6 +22,7 @@ public:
     virtual void DrawString(const std::string& text, int x, int baseline) = 0;
     virtual void FillRect(int x, int y, int width, int height) = 0;
     virtual void DrawImage(SDL_Texture* texture, const SDL_Rect& source, int x, int y) = 0;
+    virtual void ClipRect(int x, int y, int width, int height) = 0;
 };
 
 class ButtonListener {
@@ -53,6 +54,7 @@ public:
     virtual void MouseMove(int, int) {}
     virtual void MouseDown(int, int, int, int) {}
     virtual void MouseUp(int, int, int, int) {}
+    virtual void MouseWheel(int) {}
 };
 
 class ButtonWidget : public Widget {

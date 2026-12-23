@@ -3,6 +3,7 @@
 #include "ui_bridge.h"
 #include "properties.h"
 #include "intro_menu_state.h"
+#include "stomped_picker.h"
 
 #include <array>
 
@@ -24,6 +25,9 @@ public:
     GameMode mode() const { return state_.mode(); }
     int difficulty() const { return state_.difficulty(); }
     int fossilRule() const { return state_.fossilRule(); }
+    std::size_t stompedCount() const { return catalog_.sets.size(); }
+    std::size_t stompedSet() const { return state_.stompedSet(); }
+    std::string stompedResource() const;
 private:
     struct SidebarListener : Sexy::ButtonListener {
         explicit SidebarListener(MenuPreview& owner) : owner_(owner) {}
@@ -33,18 +37,20 @@ private:
     void ButtonPress(int id) override;
     void ButtonDepress(int id) override;
     void layout();
-    static constexpr unsigned loadSteps = 9;
+    static constexpr unsigned loadSteps = 11;
     SDL_Renderer* renderer_;
     const ImageLoader& resources_;
     const Properties& properties_;
     unsigned loadStep_ = 0;
+    IntroMenuState state_;
     std::unique_ptr<UiImage> sidebar_, intro_, sidebarButtons_, welcome_, wizard_, score_;
-    std::unique_ptr<SdlUiFont> white_, heading_, tiny_;
+    std::unique_ptr<SdlUiFont> white_, heading_, tiny_, emptyFont_;
+    StompedCatalog catalog_;
+    std::unique_ptr<StompedPicker> picker_;
     std::vector<std::unique_ptr<Sexy::ButtonWidget>> buttons_;
     std::vector<Sexy::ButtonWidget*> choices_;
     AtlasButton* next_ = nullptr;
     AtlasButton* back_ = nullptr;
     WidgetHost host_;
-    IntroMenuState state_;
     bool focused_ = false;
 };

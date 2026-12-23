@@ -2,6 +2,7 @@
 
 #include <stdexcept>
 #include <algorithm>
+#include <iostream>
 
 namespace {
 class ChoiceWidget : public Sexy::ButtonWidget {
@@ -57,11 +58,13 @@ const PageSpec& pageSpec(IntroPage page)
         {1,{310,253,275,67},{455,66,64,65},"PANIC",
             {"PANIC_MODE_DESC1","PANIC_MODE_DESC2","PANIC_MODE_DESC3"}}
     }};
+    static const PageSpec stomped{"MULT_STOMPED_PUZZLE_DIALOG", {200,215,230,260,275,290,305}, {}};
     switch (page) {
     case IntroPage::Main: return main;
     case IntroPage::Modes: return modes;
     case IntroPage::Difficulty: return difficulty;
     case IntroPage::FossilRules: return fossil;
+    case IntroPage::StompedSets: return stomped;
     }
     throw std::runtime_error("Unsupported IntroScreen page");
 }
@@ -90,6 +93,18 @@ void MenuPreview::loadNext()
     case 6: heading_ = font("data/WizardFont.txt"); break;
     case 7: tiny_ = font("data/TinyFont.txt"); break;
     case 8: score_ = image("images/scorefont"); break;
+    case 9:
+        catalog_ = StompedCatalog::load(resources_);
+        {
+            std::vector<std::uint8_t> masks;
+            for (const auto& set : catalog_.sets) { masks.push_back(set.difficultyMask); }
+            state_.setStompedSets(std::move(masks));
+            for (const auto& error : catalog_.errors) { std::cerr << "Skipped Stomped set: " << error << '\n'; }
+        }
+        break;
+    case 10:
+        emptyFont_ = std::make_unique<SdlUiFont>(renderer_, BitmapFont::load(resources_, "data/AnnounceFont.txt"), -4);
+        break;
     }
     ++loadStep_;
     if (ready()) {
@@ -118,6 +133,9 @@ void MenuPreview::loadNext()
             host_.add(*button);
             buttons_.push_back(std::move(button));
         }
+        picker_ = std::make_unique<StompedPicker>(renderer_, catalog_, state_, *tiny_, *emptyFont_,
+            properties_.string("NO_PUZZLES"));
+        host_.add(*picker_);
         layout();
     }
 }
@@ -139,14 +157,17 @@ void MenuPreview::SidebarListener::ButtonDepress(int id)
 
 void MenuPreview::layout()
 {
-    for (auto* button : choices_) { button->mVisible = false; }
+    for (auto* button : choices_) { button->mVisible = false; button->mDisabled = false; }
     for (const auto& spec : pageSpec(state_.page()).choices) {
         auto* button = *std::find_if(choices_.begin(), choices_.end(),
             [&](const auto* widget) { return widget->mId == spec.id; });
         button->mVisible = true;
+        button->mDisabled = state_.page() == IntroPage::Difficulty && !state_.difficultyEnabled(spec.id + 1);
         button->Resize(spec.bounds.x, spec.bounds.y, spec.bounds.w, spec.bounds.h);
     }
     back_->mVisible = state_.page() != IntroPage::Main;
+    picker_->mVisible = state_.page() == IntroPage::StompedSets;
+    next_->mVisible = state_.page() != IntroPage::StompedSets || !catalog_.sets.empty();
     const bool play = state_.page() == IntroPage::Difficulty || state_.page() == IntroPage::FossilRules;
     next_->setCrops(play ? SDL_Rect{280,66,101,31} : SDL_Rect{76,66,101,31},
         play ? SDL_Rect{280,99,101,30} : SDL_Rect{76,98,101,31});
@@ -191,27 +212,37 @@ void MenuPreview::draw()
                 45 + shadow, spec.baselines[i] + shadow);
         }
     }
-    const auto& choice = std::find_if(spec.choices.begin(), spec.choices.end(),
-        [&](const auto& item) { return item.id == state_.selectedButton(); })->bounds;
-    screen.SetColor({173,115,0,128});
-    screen.FillRect(choice.x - 5, choice.y - 5, choice.w + 10, choice.h + 10);
-    screen.FillRect(choice.x, choice.y, choice.w, 27);
+    const auto selected = std::find_if(spec.choices.begin(), spec.choices.end(),
+        [&](const auto& item) { return item.id == state_.selectedButton(); });
+    if (selected != spec.choices.end()) {
+        const auto& choice = selected->bounds;
+        screen.SetColor({173,115,0,128});
+        screen.FillRect(choice.x - 5, choice.y - 5, choice.w + 10, choice.h + 10);
+        screen.FillRect(choice.x, choice.y, choice.w, 27);
+    }
     for (const auto& item : spec.choices) {
         heading_->draw(properties_.string(item.label), item.bounds.x + 74,
             item.bounds.y + 4 + heading_->GetAscent(), {0,0,0,255});
     }
     for (const auto& item : spec.choices) {
         const auto& rect = item.bounds;
-        screen.DrawImage(wizard_->texture(), item.icon, rect.x + 2, rect.y + 2);
+        const SDL_Color color = state_.page() == IntroPage::Difficulty && !state_.difficultyEnabled(item.id + 1)
+            ? SDL_Color{100,100,100,255} : SDL_Color{255,255,255,255};
+        wizard_->drawRegion(screen, item.icon, rect.x + 2, rect.y + 2, color);
         heading_->draw(properties_.string(item.label), rect.x + 72,
-            rect.y + 2 + heading_->GetAscent(), {255,255,255,255});
+            rect.y + 2 + heading_->GetAscent(), color);
         for (std::size_t i = 0; i < item.descriptions.size(); ++i) {
             if (item.descriptions[i]) {
                 tiny_->draw(properties_.string(item.descriptions[i]), rect.x + 72,
-                    rect.y + 28 + int(i) * 9 + tiny_->GetAscent(), {255,255,255,255});
+                    rect.y + 28 + int(i) * 9 + tiny_->GetAscent(), color);
             }
         }
     }
     main.DrawImage(welcome_->texture(), {1,1,266,42}, 180, 35);
     host_.draw(renderer_);
+}
+
+std::string MenuPreview::stompedResource() const
+{
+    return state_.stompedSet() < catalog_.sets.size() ? catalog_.sets[state_.stompedSet()].resource : "";
 }

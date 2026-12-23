@@ -3,18 +3,74 @@
 #include <stdexcept>
 #include <utility>
 #include <limits>
+#include <algorithm>
 
-SdlUiFont::SdlUiFont(SDL_Renderer* renderer, BitmapFont font)
-    : font_(std::move(font)), renderer_(renderer, font_) {}
+SdlUiGraphics::SdlUiGraphics(SDL_Renderer* renderer, int x, int y)
+    : renderer_(renderer), x_(x), y_(y), hadClip_(SDL_RenderIsClipEnabled(renderer) == SDL_TRUE)
+{
+    SDL_RenderGetClipRect(renderer, &originalClip_);
+}
+
+SdlUiGraphics::~SdlUiGraphics()
+{
+    if (clipChanged_) { SDL_RenderSetClipRect(renderer_, hadClip_ ? &originalClip_ : nullptr); }
+}
+
+void SdlUiGraphics::ClipRect(int x, int y, int width, int height)
+{
+    SDL_Rect clip{x_ + x, y_ + y, width, height};
+    if (SDL_RenderIsClipEnabled(renderer_)) {
+        SDL_Rect current{};
+        SDL_RenderGetClipRect(renderer_, &current);
+        SDL_IntersectRect(&current, &clip, &clip);
+    }
+    if (SDL_RenderSetClipRect(renderer_, &clip) != 0) {
+        throw std::runtime_error(std::string("UI ClipRect: ") + SDL_GetError());
+    }
+    clipChanged_ = true;
+}
+
+SdlUiFont::SdlUiFont(SDL_Renderer* renderer, BitmapFont font, int legacyAdvanceAdjustment)
+    : font_(std::move(font)), renderer_(renderer, font_), legacyAdvanceAdjustment_(legacyAdvanceAdjustment) {}
+
+TextLayout SdlUiFont::layout(const std::string& text) const
+{
+    if (legacyAdvanceAdjustment_ == 0) { return font_.layout(text); }
+    // Older strip fonts adjust glyph advances (0x436650), but not the separate space width.
+    TextLayout result;
+    std::int64_t pen = 0;
+    const auto checked = [](std::int64_t value) {
+        if (value < std::numeric_limits<int>::min() || value > std::numeric_limits<int>::max()) {
+            throw std::runtime_error("Legacy font position exceeds integer range");
+        }
+        return int(value);
+    };
+    for (const unsigned char character : text) {
+        if (character == ' ') { pen += font_.charAdvance(' '); continue; }
+        if (character == 0) { break; }
+        if (character > 127) { continue; }
+        auto glyphs = font_.layout(std::string(1, char(character)));
+        if (glyphs.glyphs.empty()) { continue; }
+        for (auto glyph : glyphs.glyphs) {
+            glyph.destination.x = checked(pen + glyph.destination.x);
+            result.glyphs.push_back(glyph);
+        }
+        pen += glyphs.width + std::int64_t(legacyAdvanceAdjustment_);
+    }
+    result.width = checked(pen);
+    result.height = text.empty() ? 0 : font_.height();
+    result.lines = text.empty() ? 0 : 1;
+    return result;
+}
 
 int SdlUiFont::StringWidth(const std::string& text) const
 {
-    return font_.layout(text).width;
+    return layout(text).width;
 }
 
 void SdlUiFont::draw(const std::string& text, int x, int baseline, SDL_Color color) const
 {
-    renderer_.draw(font_.layout(text), x, baseline - GetAscent(), color);
+    renderer_.draw(layout(text), x, baseline - GetAscent(), color);
 }
 
 void SdlUiGraphics::SetFont(const Sexy::Font* font)
@@ -69,6 +125,18 @@ UiImage::UiImage(SDL_Renderer* renderer, const Image& image)
 void UiImage::draw(Sexy::Graphics& graphics, int x, int y) const
 {
     graphics.DrawImage(texture(), bounds(), x, y);
+}
+
+void UiImage::drawRegion(Sexy::Graphics& graphics, const SDL_Rect& source, int x, int y,
+    SDL_Color color) const
+{
+    if (SDL_SetTextureColorMod(texture(), color.r, color.g, color.b) != 0 ||
+        SDL_SetTextureAlphaMod(texture(), color.a) != 0) {
+        throw std::runtime_error(std::string("UI image color: ") + SDL_GetError());
+    }
+    graphics.DrawImage(texture(), source, x, y);
+    SDL_SetTextureColorMod(texture(), 255, 255, 255);
+    SDL_SetTextureAlphaMod(texture(), 255);
 }
 
 AtlasButton::AtlasButton(int id, Sexy::ButtonListener& listener, const UiImage& image,
@@ -150,6 +218,11 @@ void WidgetHost::handleEvent(const SDL_Event& event)
         hover(nullptr);
     }
     if (!focused_) {
+        return;
+    }
+    if (event.type == SDL_MOUSEWHEEL && event.wheel.windowID == windowId_ && over_) {
+        const int steps = std::clamp(event.wheel.y, -100, 100);
+        over_->MouseWheel(event.wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -steps : steps);
         return;
     }
     if (event.type == SDL_MOUSEMOTION && event.motion.windowID == windowId_) {
