@@ -3,6 +3,7 @@
 #include "bitmap_font.h"
 #include "properties.h"
 #include "text_renderer.h"
+#include "platform_loop.h"
 
 #include <algorithm>
 #include <array>
@@ -224,19 +225,39 @@ int runPlatform(const Options& options)
     std::cout << "Platform bootstrap, " << sizeof(void*) * 8 << "-bit pointers, "
               << "renderer " << rendererInfo.name << '\n';
 
-    bool running = true;
+    PlatformState platform(SDL_GetWindowID(window.get()),
+        (SDL_GetWindowFlags(window.get()) & SDL_WINDOW_INPUT_FOCUS) != 0);
+    UpdateClock updateClock(SDL_GetTicks64());
+    const auto handleEvent = [&](const SDL_Event& event) {
+        platform.handleEvent(event);
+        if (event.type == SDL_APP_WILLENTERBACKGROUND ||
+            event.type == SDL_APP_DIDENTERBACKGROUND ||
+            event.type == SDL_APP_DIDENTERFOREGROUND) {
+            // Preserve a suspension even when both transitions arrive in one poll batch.
+            updateClock.beginFrame(SDL_GetTicks64(), true);
+        }
+    };
+    std::uint64_t updateCount = 0;
     int smokeFrames = 0;
     const Uint64 startCounter = SDL_GetPerformanceCounter();
-    while (running) {
+    while (platform.running()) {
         SDL_Event event{};
         while (SDL_PollEvent(&event)) {
-            if (event.type == SDL_QUIT ||
-                (event.type == SDL_KEYDOWN && event.key.keysym.sym == SDLK_ESCAPE)) {
-                running = false;
-            }
+            handleEvent(event);
         }
-        if (!running) {
+        if (!platform.running()) {
             break;
+        }
+        updateClock.beginFrame(SDL_GetTicks64(), platform.suspended());
+        if (platform.suspended()) {
+            if (SDL_WaitEventTimeout(&event, 50)) {
+                handleEvent(event);
+            }
+            continue;
+        }
+        while (updateClock.takeUpdate()) {
+            // The game/widget update will be dispatched here as it is ported.
+            ++updateCount;
         }
 
         if (SDL_SetRenderDrawColor(renderer.get(), 24, 28, 32, 255) != 0) {
@@ -261,16 +282,17 @@ int runPlatform(const Options& options)
                 return reportSdlError("SDL_PushEvent");
             }
         }
-        SDL_Delay(1);
+        SDL_Delay(smokeTest ? UpdateClock::stepMilliseconds : 1);
     }
 
     if (smokeTest) {
-        if (smokeFrames != 3 || SDL_GetPerformanceFrequency() == 0 ||
+        if (smokeFrames != 3 || updateCount == 0 || SDL_GetPerformanceFrequency() == 0 ||
             SDL_GetPerformanceCounter() <= startCounter) {
             std::cerr << "Platform smoke test failed\n";
             return 1;
         }
-        std::cout << "Platform smoke test passed (3 frames, timer, quit event)\n";
+        std::cout << "Platform smoke test passed (3 frames, " << updateCount
+                  << " fixed updates, timer, quit event)\n";
     }
     return 0;
 }
