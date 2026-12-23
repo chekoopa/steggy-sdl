@@ -91,7 +91,9 @@
 
 Обработчик свойств `0x453F90` сопоставлен с `PropertiesParser::ParseProperties`. Для текстового слоя реализованы `String` и `StringArray`. Исходные пробелы схлопываются, после чего `&cr;` преобразуется в LF, а `&nbsp;` в обычный пробел. Декодирование выполняется один раз, поэтому `&amp;cr;` остаётся буквальным `&cr;`. Пустые строки и элементы массивов сохраняются. Повторный String заменяет предыдущее значение, повторный StringArray сохраняет первый массив. Загружены 371 строка и пять массивов из `default.xml`.
 
-Синтаксис XML разбирается TinyXML-2 10.0.0. Существующий `partner.xml` использует Boolean, Integer, атрибуты без кавычек и необработанные амперсанды. Для него потребуется отдельная адаптация. [Сопоставленные исходники шрифтов](https://github.com/PeggleCommunity/PopCapFramework/blob/64e541b8bd74810af1b67156be49103b5b9d22b3/source/SexyAppFramework/ImageFont.cpp) и [свойств](https://github.com/PeggleCommunity/PopCapFramework/blob/64e541b8bd74810af1b67156be49103b5b9d22b3/source/SexyAppFramework/PropertiesParser.cpp)
+Синтаксис XML разбирается TinyXML-2 10.0.0. Существующий `partner.xml` содержит опции соиздателей, использует Boolean, Integer, атрибуты без кавычек и необработанные амперсанды. По уточнению пользователя его разбор имеет низкий приоритет относительно игровых подсистем. [Сопоставленные исходники шрифтов](https://github.com/PeggleCommunity/PopCapFramework/blob/64e541b8bd74810af1b67156be49103b5b9d22b3/source/SexyAppFramework/ImageFont.cpp) и [свойств](https://github.com/PeggleCommunity/PopCapFramework/blob/64e541b8bd74810af1b67156be49103b5b9d22b3/source/SexyAppFramework/PropertiesParser.cpp)
+
+Отдельная пробная Windows x64-сборка подтвердила возможность повторного использования адаптированного `DescParser` и ряда общих классов. Исходный парсер через SDL-ввод прочитал 60 команд шести шрифтовых описаний. Зависимости, необходимые исправления и границы проверки перечислены в [оценке повторного использования](framework-reuse.md).
 
 ## Состояние
 
