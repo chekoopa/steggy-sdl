@@ -9,7 +9,7 @@
 StompedBoardPreview::StompedBoardPreview(SDL_Renderer* renderer, Uint32 windowId,
     const ImageLoader& resources, StompedLevels levels, int difficulty, std::uint32_t randomSeed)
     : renderer_(renderer), windowId_(windowId), levels_(std::move(levels)),
-      progress_(levels_,difficulty), grid_(round().grid),
+      progress_(levels_,difficulty), scoring_(difficulty), grid_(round().grid),
       queue_(round()), random_(randomSeed >> 1,randomSeed),
       sidebar_(renderer, resources.load("images/sidebar")), background_(renderer, resources.load("images/jungleback")),
       eggs_(renderer, resources.load("images/eggsheet")), buttons_(renderer, resources.load("images/sidebarbuttons")),
@@ -24,7 +24,8 @@ StompedBoardPreview::StompedBoardPreview(SDL_Renderer* renderer, Uint32 windowId
 {
     if (eggs_.bounds().w != 700 || eggs_.bounds().h != 39 || background_.bounds().w != 490 ||
         background_.bounds().h != 480 || bonusEggs_.bounds().w != 260 || bonusEggs_.bounds().h != 29 ||
-        bonusViews_.bounds().w != 330 || bonusViews_.bounds().h != 34) {
+        bonusViews_.bounds().w != 330 || bonusViews_.bounds().h != 34 ||
+        score_.bounds().w != 187 || score_.bounds().h != 39) {
         throw std::runtime_error("Unsupported Stomped snapshot geometry or egg atlas");
     }
     validateRound(round());
@@ -80,6 +81,7 @@ void StompedBoardPreview::advanceRound()
         std::cerr << "Stomped next round requires unsupported egg type " << egg.type << " or bonus " << egg.bonus << '\n';
     }
     progress_.advance();
+    scoring_.startRound();
     grid_ = std::move(nextGrid);
     queue_ = std::move(nextQueue);
     random_ = std::move(nextRandom);
@@ -115,7 +117,10 @@ void StompedBoardPreview::update()
     falling_.erase(std::remove_if(falling_.begin(),falling_.end(),
         [](FallingEgg& egg) { return !egg.update(); }),falling_.end());
     if (progress_.clearing()) {
-        if (!transitionFailed_ && progress_.updateClear(grid_)) {
+        const auto previousTicks = progress_.settlementTicks();
+        const bool ready = !transitionFailed_ && progress_.updateClear(grid_);
+        if (previousTicks < 200 && progress_.settlementTicks() >= 200) { scoring_.awardClearBonus(); }
+        if (ready) {
             try { advanceRound(); }
             catch (const std::exception& error) {
                 transitionFailed_ = true;
@@ -129,6 +134,7 @@ void StompedBoardPreview::update()
     // 0x406AA0 counts the grid before its projectile list updates; 0x411740 then
     // tests that cached count. A match from this tick is observed on the next tick.
     if (progress_.beginClear(grid_,round().targetWidth)) {
+        scoring_.beginClear();
         lightbulb_.clearEffects();
         loaded_.reset();
         flight_.reset();
@@ -145,6 +151,7 @@ void StompedBoardPreview::update()
             return;
         }
         resolution_ = resolveEggMatch(grid_,flight_->landing(),flight_->type());
+        scoring_.resolveShot(resolution_,flight_->type());
         for (const auto& egg : resolution_.matched) { lightbulb_.collect(egg,grid_,round().targetWidth); }
         for (const auto& egg : resolution_.detached) { falling_.emplace_back(egg,grid_,round().targetWidth); }
         flight_.reset();
@@ -169,7 +176,13 @@ void StompedBoardPreview::draw()
 {
     SdlUiGraphics screen(renderer_);
     sidebar_.draw(screen, 0, 0);
-    screen.DrawImage(score_.texture(), {0,0,17,39}, 109, 62);
+    // 0x434F00: glyph width 17, advance width-2, total advance right-aligned at 124.
+    const auto digits = std::to_string(scoring_.total());
+    int digitX = 124-int(digits.size())*15;
+    for (const char digit : digits) {
+        screen.DrawImage(score_.texture(), {(digit-'0')*17,0,17,39},digitX,62);
+        digitX += 15;
+    }
     screen.DrawImage(buttons_.texture(), {207,0,89,32}, 31, 243);
     screen.DrawImage(buttons_.texture(), {0,53,97,29}, 26, 414);
     {

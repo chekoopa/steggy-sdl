@@ -420,6 +420,7 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
     expect(!easy.shotInFlight() && easy.loadedType() == 4 && easy.visibleEggs() == initialEggs - 2 &&
         easy.lastResolution().matched.size() == 3 && easy.lastResolution().detached.empty(),
         "Original Easy shot did not remove the bottom red triple and advance the serialized queue");
+    expect(easy.score() == 10,"Original straight Easy triple did not score ten points");
     expect(easy.round().grid.cells == originalLevels.rounds[0].grid.cells,
         "Flight modified the preserved source round");
     easy.draw();
@@ -441,6 +442,7 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
     expect(bridge.lastResolution().matched.size() == 3 && bridge.lastResolution().detached.size() == 2 &&
         bridge.visibleEggs() == 1 && bridge.fallingEggs() == 2 && bridge.grid().cell(4,0) == 18,
         "Bridge match did not preserve the ceiling egg and detach the unsupported pair");
+    expect(bridge.score() == 30,"Bridge score did not multiply three matches by two detached eggs before Easy scaling");
     for (unsigned i = 0; i < 20; ++i) { bridge.update(); }
     bridge.draw();
     expect(SDL_SaveBMP(surface.get(),(parent / "stomped-detached-eggs.bmp").u8string().c_str()) == 0,SDL_GetError());
@@ -466,20 +468,44 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
     expect(cleared.clearingRound() && cleared.loadedType() == 0 && cleared.visibleEggs() == 0 &&
         cleared.lastResolution().matched.size() == 3 && cleared.lastResolution().detached.size() == 8,
         "Original Easy bank shot did not clear the round");
+    expect(cleared.score() == 120,"Easy bank shot did not award 120 points for three matches and eight detached eggs");
     cleared.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,400,60),true);
     expect(!cleared.shotInFlight(),"Clearing round accepted another shot");
     for (unsigned i = 0; i < 100; ++i) { cleared.update(); }
     cleared.draw();
     expect(SDL_SaveBMP(surface.get(),(parent / "stomped-round-cleared.bmp").u8string().c_str()) == 0,SDL_GetError());
-    for (unsigned i = 100; i < 449; ++i) { cleared.update(); }
+    for (unsigned i = 100; i < 249; ++i) { cleared.update(); }
+    expect(cleared.score() == 120,"Round clear bonus arrived before settlement tick 200");
+    cleared.update(); // Clearing update 250 -> settlement tick 200.
+    expect(cleared.score() == 620,"Round clear bonus did not add 500 points on settlement tick 200");
+    for (unsigned i = 250; i < 449; ++i) { cleared.update(); }
     expect(cleared.clearingRound() && cleared.roundIndex() == 0,"Round loaded before the 400-count settlement gate");
     cleared.update();
     expect(!cleared.clearingRound() && cleared.roundIndex() == 1 && cleared.roundNumber() == 2 &&
         cleared.grid().cells == originalLevels.rounds[1].grid.cells &&
         cleared.loadedType() == 4 && cleared.loadedBonus() == 1,
         "Round advance did not load Zig Zag and its first lightbulb egg");
+    expect(cleared.score() == 620,"Round transition changed the accumulated score");
     cleared.draw();
     expect(SDL_SaveBMP(surface.get(),(parent / "stomped-next-round.bmp").u8string().c_str()) == 0,SDL_GetError());
+    const auto scoreAtlas = resources.load("images/scorefont");
+    expect(SDL_RenderReadPixels(renderer.get(),nullptr,SDL_PIXELFORMAT_ARGB8888,
+        boardPixels.data(),640*sizeof(std::uint32_t)) == 0,SDL_GetError());
+    unsigned checkedScorePixels = 0;
+    const std::string expectedScore = "620";
+    for (unsigned i = 0; i < expectedScore.size(); ++i) {
+        for (int y = 0; y < 39; ++y) {
+            for (int x = 0; x < 15; ++x) { // Adjacent glyphs overlap the last two columns.
+                const auto pixel = scoreAtlas.pixels[std::size_t(y*187+(expectedScore[i]-'0')*17+x)];
+                if ((pixel>>24) == 255) {
+                    expect(boardPixels[std::size_t((62+y)*640+79+15*i+x)] == pixel,
+                        "ScoreFont digit selection, advance or right alignment differs");
+                    ++checkedScorePixels;
+                }
+            }
+        }
+    }
+    expect(checkedScorePixels > 20,"No opaque multi-digit score pixels were verified");
 
     // Two straight yellow shots in the original Zig Zag collect its scripted lightbulb.
     expect(!cleared.aimHint(),"Lightbulb hint appeared before collecting the bonus");
@@ -490,10 +516,12 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
     for (const auto cell : cleared.grid().cells) { storedLightbulb |= (cell & 0x1effu) == 0x204; }
     expect(storedLightbulb && !cleared.lightbulb().active() && cleared.loadedType() == 4,
         "First yellow shot lost its bonus on insertion or activated it without a match");
+    expect(cleared.score() == 620,"Non-matching first yellow shot awarded points");
     cleared.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,400,0),true);
     for (unsigned i = 0; i < 200 && cleared.shotInFlight(); ++i) { cleared.update(); }
     expect(cleared.lastResolution().matched.size() == 3 && cleared.lightbulb().collections().size() == 1 &&
         cleared.lightbulb().effects().empty(),"Original Zig Zag triple did not create its collection icon");
+    expect(cleared.score() == 630,"Original Zig Zag yellow triple did not add ten points");
     expect(cleared.lightbulb().collections()[0].ticks == 19,"New collection did not receive its scene update");
     for (unsigned i = 0; i < 18; ++i) { cleared.update(); }
     expect(!cleared.lightbulb().active() && cleared.lightbulb().effects().empty(),"Lightbulb activated before its icon arrived");

@@ -1,0 +1,79 @@
+#include "stomped_score.h"
+
+#include <iostream>
+#include <stdexcept>
+
+namespace {
+void expect(bool condition, const char* message)
+{
+    if (!condition) { throw std::runtime_error(message); }
+}
+EggResolution triple(unsigned detached = 0)
+{
+    EggResolution result;
+    result.matched = {{{0,0},1},{{1,0},1},{{2,0},1}};
+    for (unsigned i = 0; i < detached; ++i) { result.detached.push_back({{int(i),1},2}); }
+    return result;
+}
+void testDifficultyAndDetached()
+{
+    expect(StompedScore::calculate(3,0,-1,1) == 10 && StompedScore::calculate(3,0,-1,2) == 30 &&
+        StompedScore::calculate(3,0,-1,3) == 60,"Difficulty scaling or Easy truncation differs");
+    expect(StompedScore::calculate(3,8,0,1) == 120 && StompedScore::calculate(3,8,0,2) == 240 &&
+        StompedScore::calculate(3,8,0,3) == 480,"Detached count must multiply the matched count");
+    expect(StompedScore::calculate(3,2,0,1) == 30 && StompedScore::calculate(1,0,0,1) == 10,
+        "Single-value floor or drop multiplier differs");
+    expect(StompedScore::calculate(3,0,2,2,true,2) == 120 &&
+        StompedScore::calculate(3,0,2,2,true,14) == 1440 &&
+        StompedScore::calculate(3,0,2,2,true,1) == 60,
+        "Verified multiplier arithmetic or non-score mask handling differs");
+    expect(StompedScore::calculate(3,0,7,2,false) == 30,"Combo flag was ignored");
+}
+void testComboCycle()
+{
+    StompedScore score(2);
+    const unsigned awards[] = {30,30,60,70,90,110,130,180,30,30};
+    std::uint64_t sum = 0;
+    for (unsigned i = 0; i < 10; ++i) {
+        sum += awards[i];
+        expect(score.resolveShot(triple(),1) == awards[i] && score.total() == sum,
+            "Consecutive-match award or combo reset at eight differs");
+    }
+    expect(score.bestCombo() == 8 && score.comboIndex() == 0,"Peak combo or wrapped index differs");
+    score.resolveShot({},1);
+    expect(score.comboIndex() == -1 && score.resolveShot(triple(),1) == 30,"Miss did not break the combo");
+    score.resolveShot(triple(),1);
+    score.resolveShot({},18);
+    expect(score.comboIndex() == 1 && score.resolveShot(triple(),1) == 60,
+        "Special egg incorrectly reset ordinary matching state");
+}
+void testBabyOrderAndRoundBonus()
+{
+    StompedScore normal(2);
+    for (unsigned i = 0; i < 3; ++i) { normal.resolveShot(triple(),1); }
+    auto baby = triple();
+    baby.matched[0].cell |= 0x100;
+    expect(normal.resolveShot(baby,1) == 350,"Bonus baby did not use the pre-match combo before the group award");
+    for (int difficulty = 1; difficulty <= 3; ++difficulty) {
+        StompedScore score(difficulty);
+        expect(score.awardClearBonus() == 0,"Clear bonus awarded during play");
+        score.resolveShot(triple(8),1);
+        const auto initial = score.total();
+        score.beginClear();
+        const unsigned expected = difficulty == 1 ? 500 : difficulty == 2 ? 1000 : 2000;
+        expect(score.comboIndex() == -1 && score.awardClearBonus() == expected && score.awardClearBonus() == 0,
+            "Round bonus scaling, streak reset or duplicate guard differs");
+        expect(score.total() == initial+expected && score.resolveShot(triple(),1) == 0,
+            "Winning phase accepted another match or lost points");
+        score.startRound();
+        expect(score.total() == initial+expected && score.resolveShot(triple(),1) != 0,
+            "Next round lost total score or retained its scoring lock");
+    }
+}
+} // namespace
+int main()
+{
+    try { testDifficultyAndDetached(); testComboCycle(); testBabyOrderAndRoundBonus(); }
+    catch (const std::exception& error) { std::cerr << error.what() << '\n'; return 1; }
+    std::cout << "Stomped score, combos, detached multiplier, bonus baby and clear awards passed\n";
+}

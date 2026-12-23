@@ -6,6 +6,7 @@
 #include "egg_queue.h"
 #include "stomped_progress.h"
 #include "lightbulb_bonus.h"
+#include "stomped_score.h"
 #include "ui_bridge.h"
 #include <optional>
 
@@ -34,6 +35,7 @@ public:
     std::optional<EggCellPosition> aimHint() const;
     const EggResolution& lastResolution() const { return resolution_; }
     std::size_t fallingEggs() const { return falling_.size(); }
+    std::uint64_t score() const { return scoring_.total(); }
 private:
     void loadNextEgg();
     void advanceRound();
@@ -43,6 +45,7 @@ private:
     Uint32 windowId_;
     StompedLevels levels_;
     StompedProgress progress_;
+    StompedScore scoring_;
     StompedGrid grid_;
     EggQueue queue_;
     EggRandom random_;
