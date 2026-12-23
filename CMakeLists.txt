@@ -6,13 +6,13 @@ if(WIN32 AND NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
 endif()
 
 option(DYNOMITE_FETCH_SDL "Download SDL2 when an installed package is unavailable" ON)
+include(FetchContent)
 find_package(SDL2 2.0.18 CONFIG QUIET)
 
 if(NOT TARGET SDL2::SDL2)
     if(NOT DYNOMITE_FETCH_SDL)
         message(FATAL_ERROR "SDL2 was not found. Set SDL2_DIR or enable DYNOMITE_FETCH_SDL.")
     endif()
-    include(FetchContent)
     set(SDL_SHARED OFF CACHE BOOL "" FORCE)
     set(SDL_STATIC ON CACHE BOOL "" FORCE)
     set(SDL_TEST OFF CACHE BOOL "" FORCE)
@@ -24,32 +24,65 @@ if(NOT TARGET SDL2::SDL2)
     FetchContent_MakeAvailable(SDL2)
 endif()
 
+FetchContent_Declare(stb_image
+    GIT_REPOSITORY https://github.com/nothings/stb.git
+    GIT_TAG 21866938dc8288aec83f31bb02e655a0d3847cd7
+)
+FetchContent_MakeAvailable(stb_image)
+add_library(image_decoder STATIC src/stb_image.c)
+target_include_directories(image_decoder SYSTEM PUBLIC "${stb_image_SOURCE_DIR}")
+
+add_library(image_loader STATIC src/image_loader.cpp)
+target_compile_features(image_loader PUBLIC cxx_std_17)
+target_include_directories(image_loader PUBLIC src)
+target_link_libraries(image_loader PUBLIC SDL2::SDL2 PRIVATE image_decoder)
+
 add_executable(dynomite-sdl src/main.cpp)
 target_compile_features(dynomite-sdl PRIVATE cxx_std_17)
 target_compile_definitions(dynomite-sdl PRIVATE SDL_MAIN_HANDLED)
-target_link_libraries(dynomite-sdl PRIVATE SDL2::SDL2)
+target_link_libraries(dynomite-sdl PRIVATE image_loader)
 
 if(MSVC)
     target_compile_options(dynomite-sdl PRIVATE /W4 /permissive-)
+    target_compile_options(image_loader PRIVATE /W4 /permissive-)
 else()
     target_compile_options(dynomite-sdl PRIVATE -Wall -Wextra -Wpedantic)
-endif()
-
-if(WIN32 AND MINGW)
-    target_link_options(dynomite-sdl PRIVATE -static)
-endif()
-
-get_target_property(SDL2_LIBRARY_TYPE SDL2::SDL2 TYPE)
-if(WIN32 AND SDL2_LIBRARY_TYPE STREQUAL "SHARED_LIBRARY")
-    add_custom_command(TARGET dynomite-sdl POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different
-            $<TARGET_FILE:SDL2::SDL2> $<TARGET_FILE_DIR:dynomite-sdl>
-        VERBATIM
-    )
+    target_compile_options(image_loader PRIVATE -Wall -Wextra -Wpedantic)
 endif()
 
 include(CTest)
 if(BUILD_TESTING)
     add_test(NAME platform-smoke COMMAND dynomite-sdl --smoke-test)
     set_tests_properties(platform-smoke PROPERTIES TIMEOUT 15)
+    add_executable(image-loader-test tests/image_loader_test.cpp)
+    target_link_libraries(image-loader-test PRIVATE image_loader)
+    add_test(NAME image-loader COMMAND image-loader-test
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures" "${CMAKE_CURRENT_BINARY_DIR}")
+    set_tests_properties(image-loader PROPERTIES TIMEOUT 15)
 endif()
+
+set(deploymentFiles "${CMAKE_CURRENT_SOURCE_DIR}/third_party/stb_image.LICENSE.txt")
+if(WIN32 AND MINGW)
+    get_filename_component(compilerDirectory "${CMAKE_CXX_COMPILER}" DIRECTORY)
+    foreach(runtimeName IN ITEMS libgcc_s_seh-1.dll libstdc++-6.dll libwinpthread-1.dll)
+        set(runtimeFile "${compilerDirectory}/${runtimeName}")
+        if(NOT EXISTS "${runtimeFile}")
+            message(FATAL_ERROR "MinGW runtime library was not found: ${runtimeFile}")
+        endif()
+        list(APPEND deploymentFiles "${runtimeFile}")
+    endforeach()
+endif()
+
+get_target_property(SDL2_LIBRARY_TYPE SDL2::SDL2 TYPE)
+if(WIN32 AND SDL2_LIBRARY_TYPE STREQUAL "SHARED_LIBRARY")
+    list(APPEND deploymentFiles "$<TARGET_FILE:SDL2::SDL2>")
+endif()
+foreach(runtimeTarget IN ITEMS dynomite-sdl image-loader-test)
+    if(TARGET ${runtimeTarget})
+        add_custom_command(TARGET ${runtimeTarget} POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                ${deploymentFiles} $<TARGET_FILE_DIR:${runtimeTarget}>
+            VERBATIM
+        )
+    endif()
+endforeach()

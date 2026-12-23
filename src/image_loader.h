@@ -1,0 +1,27 @@
+#pragma once
+
+#include <cstdint>
+#include <filesystem>
+#include <map>
+#include <optional>
+#include <string>
+#include <vector>
+
+struct Image {
+    int width = 0;
+    int height = 0;
+    // Numeric ARGB8888 values, independent of the host's byte order.
+    std::vector<std::uint32_t> pixels;
+};
+
+class ImageLoader {
+public:
+    explicit ImageLoader(const std::filesystem::path& dataDirectory);
+
+    Image load(const std::string& resource, bool lookForAlpha = true) const;
+    std::vector<std::string> imageNames() const;
+
+private:
+    std::optional<Image> loadUnmasked(const std::string& resource) const;
+    std::map<std::string, std::filesystem::path> files_;
+};
