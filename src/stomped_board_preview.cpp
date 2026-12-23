@@ -17,11 +17,14 @@ StompedBoardPreview::StompedBoardPreview(SDL_Renderer* renderer, Uint32 windowId
       rightWall_(renderer, resources.load("images/rightwall")), overlap_(renderer, resources.load("images/menuoverlap")),
       sling_(renderer, resources.load("images/slingshot")),
       cleared_(renderer, resources.load("images/cleared")),
+      bonusEggs_(renderer, resources.load("images/bonus(egg)sheet")),
+      bonusViews_(renderer, resources.load("images/bonus(view)sheet")), aimX_(renderer, resources.load("images/aimx")),
       newGame_(0, *this, buttons_, {0,0,102,52}, {103,0,102,52}),
       host_(windowId)
 {
     if (eggs_.bounds().w != 700 || eggs_.bounds().h != 39 || background_.bounds().w != 490 ||
-        background_.bounds().h != 480) {
+        background_.bounds().h != 480 || bonusEggs_.bounds().w != 260 || bonusEggs_.bounds().h != 29 ||
+        bonusViews_.bounds().w != 330 || bonusViews_.bounds().h != 34) {
         throw std::runtime_error("Unsupported Stomped snapshot geometry or egg atlas");
     }
     validateRound(round());
@@ -38,7 +41,8 @@ void StompedBoardPreview::handleEvent(const SDL_Event& event, bool focused)
     if (event.type == SDL_MOUSEMOTION && event.motion.windowID == windowId_ &&
         event.motion.x >= 150 && event.motion.x < 640 && event.motion.y >= 0 && event.motion.y < 480) {
         angle_ = EggFlight::aimAngle(250 + round().horizontalOffset,event.motion.x-150,event.motion.y);
-        if (loaded_) { loaded_ = EggFlight::launch(250 + round().horizontalOffset,angle_,loaded_->type()); }
+        mouseY_ = event.motion.y;
+        if (loaded_) { loaded_ = EggFlight::launch(250 + round().horizontalOffset,angle_,loaded_->type(),loaded_->bonus()); }
     }
     if (event.type == SDL_MOUSEBUTTONDOWN && event.button.windowID == windowId_ &&
         event.button.button == SDL_BUTTON_LEFT && event.button.x >= 150 && event.button.x < 640 &&
@@ -70,8 +74,8 @@ void StompedBoardPreview::advanceRound()
     auto nextRandom = random_;
     const auto egg = nextQueue.next(nextGrid,nextRandom);
     std::optional<EggFlight> nextLoaded;
-    if (egg.type >= 1 && egg.type <= 19 && egg.bonus == 0) {
-        nextLoaded = EggFlight::launch(250+next.horizontalOffset,angle_,egg.type);
+    if (egg.type >= 1 && egg.type <= 19 && egg.bonus <= 1) {
+        nextLoaded = EggFlight::launch(250+next.horizontalOffset,angle_,egg.type,egg.bonus);
     } else {
         std::cerr << "Stomped next round requires unsupported egg type " << egg.type << " or bonus " << egg.bonus << '\n';
     }
@@ -90,12 +94,18 @@ void StompedBoardPreview::advanceRound()
 void StompedBoardPreview::loadNextEgg()
 {
     const auto egg = queue_.next(grid_,random_);
-    if (egg.type < 1 || egg.type > 19 || egg.bonus != 0) {
+    if (egg.type < 1 || egg.type > 19 || egg.bonus > 1) {
         std::cerr << "Stomped shot preview stopped at queue position " << queue_.position()
             << ": unsupported egg type " << egg.type << " or bonus " << egg.bonus << '\n';
         return;
     }
-    loaded_ = EggFlight::launch(250 + round().horizontalOffset,angle_,egg.type);
+    loaded_ = EggFlight::launch(250 + round().horizontalOffset,angle_,egg.type,egg.bonus);
+}
+
+std::optional<EggCellPosition> StompedBoardPreview::aimHint() const
+{
+    if (!lightbulb_.active() || !loaded_ || progress_.clearing() || mouseY_ > 420) { return std::nullopt; }
+    return loaded_->predictLanding(grid_,round().targetWidth);
 }
 
 void StompedBoardPreview::update()
@@ -112,13 +122,17 @@ void StompedBoardPreview::update()
                 std::cerr << "Could not advance Stomped round: " << error.what() << '\n';
             }
         }
+        lightbulb_.updateScene();
         return;
     }
+    lightbulb_.updateActive();
     // 0x406AA0 counts the grid before its projectile list updates; 0x411740 then
     // tests that cached count. A match from this tick is observed on the next tick.
     if (progress_.beginClear(grid_,round().targetWidth)) {
+        lightbulb_.clearEffects();
         loaded_.reset();
         flight_.reset();
+        lightbulb_.updateScene();
         return;
     }
     bool reload = false;
@@ -127,15 +141,18 @@ void StompedBoardPreview::update()
         if (flight_->state() == EggFlight::State::Stopped) {
             std::cerr << "Stomped shot stopped outside supported flight geometry\n";
             flight_.reset();
+            lightbulb_.updateScene();
             return;
         }
         resolution_ = resolveEggMatch(grid_,flight_->landing(),flight_->type());
+        for (const auto& egg : resolution_.matched) { lightbulb_.collect(egg,grid_,round().targetWidth); }
         for (const auto& egg : resolution_.detached) { falling_.emplace_back(egg,grid_,round().targetWidth); }
         flight_.reset();
         reload = true;
     }
     // Diagnostic re-arm; original character/refill animation is still pending.
     if (reload) { loadNextEgg(); }
+    lightbulb_.updateScene();
 }
 
 std::size_t StompedBoardPreview::visibleEggs() const
@@ -162,6 +179,11 @@ void StompedBoardPreview::draw()
         const auto& grid = grid_;
         const int centerX = 250 - round().targetWidth / 2 + 16;
         const int y = int(grid.originY);
+        const auto drawBonus = [&](unsigned bonus, int x, int y) {
+            if (bonus >= 1 && bonus <= 10) {
+                field.DrawImage(bonusEggs_.texture(), {int(bonus-1)*26,0,26,29},x-13,y-14);
+            }
+        };
         // Grid Draw 0x417760, image index type-1 at app +5056+4*type.
         for (int row = 0; row <= int(grid.lastRow); ++row) {
             for (int column = 0; column < StompedGrid::columns; ++column) {
@@ -169,24 +191,42 @@ void StompedBoardPreview::draw()
                 if (type >= 1 && type <= 19) {
                     field.DrawImage(eggs_.texture(), {int(type - 1) * 35,0,35,39},
                         centerX + column * 33 + (row % 2 ? 16 : 0) - 17, y + row * 33 - 19);
+                    drawBonus((grid.cell(column,row)>>9)&15,
+                        centerX+column*33+(row%2 ? 16 : 0),y+row*33);
                 }
             }
         }
         const auto drawEgg = [&](const EggFlight& egg) {
             field.DrawImage(eggs_.texture(), {int(egg.type()-1)*35,0,35,39},int(egg.x())-17,int(egg.y())-19);
+            drawBonus(egg.bonus(),int(egg.x()),int(egg.y()));
         };
         if (flight_) { drawEgg(*flight_); }
         for (const auto& egg : falling_) {
             if (egg.type() >= 1 && egg.type() <= 19) {
                 field.DrawImage(eggs_.texture(), {int(egg.type()-1)*35,0,35,39},int(egg.x())-17,int(egg.y())-19);
+                drawBonus(egg.bonus(),int(egg.x()),int(egg.y()));
             }
         }
         sling_.draw(field,250 + round().horizontalOffset - sling_.bounds().w/2,432-sling_.bounds().h/2);
         if (loaded_) { drawEgg(*loaded_); }
+        if (const auto hint = aimHint()) {
+            const int x = 250-round().targetWidth/2+hint->column*33+(hint->row%2 ? 16 : 0)+16;
+            const int y = int(double(grid.originY)+hint->row*33);
+            aimX_.draw(field,x-aimX_.bounds().w/2,y-aimX_.bounds().h/2);
+        }
         // Stomped Draw 0x40FFC0, after the base grid drawing.
         leftWall_.draw(field, 250 - round().targetWidth / 2 - 56, 0);
         rightWall_.draw(field, 250 + round().targetWidth / 2 - 30, 0);
         overlap_.draw(field, 0, 0);
+        for (const auto& icon : lightbulb_.collections()) {
+            field.DrawImage(bonusViews_.texture(),{0,0,33,34},int(icon.x)-16,int(icon.y)-17);
+        }
+        for (const auto& effect : lightbulb_.effects()) {
+            if (effect.visible) {
+                const auto point = lightbulb_.orbitPosition(effect,250+round().targetWidth/2);
+                field.DrawImage(bonusViews_.texture(),{0,0,33,34},point.first,point.second);
+            }
+        }
         if (progress_.clearing() && progress_.fade()) {
             const auto alpha = static_cast<Uint8>(progress_.fade());
             const int x = 250-cleared_.bounds().w/2, y = 175-cleared_.bounds().h/2;

@@ -62,9 +62,9 @@ int EggFlight::aimAngle(int centerX, int pointerX, int pointerY)
     return int(dx >= 0 ? degrees : 360.0 - degrees) % 360;
 }
 
-EggFlight EggFlight::launch(int centerX, int angle, unsigned type)
+EggFlight EggFlight::launch(int centerX, int angle, unsigned type, unsigned bonus)
 {
-    if (centerX < -10000 || centerX > 10000 || angle < 0 || angle >= 360 || type < 1 || type > 19) {
+    if (centerX < -10000 || centerX > 10000 || angle < 0 || angle >= 360 || type < 1 || type > 19 || bonus > 15) {
         throw std::invalid_argument("Unsupported ordinary egg flight");
     }
     EggFlight result;
@@ -75,17 +75,30 @@ EggFlight EggFlight::launch(int centerX, int angle, unsigned type)
     result.x_ = float(centerX - double(result.vx_) * 25.0);
     result.y_ = float(432 - float(double(result.vy_) * 25.0));
     result.type_ = type;
+    result.bonus_ = bonus;
     return result;
 }
 
 void EggFlight::update(StompedGrid& grid, int boardWidth)
 {
+    advance(grid,boardWidth,false);
+}
+std::optional<EggCellPosition> EggFlight::predictLanding(const StompedGrid& grid, int boardWidth) const
+{
+    auto simulated = *this;
+    auto simulatedGrid = grid;
+    while (simulated.state() == State::Flying) { simulated.advance(simulatedGrid,boardWidth,true); }
+    if (simulated.state() == State::Attached) { return simulated.landing(); }
+    return std::nullopt;
+}
+void EggFlight::advance(StompedGrid& grid, int boardWidth, bool preview)
+{
     if (state_ != State::Flying) { return; }
     // Fail closed on unsupported geometry or runaway shots; these are port guards.
     if (boardWidth < 57 || boardWidth > 490 || !std::isfinite(grid.originY) ||
-        std::abs(grid.originY) > 10000 || ++ticks_ > 4096) { state_ = State::Stopped; return; }
+        std::abs(grid.originY) > 10000 || ++ticks_ > (preview ? 40960u : 4096u)) { state_ = State::Stopped; return; }
     int flags = 0;
-    for (int step = 0; step < 10; ++step) {
+    for (int step = 0; step < (preview ? 1 : 10); ++step) {
         x_ += vx_;
         y_ += vy_;
         flags |= probe(x_,y_,grid,boardWidth,false);
@@ -113,7 +126,7 @@ void EggFlight::attach(StompedGrid& grid, int boardWidth)
     }
     if (!valid(p)) { state_ = State::Stopped; return; }
     auto& word = grid.cells[std::size_t(p.column * StompedGrid::rows + p.row)];
-    word = (word & 0xffffe000u) | type_; // 0x416590: type byte, clear bonus field for ordinary eggs.
+    word = (word & 0xffffe000u) | type_ | (bonus_ << 9); // 0x416590: type and four-bit bonus.
     grid.lastRow = std::max(grid.lastRow,float(p.row));
     if (type_ > grid.eggTypeLimit()) { grid.setEggTypeLimit(type_); }
     landing_ = p;

@@ -476,10 +476,49 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
     cleared.update();
     expect(!cleared.clearingRound() && cleared.roundIndex() == 1 && cleared.roundNumber() == 2 &&
         cleared.grid().cells == originalLevels.rounds[1].grid.cells &&
-        cleared.loadedType() == 0 && originalLevels.rounds[1].extraSequence[0] == 1,
-        "Round advance did not install Zig Zag or failed to stop at its unsupported first bonus");
+        cleared.loadedType() == 4 && cleared.loadedBonus() == 1,
+        "Round advance did not load Zig Zag and its first lightbulb egg");
     cleared.draw();
     expect(SDL_SaveBMP(surface.get(),(parent / "stomped-next-round.bmp").u8string().c_str()) == 0,SDL_GetError());
+
+    // Two straight yellow shots in the original Zig Zag collect its scripted lightbulb.
+    expect(!cleared.aimHint(),"Lightbulb hint appeared before collecting the bonus");
+    cleared.handleEvent(pointer(SDL_MOUSEMOTION,400,0),true);
+    cleared.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,400,0),true);
+    for (unsigned i = 0; i < 200 && cleared.shotInFlight(); ++i) { cleared.update(); }
+    bool storedLightbulb = false;
+    for (const auto cell : cleared.grid().cells) { storedLightbulb |= (cell & 0x1effu) == 0x204; }
+    expect(storedLightbulb && !cleared.lightbulb().active() && cleared.loadedType() == 4,
+        "First yellow shot lost its bonus on insertion or activated it without a match");
+    cleared.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,400,0),true);
+    for (unsigned i = 0; i < 200 && cleared.shotInFlight(); ++i) { cleared.update(); }
+    expect(cleared.lastResolution().matched.size() == 3 && cleared.lightbulb().collections().size() == 1 &&
+        cleared.lightbulb().effects().empty(),"Original Zig Zag triple did not create its collection icon");
+    expect(cleared.lightbulb().collections()[0].ticks == 19,"New collection did not receive its scene update");
+    for (unsigned i = 0; i < 18; ++i) { cleared.update(); }
+    expect(!cleared.lightbulb().active() && cleared.lightbulb().effects().empty(),"Lightbulb activated before its icon arrived");
+    cleared.update();
+    expect(!cleared.lightbulb().active() && cleared.lightbulb().effects().size() == 1,
+        "Lightbulb did not arrive on the twentieth scene update");
+    cleared.update();
+    const auto hint = cleared.aimHint();
+    expect(cleared.lightbulb().active() && hint && cleared.loadedType() == 3,
+        "Collected lightbulb did not enable the next egg's landing marker");
+    const auto beforeHint = cleared.grid().cells;
+    cleared.draw();
+    expect(cleared.grid().cells == beforeHint,"Drawing the lightbulb hint changed the game grid");
+    expect(SDL_SaveBMP(surface.get(),(parent / "stomped-lightbulb-hint.bmp").u8string().c_str()) == 0,SDL_GetError());
+    cleared.handleEvent(pointer(SDL_MOUSEMOTION,400,450),true);
+    expect(!cleared.aimHint(),"Landing marker ignored the original pointer-Y gate");
+    cleared.handleEvent(pointer(SDL_MOUSEMOTION,400,0),true);
+    cleared.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,400,0),true);
+    for (unsigned i = 0; i < 200 && cleared.shotInFlight(); ++i) { cleared.update(); }
+    if (cleared.lastResolution().matched.empty()) {
+        expect((cleared.grid().cell(hint->column,hint->row)&255) == 3,"Actual green shot missed the predicted cell");
+    } else {
+        const auto actual = cleared.lastResolution().matched.front().position;
+        expect(actual.column == hint->column && actual.row == hint->row,"Actual green match missed the predicted cell");
+    }
 
     // One-record set verifies wrap, ordinary first-egg reload, queue rewind and input recovery.
     auto oneRound = originalLevels;

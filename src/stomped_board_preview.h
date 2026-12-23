@@ -5,6 +5,7 @@
 #include "egg_resolution.h"
 #include "egg_queue.h"
 #include "stomped_progress.h"
+#include "lightbulb_bonus.h"
 #include "ui_bridge.h"
 #include <optional>
 
@@ -28,6 +29,9 @@ public:
     const StompedGrid& grid() const { return grid_; }
     bool shotInFlight() const { return flight_.has_value(); }
     unsigned loadedType() const { return loaded_ ? loaded_->type() : 0; }
+    unsigned loadedBonus() const { return loaded_ ? loaded_->bonus() : 0; }
+    const LightbulbBonus& lightbulb() const { return lightbulb_; }
+    std::optional<EggCellPosition> aimHint() const;
     const EggResolution& lastResolution() const { return resolution_; }
     std::size_t fallingEggs() const { return falling_.size(); }
 private:
@@ -43,12 +47,15 @@ private:
     EggQueue queue_;
     EggRandom random_;
     UiImage sidebar_, background_, eggs_, buttons_, score_, leftWall_, rightWall_, overlap_, sling_, cleared_;
+    UiImage bonusEggs_, bonusViews_, aimX_;
     AtlasButton newGame_;
     WidgetHost host_;
     std::optional<EggFlight> loaded_, flight_;
     EggResolution resolution_;
     std::vector<FallingEgg> falling_;
+    LightbulbBonus lightbulb_;
     int angle_ = 0;
+    int mouseY_ = 382;
     bool returnRequested_ = false;
     bool transitionFailed_ = false;
 };
