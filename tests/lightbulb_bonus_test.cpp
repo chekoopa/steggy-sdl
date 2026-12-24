@@ -1,4 +1,4 @@
-#include "lightbulb_bonus.h"
+#include "timed_bonuses.h"
 #include "egg_flight.h"
 
 #include <cmath>
@@ -20,7 +20,7 @@ StompedGrid grid()
 void testCollectionAndLifetime()
 {
     auto board = grid();
-    LightbulbBonus bonus;
+    TimedBonuses bonus;
     bonus.collect({{4,2},1},board,306);
     expect(bonus.collections().empty(),"Ordinary egg spawned a lightbulb");
     bonus.collect({{4,2},0x201},board,306);
@@ -50,7 +50,7 @@ void testCollectionAndLifetime()
 void testClearingAndStacking()
 {
     const auto board = grid();
-    LightbulbBonus bonus;
+    TimedBonuses bonus;
     bonus.collect({{4,2},0x201},board,306);
     for (unsigned i = 0; i < 20; ++i) { bonus.updateScene(); }
     bonus.updateActive();
@@ -89,7 +89,7 @@ void testPredictionAndBonusWord()
     auto egg = EggFlight::launch(250,0,4,1);
     for (unsigned i = 0; i < 200 && egg.state() == EggFlight::State::Flying; ++i) { egg.update(board,306); }
     const auto resolution = resolveEggMatch(board,egg.landing(),4);
-    LightbulbBonus bonus;
+    TimedBonuses bonus;
     for (const auto& removed : resolution.matched) { bonus.collect(removed,board,306); }
     expect(resolution.matched.size() == 3 && bonus.collections().size() == 1,
         "Matching a bonus triple did not collect exactly one lightbulb");

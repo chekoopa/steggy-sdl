@@ -20,7 +20,7 @@ std::uint64_t StompedScore::calculate(unsigned base, unsigned detached, int comb
     if (difficulty == 1) { value = std::max(std::uint64_t(1),value/2); }
     else if (difficulty == 3) { value *= 2; }
     value *= 10;
-    // Arithmetic is shared with the verified multiplier branch; its timers are not connected yet.
+    // Independent active bonus bits combine multiplicatively; duplicate effects share one bit.
     if (multiplierMask & 2) { value *= 2; }
     if (multiplierMask & 4) { value *= 3; }
     if (multiplierMask & 8) { value *= 4; }

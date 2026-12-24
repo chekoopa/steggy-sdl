@@ -514,23 +514,23 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
     for (unsigned i = 0; i < 200 && cleared.shotInFlight(); ++i) { cleared.update(); }
     bool storedLightbulb = false;
     for (const auto cell : cleared.grid().cells) { storedLightbulb |= (cell & 0x1effu) == 0x204; }
-    expect(storedLightbulb && !cleared.lightbulb().active() && cleared.loadedType() == 4,
+    expect(storedLightbulb && !cleared.bonuses().active() && cleared.loadedType() == 4,
         "First yellow shot lost its bonus on insertion or activated it without a match");
     expect(cleared.score() == 620,"Non-matching first yellow shot awarded points");
     cleared.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,400,0),true);
     for (unsigned i = 0; i < 200 && cleared.shotInFlight(); ++i) { cleared.update(); }
-    expect(cleared.lastResolution().matched.size() == 3 && cleared.lightbulb().collections().size() == 1 &&
-        cleared.lightbulb().effects().empty(),"Original Zig Zag triple did not create its collection icon");
+    expect(cleared.lastResolution().matched.size() == 3 && cleared.bonuses().collections().size() == 1 &&
+        cleared.bonuses().effects().empty(),"Original Zig Zag triple did not create its collection icon");
     expect(cleared.score() == 630,"Original Zig Zag yellow triple did not add ten points");
-    expect(cleared.lightbulb().collections()[0].ticks == 19,"New collection did not receive its scene update");
+    expect(cleared.bonuses().collections()[0].ticks == 19,"New collection did not receive its scene update");
     for (unsigned i = 0; i < 18; ++i) { cleared.update(); }
-    expect(!cleared.lightbulb().active() && cleared.lightbulb().effects().empty(),"Lightbulb activated before its icon arrived");
+    expect(!cleared.bonuses().active() && cleared.bonuses().effects().empty(),"Lightbulb activated before its icon arrived");
     cleared.update();
-    expect(!cleared.lightbulb().active() && cleared.lightbulb().effects().size() == 1,
+    expect(!cleared.bonuses().active() && cleared.bonuses().effects().size() == 1,
         "Lightbulb did not arrive on the twentieth scene update");
     cleared.update();
     const auto hint = cleared.aimHint();
-    expect(cleared.lightbulb().active() && hint && cleared.loadedType() == 3,
+    expect(cleared.bonuses().active() && hint && cleared.loadedType() == 3,
         "Collected lightbulb did not enable the next egg's landing marker");
     const auto beforeHint = cleared.grid().cells;
     cleared.draw();
@@ -579,6 +579,47 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
     blocked.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,60,170),true);
     blocked.handleEvent(pointer(SDL_MOUSEBUTTONUP,60,170),true);
     expect(blocked.returnRequested(),"New Game is blocked during a failed round transition");
+
+    // Controlled layouts with original atlases: collect each multiplier, then score a second group.
+    for (unsigned bonusType = 2; bonusType <= 4; ++bonusType) {
+        auto multiplierLevels = originalLevels;
+        auto& multiplierRound = multiplierLevels.rounds[0];
+        multiplierRound.intervalParameter = 100;
+        multiplierRound.grid = {};
+        multiplierRound.grid.originY = 25;
+        multiplierRound.grid.lastRow = 1;
+        multiplierRound.grid.setEggTypeLimit(5);
+        multiplierRound.grid.cells[0] = 5;
+        multiplierRound.grid.cells[400] = multiplierRound.grid.cells[401] = 1;
+        multiplierRound.grid.cells[600] = multiplierRound.grid.cells[601] = 2;
+        multiplierRound.eggSequence.fill(20);
+        multiplierRound.eggSequence[0] = 1;
+        multiplierRound.eggSequence[1] = 2;
+        multiplierRound.eggSequence[2] = 3;
+        multiplierRound.extraSequence.fill(0);
+        multiplierRound.extraSequence[0] = std::uint8_t(bonusType);
+        StompedBoardPreview multiplier(renderer.get(),7,resources,std::move(multiplierLevels),1,24690);
+        expect(multiplier.loadedBonus() == bonusType,"Multiplier queue entry did not load");
+        multiplier.handleEvent(pointer(SDL_MOUSEMOTION,400,0),true);
+        multiplier.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,400,0),true);
+        for (unsigned i = 0; i < 200 && multiplier.shotInFlight(); ++i) { multiplier.update(); }
+        expect(multiplier.score() == 10 && multiplier.bonuses().collections().size() == 1 &&
+            multiplier.bonuses().collections()[0].type == bonusType && multiplier.bonuses().mask() == 0,
+            "Multiplier affected its collecting match or lost its icon type");
+        for (unsigned i = 0; i < 20; ++i) { multiplier.update(); }
+        expect(multiplier.bonuses().mask() == (1u<<(bonusType-1)) && !multiplier.aimHint(),
+            "Arrived multiplier did not set its own flag or incorrectly enabled AimX");
+        multiplier.handleEvent(pointer(SDL_MOUSEMOTION,461,0),true);
+        multiplier.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,461,0),true);
+        for (unsigned i = 0; i < 200 && multiplier.shotInFlight(); ++i) { multiplier.update(); }
+        expect(multiplier.lastResolution().matched.size() == 3 && multiplier.score() == 10+10*bonusType,
+            "Active multiplier did not scale the next SDL-driven blue triple");
+        multiplier.draw();
+        const auto captureName = "stomped-multiplier-"+std::to_string(bonusType)+".bmp";
+        expect(SDL_SaveBMP(surface.get(),(parent / captureName).u8string().c_str()) == 0,SDL_GetError());
+        for (unsigned i = 0; i < 3001; ++i) { multiplier.update(); }
+        expect(multiplier.bonuses().mask() == 0,"Multiplier remained active after its original duration");
+    }
 
     // Controlled pressure fixture: three distinct attachments, then the original 2-pixel descent.
     auto pressureLevels = originalLevels;

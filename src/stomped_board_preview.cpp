@@ -81,7 +81,7 @@ void StompedBoardPreview::advanceRound()
     auto nextRandom = random_;
     const auto egg = nextQueue.next(nextGrid,nextRandom);
     std::optional<EggFlight> nextLoaded;
-    if (egg.type >= 1 && egg.type <= 19 && egg.bonus <= 1) {
+    if (egg.type >= 1 && egg.type <= 19 && TimedBonuses::supports(egg.bonus)) {
         nextLoaded = EggFlight::launch(250+next.horizontalOffset,angle_,egg.type,egg.bonus);
     } else {
         std::cerr << "Stomped next round requires unsupported egg type " << egg.type << " or bonus " << egg.bonus << '\n';
@@ -103,7 +103,7 @@ void StompedBoardPreview::advanceRound()
 void StompedBoardPreview::loadNextEgg()
 {
     const auto egg = queue_.next(grid_,random_);
-    if (egg.type < 1 || egg.type > 19 || egg.bonus > 1) {
+    if (egg.type < 1 || egg.type > 19 || !TimedBonuses::supports(egg.bonus)) {
         std::cerr << "Stomped shot preview stopped at queue position " << queue_.position()
             << ": unsupported egg type " << egg.type << " or bonus " << egg.bonus << '\n';
         return;
@@ -113,7 +113,7 @@ void StompedBoardPreview::loadNextEgg()
 
 std::optional<EggCellPosition> StompedBoardPreview::aimHint() const
 {
-    if (!lightbulb_.active() || !loaded_ || progress_.clearing() || pressure_.lost() || mouseY_ > 420) { return std::nullopt; }
+    if (!bonuses_.active() || !loaded_ || progress_.clearing() || pressure_.lost() || mouseY_ > 420) { return std::nullopt; }
     return loaded_->predictLanding(grid_,round().targetWidth);
 }
 
@@ -135,20 +135,20 @@ void StompedBoardPreview::update()
                 std::cerr << "Could not advance Stomped round: " << error.what() << '\n';
             }
         }
-        lightbulb_.updateScene();
+        bonuses_.updateScene();
         return;
     }
-    lightbulb_.updateActive();
+    bonuses_.updateActive();
     pressure_.beginTick(grid_,round().targetWidth);
     // 0x406AA0 counts the grid before its projectile list updates; 0x411740 then
     // tests that cached count. A match from this tick is observed on the next tick.
     if (!pressure_.lost() && progress_.beginClear(grid_,round().targetWidth)) {
         pressure_.clearRound();
         scoring_.beginClear();
-        lightbulb_.clearEffects();
+        bonuses_.clearEffects();
         loaded_.reset();
         flight_.reset();
-        lightbulb_.updateScene();
+        bonuses_.updateScene();
         return;
     }
     bool reload = false;
@@ -158,12 +158,12 @@ void StompedBoardPreview::update()
             std::cerr << "Stomped shot stopped outside supported flight geometry\n";
             flight_.reset();
             pressure_.finishTick(grid_);
-            lightbulb_.updateScene();
+            bonuses_.updateScene();
             return;
         }
         resolution_ = resolveEggMatch(grid_,flight_->landing(),flight_->type());
-        scoring_.resolveShot(resolution_,flight_->type());
-        for (const auto& egg : resolution_.matched) { lightbulb_.collect(egg,grid_,round().targetWidth); }
+        scoring_.resolveShot(resolution_,flight_->type(),bonuses_.mask());
+        for (const auto& egg : resolution_.matched) { bonuses_.collect(egg,grid_,round().targetWidth); }
         for (const auto& egg : resolution_.detached) { falling_.emplace_back(egg,grid_,round().targetWidth); }
         pressure_.completedShot(grid_);
         flight_.reset();
@@ -174,7 +174,7 @@ void StompedBoardPreview::update()
     if (pressure_.phase() == StompedPressure::Phase::GameOver) { flight_.reset(); }
     // Diagnostic re-arm; original character/refill animation is still pending.
     if (reload && !pressure_.lost()) { loadNextEgg(); }
-    lightbulb_.updateScene();
+    bonuses_.updateScene();
 }
 
 std::size_t StompedBoardPreview::visibleEggs() const
@@ -256,13 +256,13 @@ void StompedBoardPreview::draw()
         field.DrawImage(mamaMeter_.texture(),{0,0,39,138-pressure_.meter()},meterX,263);
         mamaPortrait_.draw(field,250+round().targetWidth/2+20-mamaPortrait_.bounds().w/2,210-mamaPortrait_.bounds().h/2);
         overlap_.draw(field, 0, 0);
-        for (const auto& icon : lightbulb_.collections()) {
-            field.DrawImage(bonusViews_.texture(),{0,0,33,34},int(icon.x)-16,int(icon.y)-17);
+        for (const auto& icon : bonuses_.collections()) {
+            field.DrawImage(bonusViews_.texture(),{int(icon.type-1)*33,0,33,34},int(icon.x)-16,int(icon.y)-17);
         }
-        for (const auto& effect : lightbulb_.effects()) {
+        for (const auto& effect : bonuses_.effects()) {
             if (effect.visible) {
-                const auto point = lightbulb_.orbitPosition(effect,250+round().targetWidth/2);
-                field.DrawImage(bonusViews_.texture(),{0,0,33,34},point.first,point.second);
+                const auto point = bonuses_.orbitPosition(effect,250+round().targetWidth/2);
+                field.DrawImage(bonusViews_.texture(),{int(effect.type-1)*33,0,33,34},point.first,point.second);
             }
         }
         if (progress_.clearing() && progress_.fade()) {
