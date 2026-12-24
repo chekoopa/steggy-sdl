@@ -30,6 +30,7 @@ StompedBoardPreview::StompedBoardPreview(SDL_Renderer* renderer, Uint32 windowId
       wowStars_(renderer, resources.load("images/wowstarsheet")),
       babySheet_(renderer, resources.load("images/babysheet")),
       rubberBand_(renderer, resources.load("images/rubberband")), handSheet_(renderer, resources.load("images/handsheet")), steggy_(renderer, resources.load("images/steggy")),
+      steggyTerror_(renderer, resources.load("images/steggyterror")), alert_(renderer, resources.load("images/alert")),
       popupFont_(BitmapFont::load(resources,"data/AnnounceFont.txt")), popupText_(renderer,popupFont_),
       newGame_(0, *this, buttons_, {0,0,102,52}, {103,0,102,52}),
       host_(windowId)
@@ -42,7 +43,8 @@ StompedBoardPreview::StompedBoardPreview(SDL_Renderer* renderer, Uint32 windowId
         booms_.bounds().w != 704 || booms_.bounds().h != 246 || yolkSheet_.bounds().w != 74 || yolkSheet_.bounds().h != 60 ||
         eggWhite_.bounds().w != 10 || eggWhite_.bounds().h != 10 || wowStars_.bounds().w != 60 || wowStars_.bounds().h != 11 ||
         babySheet_.bounds().w != 192 || babySheet_.bounds().h != 64 || rubberBand_.bounds().w != 1 ||
-        rubberBand_.bounds().h != 12 || handSheet_.bounds().w != 729 || handSheet_.bounds().h != 118 || steggy_.bounds().w != 99 || steggy_.bounds().h != 114) {
+        rubberBand_.bounds().h != 12 || handSheet_.bounds().w != 729 || handSheet_.bounds().h != 118 || steggy_.bounds().w != 99 || steggy_.bounds().h != 114 ||
+        steggyTerror_.bounds().w != 99 || steggyTerror_.bounds().h != 114 || alert_.bounds().w != 27 || alert_.bounds().h != 17) {
         throw std::runtime_error("Unsupported Stomped snapshot geometry or egg atlas");
     }
     validateRound(round());
@@ -480,7 +482,13 @@ void StompedBoardPreview::draw()
                 if (egg) { drawSprite(actorGraphics,egg->egg.type,egg->egg.bonus,egg->x,egg->y,egg->spark); }
             };
             drawCarried(feeder_.held()); drawCarried(feeder_.thrown());
-            steggy_.draw(actorGraphics,slingCenter-176,int(feeder_.bodyOffset()+372.0));
+            const auto& body = pressure_.dangerTicks() ? steggyTerror_ : steggy_;
+            body.draw(actorGraphics,slingCenter-176,int(feeder_.bodyOffset()+372.0));
+        }
+        // 0x437F9F: restore the body clip before drawing the alert. Terror
+        // remains during crushing, but the alert is suppressed by the loss flag.
+        if (pressure_.dangerTicks() && feeder_.alertVisible() && !pressure_.lost()) {
+            alert_.draw(field,slingCenter-99,int(float(feeder_.bodyOffset()+360.0)));
         }
         overlap_.draw(field, 0, 0);
         for (const auto& icon : bonuses_.collections()) {

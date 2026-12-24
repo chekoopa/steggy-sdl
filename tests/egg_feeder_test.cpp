@@ -50,10 +50,26 @@ void testRoundInvalidation()
     expect(calls == 1 && feeder.held()->egg.type == 9 && feeder.held()->egg.bonus == 3,
         "Round change did not replace the old held egg at hidden>160");
 }
+void testAlertClock()
+{
+    EggFeeder feeder; feeder.reset(250,QueuedEgg{2,0});
+    const auto next = []() -> std::optional<QueuedEgg> { return QueuedEgg{3,0}; };
+    expect(!feeder.alertVisible(),"Fresh actor alert should have a deterministic hidden phase");
+    for (unsigned tick = 1; tick <= 50; ++tick) {
+        feeder.update(250,false,next);
+        expect(feeder.alertVisible() == ((tick-1)/5%2 == 0),"Alert did not toggle every five actor updates");
+        if (tick == 8) { feeder.shoot(); }
+        if (tick == 28) { feeder.invalidateHeld(); }
+    }
+    feeder.update(250,false,next);
+    expect(feeder.alertVisible(),"Alert clock did not continue after a handoff and invalidation");
+    for (unsigned i = 0; i < 50; ++i) { feeder.update(250,true,next); }
+    expect(feeder.alertVisible(),"GameOver advanced the alert clock");
+}
 }
 int main()
 {
-    try { testThrowAndPrefetch(); testFreezeAndFailure(); testRoundInvalidation(); }
+    try { testThrowAndPrefetch(); testFreezeAndFailure(); testRoundInvalidation(); testAlertClock(); }
     catch (const std::exception& e) { std::cerr << e.what() << '\n'; return 1; }
     std::cout << "Carrier throw, handoff, hidden prefetch, rise and GameOver freeze passed\n";
 }

@@ -23,10 +23,13 @@ public:
     std::optional<CarriedEgg>& thrown() { return thrown_; }
     double bodyOffset() const { return double(bob_)+hidden_; }
     float hidden() const { return hidden_; }
+    bool alertVisible() const { return alertVisible_; }
 private:
     void positionHeld(int centerX);
     std::optional<CarriedEgg> held_, thrown_;
     float hidden_ = 0, bob_ = -5, throwVy_ = -8;
     unsigned phase_ = 0;
     bool blocked_ = false, invalid_ = false;
+    int alertTicks_ = 0;
+    bool alertVisible_ = false;
 };

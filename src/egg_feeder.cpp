@@ -12,6 +12,7 @@ void EggFeeder::reset(int centerX, std::optional<QueuedEgg> held)
     held_.reset(); thrown_.reset(); hidden_ = 0; bob_ = -5; phase_ = 0; throwVy_ = -8;
     blocked_ = !held.has_value();
     invalid_ = false;
+    alertTicks_ = 0; alertVisible_ = false;
     if (held) { held_ = CarriedEgg{*held}; }
     positionHeld(centerX);
 }
@@ -38,6 +39,9 @@ std::optional<CarriedEgg> EggFeeder::update(int centerX, bool gameOver, const Ne
     const double radians = double(3.1415925f)*phase_/180.0;
     bob_ = float(double(float(-std::cos(radians)))*5.0);
     positionHeld(centerX);
+    // 0x4381D4: the fresh Stomped actor's character+48 is false, so its
+    // shared alert clock runs continuously, independently of grid danger.
+    if (--alertTicks_ <= 0) { alertVisible_ = !alertVisible_; alertTicks_ = 5; }
     if (thrown_) {
         thrown_->x += 4;
         thrown_->y += throwVy_;

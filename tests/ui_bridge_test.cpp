@@ -987,7 +987,36 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
     rescueGrid.originY = 39;
     rescueGrid.lastRow = 10;
     StompedBoardPreview rescue(renderer.get(),7,resources,rescueLevels,1,24690);
-    for (unsigned i = 0; i < 20; ++i) { rescue.update(); }
+    const auto calmSteggy = resources.load("images/steggy");
+    const auto scaredSteggy = resources.load("images/steggyterror");
+    const auto expectSteggy = [&](const StompedBoardPreview& board, bool scared) {
+        // Check a fully opaque pixel that distinguishes the original sprites.
+        // Restrict it to the upper body, below the separate alert icon.
+        for (int y = 10; y < 70; ++y) {
+            for (int x = 0; x < 99; ++x) {
+                const auto calm = calmSteggy.pixels[std::size_t(y*99+x)];
+                const auto terror = scaredSteggy.pixels[std::size_t(y*99+x)];
+                if ((calm >> 24) != 255 || (terror >> 24) != 255 || calm == terror) { continue; }
+                SDL_Rect pixel{150+250+board.horizontalOffset()-176+x,int(board.feeder().bodyOffset()+372.0)+y,1,1};
+                Uint32 actual = 0;
+                expect(SDL_RenderReadPixels(renderer.get(),&pixel,SDL_PIXELFORMAT_ARGB8888,&actual,4) == 0,SDL_GetError());
+                expect((actual & 0xffffff) == ((scared ? terror : calm) & 0xffffff),
+                    "Steggy body did not select the original calm/terror sprite from grid danger");
+                return;
+            }
+        }
+        throw std::runtime_error("Original Steggy sprites have no opaque distinguishing sample");
+    };
+    rescue.draw(); expectSteggy(rescue,false);
+    rescue.update();
+    expect(rescue.pressure().dangerTicks() == 1 && rescue.feeder().alertVisible(),"Danger did not use the running actor alert phase");
+    rescue.draw(); expectSteggy(rescue,true);
+    expect(SDL_SaveBMP(surface.get(),(parent / "stomped-steggy-alert.bmp").u8string().c_str()) == 0,SDL_GetError());
+    for (unsigned i = 1; i < 6; ++i) { rescue.update(); }
+    expect(!rescue.feeder().alertVisible(),"Actor alert did not switch off independently of the 26-tick grid flash");
+    rescue.draw(); expectSteggy(rescue,true);
+    expect(SDL_SaveBMP(surface.get(),(parent / "stomped-steggy-terror.bmp").u8string().c_str()) == 0,SDL_GetError());
+    for (unsigned i = 6; i < 20; ++i) { rescue.update(); }
     rescue.handleEvent(pointer(SDL_MOUSEMOTION,400,0),true);
     rescue.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,400,0),true);
     expect(rescue.shotInFlight(),"Warning state blocked a rescuing shot");
@@ -995,6 +1024,8 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
     rescue.update();
     expect(!rescue.pressure().lost() && rescue.pressure().dangerTicks() == 0 && rescue.grid().lastRow == 0,
         "Rescuing match did not clear the unsafe bottom and reset danger");
+    rescue.draw(); expectSteggy(rescue,false);
+    expect(SDL_SaveBMP(surface.get(),(parent / "stomped-steggy-rescued.bmp").u8string().c_str()) == 0,SDL_GetError());
 
     // With no rescue, the 326th unsafe tick begins crushing and ultimately fades Game Over.
     StompedBoardPreview lost(renderer.get(),7,resources,std::move(rescueLevels),1,24690);
