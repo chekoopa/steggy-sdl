@@ -423,6 +423,8 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
         "Original Easy shot did not remove the bottom red triple and advance the serialized queue");
     expect(easy.score() == 10,"Original straight Easy triple did not score ten points");
     expect(easy.shellFragments() == 12 && easy.explosions() == 0,"Ordinary triple did not create exactly four shell pieces per egg");
+    expect(easy.debris().yolks.size() == 3 && easy.debris().whites.size() >= 6 && easy.debris().whites.size() <= 33 &&
+        easy.debris().stars.empty(),"Ordinary triple omitted yolks/splashes or emitted multiplier particles");
     expect(easy.round().grid.cells == originalLevels.rounds[0].grid.cells,
         "Flight modified the preserved source round");
     easy.draw();
@@ -622,6 +624,8 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
         "Bomb collected its own bonus or the falling egg's bonus instead of only the destroyed egg's pickup");
     expect(bombBoard.explosions() == 4 && bombBoard.shellFragments() == 12,
         "Bomb did not create its central explosion, three cell explosions and twelve shell fragments");
+    expect(bombBoard.debris().yolks.size() == 3 && bombBoard.debris().whites.size() >= 6 && bombBoard.debris().whites.size() <= 33,
+        "Bomb did not create yolks/splashes for its three destroyed cells");
     bombBoard.draw();
     expect(SDL_SaveBMP(surface.get(),(parent / "stomped-bomb-result.bmp").u8string().c_str()) == 0,SDL_GetError());
     for (unsigned i = 0; i < 20; ++i) { bombBoard.update(); }
@@ -632,6 +636,8 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
     for (unsigned i = 0; i < 200; ++i) { bombBoard.update(); }
     expect(bombBoard.explosions() == 0 && bombBoard.shellFragments() == 0 && bombBoard.score() == 150,
         "Destruction effects survived their lifetime or changed gameplay score");
+    expect(bombBoard.debris().yolks.empty() && bombBoard.debris().whites.empty() && bombBoard.debris().stars.empty(),
+        "Debris survived its off-screen removal boundary");
 
     auto emptyBombLevels = bombLevels;
     for (const unsigned index : {400u,501u,602u,603u,604u}) { emptyBombLevels.rounds[0].grid.cells[index] = 0; }
@@ -655,6 +661,7 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
     for (unsigned i = 0; i < 100; ++i) { winningBomb.update(); }
     expect(winningBomb.explosions() == 0 && winningBomb.shellFragments() == 0 && winningBomb.clearingRound(),
         "Winning phase froze the explosion or shell lifetimes");
+    expect(winningBomb.debris().yolks.empty() && winningBomb.debris().whites.empty(),"Cleared froze the debris lifetimes");
     for (unsigned i = 0; i < 500 && winningBomb.roundIndex() == 0; ++i) { winningBomb.update(); }
     expect(winningBomb.roundIndex() == 1 && winningBomb.hasLoadedEgg() && winningBomb.loadedType() == 0 &&
         winningBomb.score() == 650,"Bomb win did not preserve score, award completion or charge the next round's bomb");
@@ -700,6 +707,8 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
         const unsigned expectedMask = bonusType < 8 ? 1u<<(bonusType-1) : 0;
         expect(bonusBoard.bonuses().mask() == expectedMask && !bonusBoard.aimHint(),
             "Arrived bonus did not set its own flag or incorrectly enabled AimX");
+        expect(bonusBoard.debris().stars.size() == (bonusType >= 8 ? 40u : 0u),
+            "Point pickup did not emit exactly forty stars at its first active update");
         if (bonusType == 6 || bonusType == 7) {
             const auto cells = bonusBoard.grid().cells;
             for (unsigned i = 0; i < 15; ++i) { bonusBoard.update(); }
@@ -714,6 +723,13 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
         for (unsigned i = 0; i < 200 && bonusBoard.shotInFlight(); ++i) { bonusBoard.update(); }
         expect(bonusBoard.lastResolution().matched.size() == 3 && bonusBoard.score() == 10+pickupAward+(bonusType <= 4 ? 10*bonusType : 10),
             "Timed bonus produced the wrong score for the next SDL-driven blue triple");
+        if (bonusType <= 4) {
+            expect(bonusBoard.debris().stars.size() == 120,"Multiplier did not emit forty stars per destroyed egg");
+            for (unsigned i = 0; i < 20; ++i) { bonusBoard.update(); }
+            bonusBoard.draw();
+            const auto particlesName = "stomped-multiplier-particles-"+std::to_string(bonusType)+".bmp";
+            expect(SDL_SaveBMP(surface.get(),(parent / particlesName).u8string().c_str()) == 0,SDL_GetError());
+        }
         if (bonusType == 5) {
             expect(bonusBoard.grid().originY < 25 && !bonusBoard.pressure().lost(),
                 "Collected raise did not move the SDL field upward");

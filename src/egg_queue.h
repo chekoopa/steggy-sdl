@@ -16,6 +16,7 @@ public:
     EggRandom(std::uint32_t selectionSeed, std::uint32_t fallbackSeed);
     unsigned range(unsigned bound) override;
     std::uint32_t fallback() override { return fallback_.Next(); }
+    std::uint32_t nextVisual() { return fallback_.Next(); } // Same app MT stream as the post-bomb fallback.
 private:
     std::array<std::uint32_t,55> state_{};
     unsigned first_ = 0, second_ = 31;

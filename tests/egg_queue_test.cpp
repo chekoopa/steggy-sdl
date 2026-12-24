@@ -136,10 +136,22 @@ void testCandidateRules()
     expect(bomb.next(source.grid,random).type == 2 && random.calls == 52 && random.fallbackCalls == 1,
         "Previous bomb did not use the separate MT fallback");
 }
+void testSharedVisualStream()
+{
+    EggRandom visual(12345,24690), reference(12345,24690);
+    for (unsigned i = 0; i < 120; ++i) {
+        expect(visual.nextVisual() == reference.fallback(),"Visual effects did not use the shared app MT stream");
+    }
+    expect(visual.fallback() == reference.fallback(),"Visual draws did not advance the post-bomb fallback stream");
+    EggRandom untouched(12345,24690);
+    for (unsigned i = 0; i < 100; ++i) {
+        expect(visual.range(20) == untouched.range(20),"Visual draws changed the independent color-selection stream");
+    }
+}
 } // namespace
 int main()
 {
-    try { testStreams(); testQueueAndCutoff(); testCandidateRules(); }
+    try { testStreams(); testQueueAndCutoff(); testCandidateRules(); testSharedVisualStream(); }
     catch (const std::exception& error) { std::cerr << error.what() << '\n'; return 1; }
     std::cout << "Legacy game RNG streams, scripted queue and random color selection checks passed\n";
 }

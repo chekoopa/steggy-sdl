@@ -1,6 +1,7 @@
 #pragma once
 
 #include "image_loader.h"
+#include <functional>
 
 // 0x403E20/0x403E50/0x403E90: fixed-position BoomSheet animation, one update per 10 ms.
 struct EggExplosion {
@@ -22,3 +23,32 @@ struct EggShellFragment {
 
 // 0x4361A0 multiplies the atlas alpha by the GIF mask alpha, dividing by 256.
 Image makeEggShellAtlas(const Image& eggs, const Image& mask);
+
+struct EggWhiteDrop {
+    EggWhiteDrop(int centerX, int centerY, unsigned angle);
+    bool update();
+    float x, y, vx, vy;
+};
+struct EggYolk {
+    EggYolk(int centerX, int centerY, unsigned variant);
+    bool update();
+    float x, y, vy = 0, gravity;
+    unsigned frame;
+};
+struct EggWowStar {
+    EggWowStar(int centerX, int centerY, unsigned variant, unsigned angle, unsigned radius);
+    bool update();
+    float x, y, vx, vy;
+    unsigned frame;
+};
+
+class EggDebris {
+public:
+    using NextRandom = std::function<std::uint32_t()>;
+    void update();
+    void destroy(int centerX, int centerY, std::uint32_t cell, unsigned multiplierMask, const NextRandom& next);
+    void pointBonus(int centerX, int centerY, const NextRandom& next);
+    std::vector<EggWhiteDrop> whites;
+    std::vector<EggYolk> yolks;
+    std::vector<EggWowStar> stars;
+};

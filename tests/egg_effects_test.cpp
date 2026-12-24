@@ -55,10 +55,68 @@ void testMasks()
     try { makeEggShellAtlas(eggs,Image{}); } catch (const std::invalid_argument&) { rejected = true; }
     expect(rejected,"Invalid shell mask geometry was accepted");
 }
+void testYolkAndWhite()
+{
+    EggYolk yolk(250,100,1);
+    expect(yolk.frame == 1 && yolk.vy == 0 && yolk.update() && yolk.y == 100 &&
+        std::abs(yolk.vy-1.1515151f) < 0.00001f,"Yolk variant, gravity or first stationary tick differs");
+    expect(yolk.update() && std::abs(yolk.y-100.19192f) < 0.00001f,"Yolk did not use the one-sixth vertical step");
+    EggWhiteDrop white(250,100,0);
+    expect(white.x == 250 && white.y == 106 && white.vx == 0 && white.vy == 3,
+        "White splash did not start two velocity steps from its center");
+    expect(white.update() && white.y == 109 && white.vy == 3.2f,"White splash integration or gravity differs");
+    EggWhiteDrop edge(250,641,0);
+    expect(edge.update() && edge.y == 650 && !edge.update(),"White splash boundary must include Y=650");
+    EggYolk edgeYolk(250,650,0);
+    expect(edgeYolk.update() && !edgeYolk.update(),"Yolk boundary must include Y=650");
+}
+void testDebrisRandomOrder()
+{
+    EggDebris debris;
+    std::vector<std::uint32_t> values{3,0,0,90};
+    std::size_t calls = 0;
+    const auto next = [&] { return values.at(calls++); };
+    debris.destroy(250,100,1,0,next);
+    expect(calls == 4 && debris.yolks.size() == 1 && debris.yolks[0].frame == 1 && debris.whites.size() == 2 &&
+        debris.whites[0].y == 109 && std::abs(debris.whites[1].x-259.f) < 0.00001f,
+        "Yolk/count/angle draws or first-tick splash positions differ");
+    debris.update();
+    expect(calls == 4,"Debris update unexpectedly consumed random numbers");
+    debris = {}; calls = 0; values = {2,1,0,180,270};
+    debris.destroy(250,100,0x101,0,next);
+    expect(calls == 5 && debris.yolks.empty() && debris.whites.size() == 2,
+        "Hatched egg spawned a yolk or lost its sprite/sound selection draws");
+    debris = {}; calls = 0; values.assign(120,0);
+    values.insert(values.end(),{3,9,0,30,60,90,120,150,180,210,240,270,300});
+    debris.destroy(250,100,1,2,next);
+    expect(calls == 133 && debris.stars.size() == 40 && debris.yolks.size() == 1 && debris.whites.size() == 11,
+        "Multiplier stars did not precede the yolk/count/angle draws or upper splash count differs");
+    for (unsigned i = 0; i < 1000; ++i) { debris.update(); }
+    expect(debris.stars.empty() && debris.yolks.empty() && debris.whites.empty(),"Debris did not expire");
+    calls = 0; values = {0,0,0,90};
+    debris.destroy(250,700,1,0,next);
+    expect(calls == 4 && debris.yolks.empty() && debris.whites.empty(),"Off-screen newborn debris was drawn for an extra tick");
+}
+void testWowStars()
+{
+    EggDebris debris;
+    unsigned calls = 0;
+    constexpr unsigned values[] = {7,450,15};
+    debris.pointBonus(250,100,[&] { return values[calls++%3]; });
+    expect(calls == 120 && debris.stars.size() == 40 && debris.stars[0].frame == 2 &&
+        std::abs(debris.stars[0].x-260.5f) < 0.00001f && std::abs(debris.stars[0].y-100.f) < 0.00001f &&
+        std::abs(debris.stars[0].vx-3.5f) < 0.00001f && std::abs(debris.stars[0].vy-0.1f) < 0.00001f,
+        "Wow star draw order, modular ranges, radius offset or half-radius velocity differs");
+    EggWowStar edge(250,610,0,0,0);
+    expect(edge.update() && edge.y == 610 && !edge.update(),"Wow star boundary must include Y=610");
+    debris = {}; calls = 0;
+    debris.pointBonus(250,700,[&] { ++calls; return 0u; });
+    expect(calls == 120 && debris.stars.empty(),"Off-screen newborn stars survived or skipped their random draws");
+}
 }
 int main()
 {
-    try { testExplosion(); testShellPhysics(); testMasks(); }
+    try { testExplosion(); testShellPhysics(); testMasks(); testYolkAndWhite(); testDebrisRandomOrder(); testWowStars(); }
     catch (const std::exception& e) { std::cerr << e.what() << '\n'; return 1; }
     std::cout << "Explosion frames, shell physics and original mask arithmetic passed\n";
 }

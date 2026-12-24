@@ -40,6 +40,7 @@ public:
     std::size_t fallingEggs() const { return falling_.size(); }
     std::size_t explosions() const { return explosions_.size(); }
     std::size_t shellFragments() const { return shells_.size(); }
+    const EggDebris& debris() const { return debris_; }
     std::uint64_t score() const { return scoring_.total(); }
     const StompedPressure& pressure() const { return pressure_; }
 private:
@@ -60,7 +61,7 @@ private:
     UiImage sidebar_, background_, eggs_, bomb_, sparks_, buttons_, score_, leftWall_, rightWall_, overlap_, sling_, cleared_;
     UiImage bonusEggs_, bonusViews_, aimX_;
     UiImage gameOver_, mamaMeter_, mamaPortrait_;
-    UiImage booms_;
+    UiImage booms_, yolkSheet_, eggWhite_, wowStars_;
     std::vector<UiImage> shellAtlases_;
     AtlasButton newGame_;
     WidgetHost host_;
@@ -69,6 +70,7 @@ private:
     std::vector<FallingEgg> falling_;
     std::vector<EggExplosion> explosions_;
     std::vector<EggShellFragment> shells_;
+    EggDebris debris_;
     TimedBonuses bonuses_;
     float loadedSpark_ = 0, flightSpark_ = 0;
     int angle_ = 0;

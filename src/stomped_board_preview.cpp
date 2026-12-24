@@ -24,6 +24,8 @@ StompedBoardPreview::StompedBoardPreview(SDL_Renderer* renderer, Uint32 windowId
       gameOver_(renderer, resources.load("images/gameover")), mamaMeter_(renderer, resources.load("images/mamameter")),
       mamaPortrait_(renderer, resources.load("images/mamaportrait")),
       booms_(renderer, resources.load("images/boomsheet")),
+      yolkSheet_(renderer, resources.load("images/yolksheet")), eggWhite_(renderer, resources.load("images/eggwhite")),
+      wowStars_(renderer, resources.load("images/wowstarsheet")),
       newGame_(0, *this, buttons_, {0,0,102,52}, {103,0,102,52}),
       host_(windowId)
 {
@@ -32,7 +34,8 @@ StompedBoardPreview::StompedBoardPreview(SDL_Renderer* renderer, Uint32 windowId
         bonusViews_.bounds().w != 330 || bonusViews_.bounds().h != 34 ||
         score_.bounds().w != 187 || score_.bounds().h != 39 || mamaMeter_.bounds().w != 78 || mamaMeter_.bounds().h != 185 ||
         bomb_.bounds().w != 79 || bomb_.bounds().h != 101 || sparks_.bounds().w != 33 || sparks_.bounds().h != 11 ||
-        booms_.bounds().w != 704 || booms_.bounds().h != 246) {
+        booms_.bounds().w != 704 || booms_.bounds().h != 246 || yolkSheet_.bounds().w != 74 || yolkSheet_.bounds().h != 60 ||
+        eggWhite_.bounds().w != 10 || eggWhite_.bounds().h != 10 || wowStars_.bounds().w != 60 || wowStars_.bounds().h != 11) {
         throw std::runtime_error("Unsupported Stomped snapshot geometry or egg atlas");
     }
     validateRound(round());
@@ -132,6 +135,7 @@ void StompedBoardPreview::update()
 {
     host_.update();
     if (returnRequested_) { return; }
+    debris_.update();
     explosions_.erase(std::remove_if(explosions_.begin(),explosions_.end(),
         [](EggExplosion& effect) { return !effect.update(); }),explosions_.end());
     shells_.erase(std::remove_if(shells_.begin(),shells_.end(),
@@ -154,6 +158,7 @@ void StompedBoardPreview::update()
         return;
     }
     for (const auto& award : bonuses_.updateActive()) {
+        debris_.pointBonus(250+round().targetWidth/2,190,[&] { return random_.nextVisual(); });
         scoring_.awardPointBonus(award.type,award.multiplierMask);
     }
     pressure_.beginTick(grid_,round().targetWidth,bonuses_.mask());
@@ -220,8 +225,9 @@ void StompedBoardPreview::addDestructionEffects(std::optional<EggCellPosition> b
     }
     for (const auto& egg : resolution_.matched) {
         const auto type = egg.cell&255;
-        if (type < 1 || type > 20) { continue; } // Only the source atlas's twenty frames are available.
         const auto xy = center(egg.position);
+        debris_.destroy(xy.first,xy.second,egg.cell,bonuses_.mask(),[&] { return random_.nextVisual(); });
+        if (type < 1 || type > 20) { continue; } // Only the source atlas's twenty frames are available.
         for (unsigned piece = 0; piece < 4; ++piece) {
             shells_.emplace_back(xy.first,xy.second,type,piece);
             shells_.back().update();
@@ -310,6 +316,16 @@ void StompedBoardPreview::draw()
                     int(boom.x+75.f)-left,int(boom.y+100.f)-top);
             } else { field.DrawImage(booms_.texture(),source,int(boom.x)-44,int(boom.y)-61); }
         }
+        for (const auto& star : debris_.stars) {
+            const SDL_Rect source{int(star.frame)*12,0,12,11};
+            // 0x415510 draws the previous-position trail before the current star.
+            field.DrawImage(wowStars_.texture(),source,int(double(star.x)-star.vx)-6,int(double(star.y)-star.vy)-5);
+            field.DrawImage(wowStars_.texture(),source,int(star.x)-6,int(star.y)-5);
+        }
+        for (const auto& yolk : debris_.yolks) {
+            field.DrawImage(yolkSheet_.texture(),{int(yolk.frame)*37,0,37,60},int(yolk.x)-18,int(yolk.y)-30);
+        }
+        for (const auto& white : debris_.whites) { eggWhite_.draw(field,int(white.x)-5,int(white.y)-5); }
         for (const auto& shell : shells_) {
             field.DrawImage(shellAtlases_[shell.quadrant].texture(),{int(shell.type-1)*35,0,35,39},int(shell.x)-17,int(shell.y)-19);
         }

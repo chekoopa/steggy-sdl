@@ -1,6 +1,8 @@
 #include "egg_effects.h"
 
 #include <cmath>
+#include <algorithm>
+#include <utility>
 #include <stdexcept>
 
 bool EggExplosion::update()
@@ -47,4 +49,91 @@ Image makeEggShellAtlas(const Image& eggs, const Image& mask)
         }
     }
     return result;
+}
+
+namespace {
+std::pair<float,float> direction(unsigned angle)
+{
+    if (angle >= 360) { throw std::invalid_argument("Unsupported debris angle"); }
+    const double radians = double(3.1415925f)*angle/180.0;
+    return {float(std::sin(radians)),float(-std::cos(radians))};
+}
+template<class T> void updateList(std::vector<T>& list)
+{
+    list.erase(std::remove_if(list.begin(),list.end(),[](T& item) { return !item.update(); }),list.end());
+}
+}
+EggWhiteDrop::EggWhiteDrop(int centerX, int centerY, unsigned angle)
+{
+    const auto d = direction(angle);
+    vx = float(double(d.first)*3.0);
+    const double rawVy = double(d.second)*-3.0;
+    vy = float(rawVy);
+    x = float(double(centerX)+double(vx)+double(vx));
+    // 0x442397 uses FST: the first term retains its extended precision on the x87 stack.
+    y = float(rawVy+double(centerY)+double(vy));
+}
+bool EggWhiteDrop::update()
+{
+    x += vx; y += vy; vy += 0.2f;
+    return y <= 650.f;
+}
+EggYolk::EggYolk(int centerX, int centerY, unsigned variant)
+    : x(float(centerX)), y(float(centerY)), frame(variant)
+{
+    if (frame > 1) { throw std::invalid_argument("Unsupported yolk frame"); }
+    gravity = float(double(y)*double(0.015151516f)*double(0.1f)+1.0);
+}
+bool EggYolk::update()
+{
+    y = float(double(vy)*double(0.16666667f)+y);
+    vy += gravity;
+    return y <= 650.f;
+}
+EggWowStar::EggWowStar(int centerX, int centerY, unsigned variant, unsigned angle, unsigned radius) : frame(variant)
+{
+    if (frame > 4 || radius > 7) { throw std::invalid_argument("Unsupported wow star"); }
+    const auto d = direction(angle);
+    x = float(double(centerX)+double(radius)*d.first);
+    y = float(double(centerY)+double(radius)*d.second);
+    vx = float(double(radius)*0.5*d.first);
+    vy = float(double(radius)*0.5*d.second);
+}
+bool EggWowStar::update()
+{
+    x += vx; y += vy; vy += 0.1f;
+    return y <= 610.f;
+}
+void EggDebris::update()
+{
+    updateList(whites); updateList(yolks); updateList(stars);
+}
+void EggDebris::pointBonus(int centerX, int centerY, const NextRandom& next)
+{
+    for (unsigned i = 0; i < 40; ++i) {
+        // Keep separate calls: C++ does not specify the evaluation order of function arguments.
+        const auto frame = next()%5;
+        const auto angle = next()%360;
+        const auto radius = next()&7;
+        stars.emplace_back(centerX,centerY,frame,angle,radius);
+        // New scene objects run on the projectile/active-effect tick, including removal.
+        if (!stars.back().update()) { stars.pop_back(); }
+    }
+}
+void EggDebris::destroy(int centerX, int centerY, std::uint32_t cell, unsigned multiplierMask, const NextRandom& next)
+{
+    if (multiplierMask&14) { pointBonus(centerX,centerY,next); }
+    if (cell&0x100u) {
+        // 0x415A20 chooses a baby sprite and a sound variant instead of a yolk.
+        // Preserve these two draws while the hatchling visual/audio remain pending.
+        next(); next();
+    } else {
+        yolks.emplace_back(centerX,centerY,next()&1);
+        if (!yolks.back().update()) { yolks.pop_back(); }
+    }
+    const auto count = next()%10+2;
+    for (unsigned i = 0; i < count; ++i) {
+        whites.emplace_back(centerX,centerY,next()%360);
+        if (!whites.back().update()) { whites.pop_back(); }
+    }
 }
