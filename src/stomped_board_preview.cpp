@@ -10,6 +10,7 @@ StompedBoardPreview::StompedBoardPreview(SDL_Renderer* renderer, Uint32 windowId
     const ImageLoader& resources, StompedLevels levels, int difficulty, std::uint32_t randomSeed)
     : renderer_(renderer), windowId_(windowId), levels_(std::move(levels)),
       progress_(levels_,difficulty), scoring_(difficulty), grid_(round().grid),
+      pressure_(progress_.interval(round().intervalParameter),grid_),
       queue_(round()), random_(randomSeed >> 1,randomSeed),
       sidebar_(renderer, resources.load("images/sidebar")), background_(renderer, resources.load("images/jungleback")),
       eggs_(renderer, resources.load("images/eggsheet")), buttons_(renderer, resources.load("images/sidebarbuttons")),
@@ -19,13 +20,15 @@ StompedBoardPreview::StompedBoardPreview(SDL_Renderer* renderer, Uint32 windowId
       cleared_(renderer, resources.load("images/cleared")),
       bonusEggs_(renderer, resources.load("images/bonus(egg)sheet")),
       bonusViews_(renderer, resources.load("images/bonus(view)sheet")), aimX_(renderer, resources.load("images/aimx")),
+      gameOver_(renderer, resources.load("images/gameover")), mamaMeter_(renderer, resources.load("images/mamameter")),
+      mamaPortrait_(renderer, resources.load("images/mamaportrait")),
       newGame_(0, *this, buttons_, {0,0,102,52}, {103,0,102,52}),
       host_(windowId)
 {
     if (eggs_.bounds().w != 700 || eggs_.bounds().h != 39 || background_.bounds().w != 490 ||
         background_.bounds().h != 480 || bonusEggs_.bounds().w != 260 || bonusEggs_.bounds().h != 29 ||
         bonusViews_.bounds().w != 330 || bonusViews_.bounds().h != 34 ||
-        score_.bounds().w != 187 || score_.bounds().h != 39) {
+        score_.bounds().w != 187 || score_.bounds().h != 39 || mamaMeter_.bounds().w != 78 || mamaMeter_.bounds().h != 185) {
         throw std::runtime_error("Unsupported Stomped snapshot geometry or egg atlas");
     }
     validateRound(round());
@@ -38,7 +41,7 @@ void StompedBoardPreview::handleEvent(const SDL_Event& event, bool focused)
 {
     host_.setFocused(focused);
     if (!returnRequested_) { host_.handleEvent(event); }
-    if (!focused || returnRequested_ || progress_.clearing()) { return; }
+    if (!focused || returnRequested_ || progress_.clearing() || pressure_.lost()) { return; }
     if (event.type == SDL_MOUSEMOTION && event.motion.windowID == windowId_ &&
         event.motion.x >= 150 && event.motion.x < 640 && event.motion.y >= 0 && event.motion.y < 480) {
         angle_ = EggFlight::aimAngle(250 + round().horizontalOffset,event.motion.x-150,event.motion.y);
@@ -70,6 +73,9 @@ void StompedBoardPreview::advanceRound()
     const auto& next = levels_.rounds.at(progress_.nextIndex());
     validateRound(next);
     auto nextGrid = next.grid;
+    auto nextProgress = progress_;
+    nextProgress.advance();
+    StompedPressure nextPressure(nextProgress.interval(next.intervalParameter),nextGrid);
     auto nextQueue = queue_;
     nextQueue.reset(next);
     auto nextRandom = random_;
@@ -80,7 +86,8 @@ void StompedBoardPreview::advanceRound()
     } else {
         std::cerr << "Stomped next round requires unsupported egg type " << egg.type << " or bonus " << egg.bonus << '\n';
     }
-    progress_.advance();
+    progress_ = std::move(nextProgress);
+    pressure_ = std::move(nextPressure);
     scoring_.startRound();
     grid_ = std::move(nextGrid);
     queue_ = std::move(nextQueue);
@@ -106,7 +113,7 @@ void StompedBoardPreview::loadNextEgg()
 
 std::optional<EggCellPosition> StompedBoardPreview::aimHint() const
 {
-    if (!lightbulb_.active() || !loaded_ || progress_.clearing() || mouseY_ > 420) { return std::nullopt; }
+    if (!lightbulb_.active() || !loaded_ || progress_.clearing() || pressure_.lost() || mouseY_ > 420) { return std::nullopt; }
     return loaded_->predictLanding(grid_,round().targetWidth);
 }
 
@@ -117,6 +124,7 @@ void StompedBoardPreview::update()
     falling_.erase(std::remove_if(falling_.begin(),falling_.end(),
         [](FallingEgg& egg) { return !egg.update(); }),falling_.end());
     if (progress_.clearing()) {
+        pressure_.updateMeter();
         const auto previousTicks = progress_.settlementTicks();
         const bool ready = !transitionFailed_ && progress_.updateClear(grid_);
         if (previousTicks < 200 && progress_.settlementTicks() >= 200) { scoring_.awardClearBonus(); }
@@ -131,9 +139,11 @@ void StompedBoardPreview::update()
         return;
     }
     lightbulb_.updateActive();
+    pressure_.beginTick(grid_,round().targetWidth);
     // 0x406AA0 counts the grid before its projectile list updates; 0x411740 then
     // tests that cached count. A match from this tick is observed on the next tick.
-    if (progress_.beginClear(grid_,round().targetWidth)) {
+    if (!pressure_.lost() && progress_.beginClear(grid_,round().targetWidth)) {
+        pressure_.clearRound();
         scoring_.beginClear();
         lightbulb_.clearEffects();
         loaded_.reset();
@@ -147,6 +157,7 @@ void StompedBoardPreview::update()
         if (flight_->state() == EggFlight::State::Stopped) {
             std::cerr << "Stomped shot stopped outside supported flight geometry\n";
             flight_.reset();
+            pressure_.finishTick(grid_);
             lightbulb_.updateScene();
             return;
         }
@@ -154,11 +165,15 @@ void StompedBoardPreview::update()
         scoring_.resolveShot(resolution_,flight_->type());
         for (const auto& egg : resolution_.matched) { lightbulb_.collect(egg,grid_,round().targetWidth); }
         for (const auto& egg : resolution_.detached) { falling_.emplace_back(egg,grid_,round().targetWidth); }
+        pressure_.completedShot(grid_);
         flight_.reset();
         reload = true;
     }
+    pressure_.finishTick(grid_);
+    if (pressure_.lost()) { loaded_.reset(); }
+    if (pressure_.phase() == StompedPressure::Phase::GameOver) { flight_.reset(); }
     // Diagnostic re-arm; original character/refill animation is still pending.
-    if (reload) { loadNextEgg(); }
+    if (reload && !pressure_.lost()) { loadNextEgg(); }
     lightbulb_.updateScene();
 }
 
@@ -198,8 +213,13 @@ void StompedBoardPreview::draw()
             }
         };
         // Grid Draw 0x417760, image index type-1 at app +5056+4*type.
-        for (int row = 0; row <= int(grid.lastRow); ++row) {
-            for (int column = 0; column < StompedGrid::columns; ++column) {
+        int lastDrawRow = int(grid.lastRow);
+        if (pressure_.dangerTicks() && pressure_.flash() && !grid.serializedTail[21] && !pressure_.lost()) {
+            const int localY = int(352.0-double(grid.originY));
+            lastDrawRow = std::clamp((localY+16)/33,-1,StompedGrid::rows-1);
+        }
+        for (int row = 0; row <= lastDrawRow; ++row) {
+            for (int column = 0; column < round().targetWidth/33+1; ++column) {
                 const auto type = grid.cell(column, row) & 255;
                 if (type >= 1 && type <= 19) {
                     field.DrawImage(eggs_.texture(), {int(type - 1) * 35,0,35,39},
@@ -230,6 +250,11 @@ void StompedBoardPreview::draw()
         // Stomped Draw 0x40FFC0, after the base grid drawing.
         leftWall_.draw(field, 250 - round().targetWidth / 2 - 56, 0);
         rightWall_.draw(field, 250 + round().targetWidth / 2 - 30, 0);
+        // 0x40FFC0: background frame 1, cropped foreground frame 0, then Mama's portrait.
+        const int meterX = 250+round().targetWidth/2-7;
+        field.DrawImage(mamaMeter_.texture(),{39,0,39,185},meterX,263);
+        field.DrawImage(mamaMeter_.texture(),{0,0,39,138-pressure_.meter()},meterX,263);
+        mamaPortrait_.draw(field,250+round().targetWidth/2+20-mamaPortrait_.bounds().w/2,210-mamaPortrait_.bounds().h/2);
         overlap_.draw(field, 0, 0);
         for (const auto& icon : lightbulb_.collections()) {
             field.DrawImage(bonusViews_.texture(),{0,0,33,34},int(icon.x)-16,int(icon.y)-17);
@@ -245,6 +270,12 @@ void StompedBoardPreview::draw()
             const int x = 250-cleared_.bounds().w/2, y = 175-cleared_.bounds().h/2;
             cleared_.drawRegion(field,cleared_.bounds(),x+3,y+3,{0,0,0,alpha});
             cleared_.drawRegion(field,cleared_.bounds(),x,y,{255,255,255,alpha});
+        }
+        if (pressure_.phase() == StompedPressure::Phase::GameOver && pressure_.gameOverAlpha()) {
+            const auto alpha = static_cast<Uint8>(pressure_.gameOverAlpha());
+            const int x = 250-gameOver_.bounds().w/2, y = 240-gameOver_.bounds().h/2;
+            gameOver_.drawRegion(field,gameOver_.bounds(),x+3,y+3,{0,0,0,alpha});
+            gameOver_.drawRegion(field,gameOver_.bounds(),x,y,{255,255,255,alpha});
         }
     }
     host_.draw(renderer_);

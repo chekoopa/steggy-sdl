@@ -580,6 +580,71 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
     blocked.handleEvent(pointer(SDL_MOUSEBUTTONUP,60,170),true);
     expect(blocked.returnRequested(),"New Game is blocked during a failed round transition");
 
+    // Controlled pressure fixture: three distinct attachments, then the original 2-pixel descent.
+    auto pressureLevels = originalLevels;
+    auto& pressureRound = pressureLevels.rounds[0];
+    pressureRound.intervalParameter = 3;
+    pressureRound.grid = {};
+    pressureRound.grid.originY = 25;
+    pressureRound.grid.setEggTypeLimit(5);
+    pressureRound.grid.cells[0] = 5;
+    pressureRound.eggSequence.fill(20);
+    pressureRound.extraSequence.fill(0);
+    pressureRound.eggSequence[0] = 1;
+    pressureRound.eggSequence[1] = 2;
+    pressureRound.eggSequence[2] = 3;
+    StompedBoardPreview pressureBoard(renderer.get(),7,resources,pressureLevels,1,24690);
+    pressureBoard.handleEvent(pointer(SDL_MOUSEMOTION,400,0),true);
+    for (unsigned shot = 0; shot < 3; ++shot) {
+        const int before = pressureBoard.pressure().remaining();
+        pressureBoard.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,400,0),true);
+        expect(pressureBoard.pressure().remaining() == before,"Pressure decremented on press instead of completed flight");
+        for (unsigned i = 0; i < 200 && pressureBoard.shotInFlight(); ++i) { pressureBoard.update(); }
+        expect(pressureBoard.pressure().remaining() == (shot == 2 ? 3 : 2-int(shot)),
+            "Completed SDL shot did not advance the pressure countdown");
+    }
+    expect(pressureBoard.grid().originY == 27,"Threshold attachment did not start its two-pixel movement this tick");
+    for (unsigned i = 0; i < 17; ++i) { pressureBoard.update(); }
+    expect(pressureBoard.grid().originY == 59 && !pressureBoard.pressure().lost(),"SDL pressure fixture did not settle 34 pixels lower");
+    pressureBoard.draw();
+    expect(SDL_SaveBMP(surface.get(),(parent / "stomped-pressure.bmp").u8string().c_str()) == 0,SDL_GetError());
+
+    // The warning permits a rescuing shot; clearing the low triple resets the cached danger next tick.
+    auto rescueLevels = pressureLevels;
+    auto& rescueGrid = rescueLevels.rounds[0].grid;
+    rescueGrid.cells.fill(0);
+    rescueGrid.cells[0] = 2;
+    rescueGrid.cells[409] = rescueGrid.cells[410] = 1;
+    rescueGrid.originY = 39;
+    rescueGrid.lastRow = 10;
+    StompedBoardPreview rescue(renderer.get(),7,resources,rescueLevels,1,24690);
+    for (unsigned i = 0; i < 20; ++i) { rescue.update(); }
+    rescue.handleEvent(pointer(SDL_MOUSEMOTION,400,0),true);
+    rescue.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,400,0),true);
+    expect(rescue.shotInFlight(),"Warning state blocked a rescuing shot");
+    for (unsigned i = 0; i < 200 && rescue.shotInFlight(); ++i) { rescue.update(); }
+    rescue.update();
+    expect(!rescue.pressure().lost() && rescue.pressure().dangerTicks() == 0 && rescue.grid().lastRow == 0,
+        "Rescuing match did not clear the unsafe bottom and reset danger");
+
+    // With no rescue, the 326th unsafe tick begins crushing and ultimately fades Game Over.
+    StompedBoardPreview lost(renderer.get(),7,resources,std::move(rescueLevels),1,24690);
+    for (unsigned i = 0; i < 325; ++i) { lost.update(); }
+    expect(!lost.pressure().lost() && lost.pressure().dangerTicks() == 325,"SDL loss deadline fired too early");
+    lost.update();
+    expect(lost.pressure().phase() == StompedPressure::Phase::Crushing,"SDL loss deadline did not begin crushing");
+    lost.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,400,0),true);
+    expect(!lost.shotInFlight(),"Loss state accepted another shot");
+    for (unsigned i = 0; i < 160; ++i) { lost.update(); }
+    expect(lost.pressure().phase() == StompedPressure::Phase::GameOver && lost.pressure().gameOverAlpha() == 255 &&
+        !lost.clearingRound() && lost.roundIndex() == 0 && lost.score() == 0,
+        "GameOver fade, round lock or non-scoring destruction differs");
+    lost.draw();
+    expect(SDL_SaveBMP(surface.get(),(parent / "stomped-game-over.bmp").u8string().c_str()) == 0,SDL_GetError());
+    lost.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,60,170),true);
+    lost.handleEvent(pointer(SDL_MOUSEBUTTONUP,60,170),true);
+    expect(lost.returnRequested(),"Game Over blocked New Game");
+
     // Copy only the assets needed by this flow into an isolated fixture directory.
     // Synthetic EGG files contain preview headers, not playable level bodies.
     TestDirectory customDirectory(parent);

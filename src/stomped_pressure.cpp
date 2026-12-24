@@ -1,0 +1,99 @@
+#include "stomped_pressure.h"
+
+#include <algorithm>
+#include <cmath>
+#include <stdexcept>
+
+namespace {
+std::uint32_t tailWord(const StompedGrid& grid, unsigned offset)
+{
+    std::uint32_t value = 0;
+    for (unsigned i = 0; i < 4; ++i) { value |= std::uint32_t(grid.serializedTail[offset+i]) << (8*i); }
+    return value;
+}
+void validate(const StompedGrid& grid)
+{
+    if (!std::isfinite(grid.originY) || std::abs(grid.originY) > 10000 ||
+        !std::isfinite(grid.lastRow) || grid.lastRow < -1 || grid.lastRow >= StompedGrid::rows) {
+        throw std::invalid_argument("Unsupported Stomped pressure geometry");
+    }
+}
+}
+void StompedPressure::reset(int interval, const StompedGrid& grid)
+{
+    validate(grid);
+    const auto danger = tailWord(grid,12), flashTicks = tailWord(grid,17);
+    if (interval < 3 || danger > 326 || flashTicks > 25) {
+        throw std::invalid_argument("Unsupported Stomped pressure counters");
+    }
+    interval_ = remaining_ = interval;
+    meter_ = meterTarget_ = 0;
+    targetY_ = grid.originY;
+    descending_ = false;
+    dangerTicks_ = danger;
+    flashTicks_ = flashTicks;
+    flash_ = grid.serializedTail[16] != 0;
+    gameOverAlpha_ = 0;
+    phase_ = Phase::Playing;
+}
+void StompedPressure::completedShot(const StompedGrid& grid)
+{
+    validate(grid);
+    // 0x40F030 runs after insertion/matching, even when the shot makes a match.
+    if (--remaining_ <= 0) {
+        remaining_ = interval_;
+        descending_ = true;
+        targetY_ = grid.originY+33.f;
+    }
+    meterTarget_ = int(132.0-double(remaining_-1)/double(interval_-1)*132.0);
+}
+void StompedPressure::updateMeter()
+{
+    if (meter_ > meterTarget_) { --meter_; }
+    else if (meter_ < meterTarget_) { ++meter_; }
+}
+void StompedPressure::beginTick(StompedGrid& grid, int boardWidth)
+{
+    validate(grid);
+    if (boardWidth < 57 || boardWidth > 490) { throw std::invalid_argument("Unsupported Stomped pressure width"); }
+    updateMeter();
+    if (phase_ == Phase::GameOver) { return; }
+    if (phase_ == Phase::Crushing) {
+        // 0x416E30: destructive grid mode starts on the tick AFTER the loss flag.
+        for (int row = 0; double(row) <= grid.lastRow; ++row) {
+            if (int(double(grid.originY))+row*33 < 352) { continue; }
+            for (int col = 0; col < boardWidth/33+1; ++col) {
+                auto& cell = grid.cells[std::size_t(col*StompedGrid::rows+row)];
+                const auto type = cell & 255;
+                if (type > 0 && type < 50) { cell &= 0xfffffe00u; }
+            }
+        }
+        return;
+    }
+    // 0x4174C0 computes grid+12 with two truncations, then compares it to 352.
+    const int bottom = int(int(double(grid.lastRow)*33.0-16.0)+double(grid.originY));
+    if (bottom <= 352) { dangerTicks_ = 0; }
+    else {
+        if (dangerTicks_ == 0) { flash_ = true; flashTicks_ = 0; }
+        ++dangerTicks_;
+    }
+    if (++flashTicks_ > 25) { flashTicks_ = 0; flash_ = !flash_; }
+    // 0x406AA0: strict >325, checked before the projectile can rescue the grid this tick.
+    if (dangerTicks_ > 325) { phase_ = Phase::Crushing; }
+}
+void StompedPressure::finishTick(StompedGrid& grid)
+{
+    if (phase_ == Phase::GameOver) {
+        gameOverAlpha_ = std::min(255u,gameOverAlpha_+2);
+    } else if (phase_ == Phase::Crushing) {
+        grid.originY += 32.f;
+        if (grid.originY > 496.f) {
+            grid.originY = 496.f;
+            phase_ = Phase::GameOver;
+            gameOverAlpha_ = 0;
+        }
+    } else if (dangerTicks_ == 0 && descending_) {
+        if (grid.originY >= targetY_) { descending_ = false; }
+        else { grid.originY += 2.f; } // 33-pixel target deliberately overshoots to 34.
+    }
+}

@@ -1,0 +1,29 @@
+#pragma once
+
+#include "stomped_levels.h"
+
+// Completed-shot pressure and the loss branch, one update per 10 ms.
+class StompedPressure {
+public:
+    enum class Phase { Playing, Crushing, GameOver };
+    StompedPressure(int interval, const StompedGrid& grid) { reset(interval,grid); }
+    void reset(int interval, const StompedGrid& grid);
+    void completedShot(const StompedGrid& grid);
+    void beginTick(StompedGrid& grid, int boardWidth); // Cached bottom before the projectile update.
+    void finishTick(StompedGrid& grid); // Movement after the projectile update.
+    void updateMeter();
+    void clearRound() { meterTarget_ = 0; remaining_ = 100; descending_ = false; }
+    Phase phase() const { return phase_; }
+    bool lost() const { return phase_ != Phase::Playing; }
+    int remaining() const { return remaining_; }
+    int meter() const { return meter_; }
+    unsigned dangerTicks() const { return dangerTicks_; }
+    bool flash() const { return flash_; }
+    unsigned gameOverAlpha() const { return gameOverAlpha_; }
+private:
+    int interval_ = 3, remaining_ = 3, meter_ = 0, meterTarget_ = 0;
+    float targetY_ = 0;
+    bool descending_ = false, flash_ = false;
+    unsigned dangerTicks_ = 0, flashTicks_ = 0, gameOverAlpha_ = 0;
+    Phase phase_ = Phase::Playing;
+};

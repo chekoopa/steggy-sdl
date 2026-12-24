@@ -7,6 +7,7 @@
 #include "stomped_progress.h"
 #include "lightbulb_bonus.h"
 #include "stomped_score.h"
+#include "stomped_pressure.h"
 #include "ui_bridge.h"
 #include <optional>
 
@@ -36,6 +37,7 @@ public:
     const EggResolution& lastResolution() const { return resolution_; }
     std::size_t fallingEggs() const { return falling_.size(); }
     std::uint64_t score() const { return scoring_.total(); }
+    const StompedPressure& pressure() const { return pressure_; }
 private:
     void loadNextEgg();
     void advanceRound();
@@ -47,10 +49,12 @@ private:
     StompedProgress progress_;
     StompedScore scoring_;
     StompedGrid grid_;
+    StompedPressure pressure_;
     EggQueue queue_;
     EggRandom random_;
     UiImage sidebar_, background_, eggs_, buttons_, score_, leftWall_, rightWall_, overlap_, sling_, cleared_;
     UiImage bonusEggs_, bonusViews_, aimX_;
+    UiImage gameOver_, mamaMeter_, mamaPortrait_;
     AtlasButton newGame_;
     WidgetHost host_;
     std::optional<EggFlight> loaded_, flight_;
