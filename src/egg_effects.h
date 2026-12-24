@@ -2,6 +2,7 @@
 
 #include "image_loader.h"
 #include <functional>
+#include <string>
 
 // 0x403E20/0x403E50/0x403E90: fixed-position BoomSheet animation, one update per 10 ms.
 struct EggExplosion {
@@ -41,6 +42,21 @@ struct EggWowStar {
     float x, y, vx, vy;
     unsigned frame;
 };
+struct EggHatchling {
+    EggHatchling(int centerX, int centerY, unsigned variant);
+    bool update();
+    float x, y, vy = 0, gravity;
+    unsigned frame, hold = 50;
+};
+struct ScorePopup {
+    ScorePopup(int centerX, int centerY, std::string label, int textWidth, int textHeight,
+        bool completion = false, bool firstRound = false);
+    bool update();
+    std::string text;
+    float x, y, speed = 0.3f;
+    int blink = 25, remaining = 150;
+    bool yellow = false;
+};
 
 class EggDebris {
 public:
@@ -51,4 +67,5 @@ public:
     std::vector<EggWhiteDrop> whites;
     std::vector<EggYolk> yolks;
     std::vector<EggWowStar> stars;
+    std::vector<EggHatchling> hatchlings;
 };

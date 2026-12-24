@@ -86,6 +86,8 @@ void testDebrisRandomOrder()
     debris.destroy(250,100,0x101,0,next);
     expect(calls == 5 && debris.yolks.empty() && debris.whites.size() == 2,
         "Hatched egg spawned a yolk or lost its sprite/sound selection draws");
+    expect(debris.hatchlings.size() == 1 && debris.hatchlings[0].frame == 2 && debris.hatchlings[0].y == 90 &&
+        debris.hatchlings[0].hold == 49,"Hatchling variant, position or first hold tick differs");
     debris = {}; calls = 0; values.assign(120,0);
     values.insert(values.end(),{3,9,0,30,60,90,120,150,180,210,240,270,300});
     debris.destroy(250,100,1,2,next);
@@ -113,10 +115,40 @@ void testWowStars()
     debris.pointBonus(250,700,[&] { ++calls; return 0u; });
     expect(calls == 120 && debris.stars.empty(),"Off-screen newborn stars survived or skipped their random draws");
 }
+void testHatchling()
+{
+    EggHatchling baby(250,100,1);
+    for (unsigned i = 0; i < 50; ++i) { expect(baby.update(),"Hatchling expired during its hold"); }
+    expect(baby.hold == 0 && baby.y == 100 && baby.vy == 0,"Hatchling moved before the fifty-tick hold ended");
+    expect(baby.update() && baby.y == 100 && baby.vy > 1,"Hatchling did not enter the first stationary falling tick");
+    expect(baby.update() && baby.y > 100 && baby.x == 250,"Hatchling did not fall vertically");
+    for (unsigned i = 0; i < 1000 && baby.update(); ++i) {}
+    expect(baby.y > 650,"Hatchling survived below its removal boundary");
+}
+void testScorePopup()
+{
+    ScorePopup popup(250,100,"+10x2",90,31);
+    expect(popup.x == 205 && popup.y == 85 && popup.remaining == 150 && !popup.yellow,"Popup centering or initial style differs");
+    for (unsigned i = 0; i < 24; ++i) { expect(popup.update(),"Popup expired before its first color change"); }
+    expect(!popup.yellow && popup.blink == 1,"Popup changed color before tick 25");
+    expect(popup.update() && popup.yellow && popup.blink == 25 && std::abs(popup.y-77.5f) < 0.0001f,
+        "Popup color cycle or upward speed differs");
+    for (unsigned i = 25; i < 149; ++i) { expect(popup.update(),"Popup expired before lifetime reached one"); }
+    expect(popup.remaining == 1 && !popup.update(),"Popup did not expire on its 150th update");
+    ScorePopup high(100,-35,"+10",20,31);
+    expect(!high.update(),"Popup above -50 stayed alive");
+    for (bool first : {true,false}) {
+        ScorePopup clear(250,270,"+500",80,31,true,first);
+        const unsigned duration = first ? 275 : 200;
+        const float y = clear.y;
+        for (unsigned i = 1; i < duration; ++i) { expect(clear.update() && clear.y == y,"Completion popup moved or expired too soon"); }
+        expect(!clear.update(),"Completion popup lifetime differs");
+    }
+}
 }
 int main()
 {
-    try { testExplosion(); testShellPhysics(); testMasks(); testYolkAndWhite(); testDebrisRandomOrder(); testWowStars(); }
+    try { testExplosion(); testShellPhysics(); testMasks(); testYolkAndWhite(); testDebrisRandomOrder(); testWowStars(); testHatchling(); testScorePopup(); }
     catch (const std::exception& e) { std::cerr << e.what() << '\n'; return 1; }
     std::cout << "Explosion frames, shell physics and original mask arithmetic passed\n";
 }

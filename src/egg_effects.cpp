@@ -106,7 +106,7 @@ bool EggWowStar::update()
 }
 void EggDebris::update()
 {
-    updateList(whites); updateList(yolks); updateList(stars);
+    updateList(whites); updateList(yolks); updateList(stars); updateList(hatchlings);
 }
 void EggDebris::pointBonus(int centerX, int centerY, const NextRandom& next)
 {
@@ -124,9 +124,10 @@ void EggDebris::destroy(int centerX, int centerY, std::uint32_t cell, unsigned m
 {
     if (multiplierMask&14) { pointBonus(centerX,centerY,next); }
     if (cell&0x100u) {
-        // 0x415A20 chooses a baby sprite and a sound variant instead of a yolk.
-        // Preserve these two draws while the hatchling visual/audio remain pending.
-        next(); next();
+        const auto frame = next()%3;
+        next(); // The second draw selects a local sound variant; audio remains pending.
+        hatchlings.emplace_back(centerX,centerY-10,frame);
+        if (!hatchlings.back().update()) { hatchlings.pop_back(); }
     } else {
         yolks.emplace_back(centerX,centerY,next()&1);
         if (!yolks.back().update()) { yolks.pop_back(); }
@@ -136,4 +137,31 @@ void EggDebris::destroy(int centerX, int centerY, std::uint32_t cell, unsigned m
         whites.emplace_back(centerX,centerY,next()%360);
         if (!whites.back().update()) { whites.pop_back(); }
     }
+}
+
+EggHatchling::EggHatchling(int centerX, int centerY, unsigned variant)
+    : x(float(centerX)), y(float(centerY)), frame(variant)
+{
+    if (frame > 2) { throw std::invalid_argument("Unsupported hatchling frame"); }
+    gravity = float(double(y)*double(0.015151516f)*double(0.1f)+1.0);
+}
+bool EggHatchling::update()
+{
+    if (hold) { --hold; return true; }
+    y = float(double(vy)*double(0.16666667f)+y);
+    vy += gravity;
+    return y <= 650.f;
+}
+ScorePopup::ScorePopup(int centerX, int centerY, std::string label, int textWidth, int textHeight,
+    bool completion, bool firstRound) : text(std::move(label)), x(float(centerX-textWidth/2)), y(float(centerY-textHeight/2))
+{
+    if (completion) { speed = 0; remaining = firstRound ? 275 : 200; }
+}
+bool ScorePopup::update()
+{
+    const double next = double(y)-double(speed);
+    y = float(next);
+    if (--blink <= 0) { blink = 25; yellow = !yellow; }
+    if (next < -50.0) { return false; }
+    return --remaining > 0;
 }

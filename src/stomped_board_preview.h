@@ -41,12 +41,14 @@ public:
     std::size_t explosions() const { return explosions_.size(); }
     std::size_t shellFragments() const { return shells_.size(); }
     const EggDebris& debris() const { return debris_; }
+    const std::vector<ScorePopup>& scorePopups() const { return popups_; }
     std::uint64_t score() const { return scoring_.total(); }
     const StompedPressure& pressure() const { return pressure_; }
 private:
     void loadNextEgg();
     void advanceRound();
     void addDestructionEffects(std::optional<EggCellPosition> bombImpact);
+    void addScorePopups(bool updateImmediately);
     static void validateRound(const StompedRound& round);
     void ButtonDepress(int id) override { if (id == 0) { returnRequested_ = true; } }
     SDL_Renderer* renderer_;
@@ -61,8 +63,10 @@ private:
     UiImage sidebar_, background_, eggs_, bomb_, sparks_, buttons_, score_, leftWall_, rightWall_, overlap_, sling_, cleared_;
     UiImage bonusEggs_, bonusViews_, aimX_;
     UiImage gameOver_, mamaMeter_, mamaPortrait_;
-    UiImage booms_, yolkSheet_, eggWhite_, wowStars_;
+    UiImage booms_, yolkSheet_, eggWhite_, wowStars_, babySheet_;
     std::vector<UiImage> shellAtlases_;
+    BitmapFont popupFont_;
+    TextRenderer popupText_;
     AtlasButton newGame_;
     WidgetHost host_;
     std::optional<EggFlight> loaded_, flight_;
@@ -71,6 +75,7 @@ private:
     std::vector<EggExplosion> explosions_;
     std::vector<EggShellFragment> shells_;
     EggDebris debris_;
+    std::vector<ScorePopup> popups_;
     TimedBonuses bonuses_;
     float loadedSpark_ = 0, flightSpark_ = 0;
     int angle_ = 0;

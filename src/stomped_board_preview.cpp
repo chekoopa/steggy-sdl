@@ -26,6 +26,8 @@ StompedBoardPreview::StompedBoardPreview(SDL_Renderer* renderer, Uint32 windowId
       booms_(renderer, resources.load("images/boomsheet")),
       yolkSheet_(renderer, resources.load("images/yolksheet")), eggWhite_(renderer, resources.load("images/eggwhite")),
       wowStars_(renderer, resources.load("images/wowstarsheet")),
+      babySheet_(renderer, resources.load("images/babysheet")),
+      popupFont_(BitmapFont::load(resources,"data/AnnounceFont.txt")), popupText_(renderer,popupFont_),
       newGame_(0, *this, buttons_, {0,0,102,52}, {103,0,102,52}),
       host_(windowId)
 {
@@ -35,7 +37,8 @@ StompedBoardPreview::StompedBoardPreview(SDL_Renderer* renderer, Uint32 windowId
         score_.bounds().w != 187 || score_.bounds().h != 39 || mamaMeter_.bounds().w != 78 || mamaMeter_.bounds().h != 185 ||
         bomb_.bounds().w != 79 || bomb_.bounds().h != 101 || sparks_.bounds().w != 33 || sparks_.bounds().h != 11 ||
         booms_.bounds().w != 704 || booms_.bounds().h != 246 || yolkSheet_.bounds().w != 74 || yolkSheet_.bounds().h != 60 ||
-        eggWhite_.bounds().w != 10 || eggWhite_.bounds().h != 10 || wowStars_.bounds().w != 60 || wowStars_.bounds().h != 11) {
+        eggWhite_.bounds().w != 10 || eggWhite_.bounds().h != 10 || wowStars_.bounds().w != 60 || wowStars_.bounds().h != 11 ||
+        babySheet_.bounds().w != 192 || babySheet_.bounds().h != 64) {
         throw std::runtime_error("Unsupported Stomped snapshot geometry or egg atlas");
     }
     validateRound(round());
@@ -136,6 +139,7 @@ void StompedBoardPreview::update()
     host_.update();
     if (returnRequested_) { return; }
     debris_.update();
+    popups_.erase(std::remove_if(popups_.begin(),popups_.end(),[](ScorePopup& popup) { return !popup.update(); }),popups_.end());
     explosions_.erase(std::remove_if(explosions_.begin(),explosions_.end(),
         [](EggExplosion& effect) { return !effect.update(); }),explosions_.end());
     shells_.erase(std::remove_if(shells_.begin(),shells_.end(),
@@ -146,7 +150,10 @@ void StompedBoardPreview::update()
         pressure_.updateMeter();
         const auto previousTicks = progress_.settlementTicks();
         const bool ready = !transitionFailed_ && progress_.updateClear(grid_);
-        if (previousTicks < 200 && progress_.settlementTicks() >= 200) { scoring_.awardClearBonus(); }
+        if (previousTicks < 200 && progress_.settlementTicks() >= 200) {
+            scoring_.awardClearBonus();
+            addScorePopups(false); // 0x411630 awards after this tick's scene updates.
+        }
         if (ready) {
             try { advanceRound(); }
             catch (const std::exception& error) {
@@ -160,6 +167,7 @@ void StompedBoardPreview::update()
     for (const auto& award : bonuses_.updateActive()) {
         debris_.pointBonus(250+round().targetWidth/2,190,[&] { return random_.nextVisual(); });
         scoring_.awardPointBonus(award.type,award.multiplierMask);
+        addScorePopups(true);
     }
     pressure_.beginTick(grid_,round().targetWidth,bonuses_.mask());
     // 0x406AA0 counts the grid before its projectile list updates; 0x411740 then
@@ -192,6 +200,7 @@ void StompedBoardPreview::update()
             resolution_ = resolveEggMatch(grid_,flight_->landing(),flight_->type());
             scoring_.resolveShot(resolution_,flight_->type(),bonuses_.mask());
         }
+        addScorePopups(true);
         addDestructionEffects(flight_->type() == 0 ? std::optional<EggCellPosition>(flight_->landing()) : std::nullopt);
         for (const auto& egg : resolution_.matched) { bonuses_.collect(egg,grid_,round().targetWidth); }
         for (const auto& egg : resolution_.detached) { falling_.emplace_back(egg,grid_,round().targetWidth); }
@@ -206,6 +215,36 @@ void StompedBoardPreview::update()
     // Diagnostic re-arm; original character/refill animation is still pending.
     if (reload && !pressure_.lost()) { loadNextEgg(); }
     bonuses_.updateScene();
+}
+
+void StompedBoardPreview::addScorePopups(bool updateImmediately)
+{
+    const auto world = [&](EggCellPosition p) {
+        return std::pair<int,int>{250-round().targetWidth/2+p.column*33+(p.row%2 ? 16 : 0),
+            int(double(grid_.originY)+p.row*33)};
+    };
+    for (const auto& award : scoring_.lastAwards()) {
+        using Kind = ScoreAward::Kind;
+        int x = 250, y = 270;
+        if (award.kind == Kind::Point) { x += round().targetWidth/2; y = 190; }
+        else if (award.kind == Kind::Baby) {
+            const auto xy = world(award.cell); x = xy.first+16; y = xy.second+6;
+        } else if (award.kind == Kind::Match || award.kind == Kind::Bomb) {
+            std::int64_t sumX = 0, sumY = 0;
+            std::size_t count = 0;
+            const auto accumulate = [&](EggCellPosition p) {
+                const auto xy = world(p); sumX += xy.first; sumY += xy.second; ++count;
+            };
+            if (award.kind == Kind::Bomb) { for (const auto p : resolution_.bombTargets) { accumulate(p); } }
+            else { for (const auto& egg : resolution_.matched) { accumulate(egg.position); } }
+            if (!count) { continue; }
+            x = int(sumX/std::int64_t(count)); y = int(sumY/std::int64_t(count));
+        }
+        const auto text = award.text();
+        popups_.emplace_back(x,y,text,popupFont_.layout(text).width,popupFont_.height(),
+            award.kind == Kind::Clear,roundNumber() == 1);
+        if (updateImmediately && !popups_.back().update()) { popups_.pop_back(); }
+    }
 }
 
 void StompedBoardPreview::addDestructionEffects(std::optional<EggCellPosition> bombImpact)
@@ -325,6 +364,9 @@ void StompedBoardPreview::draw()
         for (const auto& yolk : debris_.yolks) {
             field.DrawImage(yolkSheet_.texture(),{int(yolk.frame)*37,0,37,60},int(yolk.x)-18,int(yolk.y)-30);
         }
+        for (const auto& baby : debris_.hatchlings) {
+            field.DrawImage(babySheet_.texture(),{int(baby.frame)*64,0,64,64},int(baby.x)-32,int(baby.y)-32);
+        }
         for (const auto& white : debris_.whites) { eggWhite_.draw(field,int(white.x)-5,int(white.y)-5); }
         for (const auto& shell : shells_) {
             field.DrawImage(shellAtlases_[shell.quadrant].texture(),{int(shell.type-1)*35,0,35,39},int(shell.x)-17,int(shell.y)-19);
@@ -351,6 +393,12 @@ void StompedBoardPreview::draw()
                 const auto point = bonuses_.orbitPosition(effect,250+round().targetWidth/2);
                 field.DrawImage(bonusViews_.texture(),{int(effect.type-1)*33,0,33,34},point.first,point.second);
             }
+        }
+        for (const auto& popup : popups_) {
+            const auto layout = popupFont_.layout(popup.text);
+            popupText_.draw(layout,int(double(popup.x)+3.0)+150,int(double(popup.y)+3.0),{0,0,0,255});
+            const SDL_Color color = popup.yellow ? SDL_Color{255,255,0,255} : SDL_Color{150,150,255,255};
+            popupText_.draw(layout,int(popup.x)+150,int(popup.y),color);
         }
         if (progress_.clearing() && progress_.fade()) {
             const auto alpha = static_cast<Uint8>(progress_.fade());

@@ -422,6 +422,8 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
         easy.lastResolution().matched.size() == 3 && easy.lastResolution().detached.empty(),
         "Original Easy shot did not remove the bottom red triple and advance the serialized queue");
     expect(easy.score() == 10,"Original straight Easy triple did not score ten points");
+    expect(easy.scorePopups().size() == 1 && easy.scorePopups()[0].text == "+10" && easy.scorePopups()[0].remaining == 149,
+        "Original triple did not create its first-tick score popup");
     expect(easy.shellFragments() == 12 && easy.explosions() == 0,"Ordinary triple did not create exactly four shell pieces per egg");
     expect(easy.debris().yolks.size() == 3 && easy.debris().whites.size() >= 6 && easy.debris().whites.size() <= 33 &&
         easy.debris().stars.empty(),"Ordinary triple omitted yolks/splashes or emitted multiplier particles");
@@ -482,6 +484,11 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
     expect(cleared.score() == 120,"Round clear bonus arrived before settlement tick 200");
     cleared.update(); // Clearing update 250 -> settlement tick 200.
     expect(cleared.score() == 620,"Round clear bonus did not add 500 points on settlement tick 200");
+    expect(cleared.scorePopups().size() == 1 && cleared.scorePopups()[0].text == "+500" &&
+        cleared.scorePopups()[0].remaining == 275 && cleared.scorePopups()[0].speed == 0,
+        "First completion popup did not start after scene updates with its stationary 275-tick lifetime");
+    cleared.draw();
+    expect(SDL_SaveBMP(surface.get(),(parent / "stomped-clear-score.bmp").u8string().c_str()) == 0,SDL_GetError());
     for (unsigned i = 250; i < 449; ++i) { cleared.update(); }
     expect(cleared.clearingRound() && cleared.roundIndex() == 0,"Round loaded before the 400-count settlement gate");
     cleared.update();
@@ -583,6 +590,46 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
     blocked.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,60,170),true);
     blocked.handleEvent(pointer(SDL_MOUSEBUTTONUP,60,170),true);
     expect(blocked.returnRequested(),"New Game is blocked during a failed round transition");
+
+    // A baby-marked red egg hatches instead of producing a yolk, with its own award before the group.
+    auto babyLevels = originalLevels;
+    auto& babyRound = babyLevels.rounds[0];
+    babyRound.intervalParameter = 100;
+    babyRound.grid = {};
+    babyRound.grid.originY = 25;
+    babyRound.grid.lastRow = 1;
+    babyRound.grid.setEggTypeLimit(5);
+    babyRound.grid.cells[0] = 5;
+    babyRound.grid.cells[400] = 1;
+    babyRound.grid.cells[401] = 0x101;
+    babyRound.grid.cells[600] = babyRound.grid.cells[601] = 2;
+    babyRound.eggSequence.fill(20);
+    babyRound.eggSequence[0] = 1;
+    babyRound.eggSequence[1] = 2;
+    babyRound.extraSequence.fill(0);
+    StompedBoardPreview babyBoard(renderer.get(),7,resources,std::move(babyLevels),1,24690);
+    babyBoard.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,400,0),true);
+    for (unsigned i = 0; i < 200 && babyBoard.shotInFlight(); ++i) { babyBoard.update(); }
+    expect(babyBoard.score() == 130 && babyBoard.debris().hatchlings.size() == 1 && babyBoard.debris().yolks.size() == 2,
+        "Baby triple did not award 120+10 or replace exactly one yolk with a hatchling");
+    expect(babyBoard.scorePopups().size() == 2 && babyBoard.scorePopups()[0].text == "+120" &&
+        babyBoard.scorePopups()[1].text == "+10" && std::abs(babyBoard.scorePopups()[0].y-48.7f) < 0.0001f,
+        "Baby/group popup order, font centering or first upward step differs");
+    expect(babyBoard.debris().hatchlings[0].y == 64 && babyBoard.debris().hatchlings[0].hold == 49,
+        "Hatchling did not spawn at the original six-pixel cell offset");
+    babyBoard.draw();
+    expect(SDL_SaveBMP(surface.get(),(parent / "stomped-hatchling.bmp").u8string().c_str()) == 0,SDL_GetError());
+    for (unsigned i = 0; i < 49; ++i) { babyBoard.update(); }
+    expect(babyBoard.debris().hatchlings[0].y == 64 && babyBoard.debris().hatchlings[0].hold == 0,
+        "Hatchling hold ended early in SDL updates");
+    babyBoard.update(); babyBoard.update();
+    expect(babyBoard.debris().hatchlings[0].y > 64,"Hatchling did not fall after its hold");
+    for (unsigned i = 0; i < 20; ++i) { babyBoard.update(); }
+    babyBoard.draw();
+    expect(SDL_SaveBMP(surface.get(),(parent / "stomped-hatchling-fall.bmp").u8string().c_str()) == 0,SDL_GetError());
+    for (unsigned i = 0; i < 250; ++i) { babyBoard.update(); }
+    expect(babyBoard.debris().hatchlings.empty() && babyBoard.scorePopups().empty() && babyBoard.score() == 130,
+        "Hatchling or popup survived its lifetime or changed the score");
 
     // Bombs use the same flight, but no insertion: break a special egg, then detach its lower branch.
     auto bombLevels = originalLevels;
@@ -725,6 +772,11 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
             "Timed bonus produced the wrong score for the next SDL-driven blue triple");
         if (bonusType <= 4) {
             expect(bonusBoard.debris().stars.size() == 120,"Multiplier did not emit forty stars per destroyed egg");
+            bool found = false;
+            for (const auto& popup : bonusBoard.scorePopups()) {
+                if (popup.text == "+10x"+std::to_string(bonusType)) { found = true; }
+            }
+            expect(found,"Multiplier score popup showed the final total instead of its original factors");
             for (unsigned i = 0; i < 20; ++i) { bonusBoard.update(); }
             bonusBoard.draw();
             const auto particlesName = "stomped-multiplier-particles-"+std::to_string(bonusType)+".bmp";

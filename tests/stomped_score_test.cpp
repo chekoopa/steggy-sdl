@@ -117,10 +117,33 @@ void testBombScoring()
         expect(score.resolveBomb(blast) == 0,"Clearing phase accepted another bomb award");
     }
 }
+void testPopupAwards()
+{
+    StompedScore score(1);
+    auto group = triple();
+    group.matched[0] = {{4,1},0x101};
+    expect(score.resolveShot(group,1,14) == (120+10)*24,"Popup fixture score differs");
+    const auto& awards = score.lastAwards();
+    expect(awards.size() == 2 && awards[0].kind == ScoreAward::Kind::Baby && awards[0].cell.column == 4 &&
+        awards[0].cell.row == 1 && awards[0].text() == "+120x2x3x4" && awards[1].kind == ScoreAward::Kind::Match &&
+        awards[1].text() == "+10x2x3x4","Baby/group event order, location or unmultiplied popup text differs");
+    score.resolveShot({},1);
+    expect(score.lastAwards().empty(),"Miss repeated the previous popup awards");
+    score.resolveBomb({});
+    expect(score.lastAwards().empty(),"Empty bomb generated a popup");
+    score.awardPointBonus(8,2);
+    expect(score.lastAwards().size() == 1 && score.lastAwards()[0].kind == ScoreAward::Kind::Point &&
+        score.lastAwards()[0].text() == "+20x2","Point pickup popup used the final multiplied total");
+    score.beginClear(); score.awardClearBonus();
+    expect(score.lastAwards().size() == 1 && score.lastAwards()[0].kind == ScoreAward::Kind::Clear &&
+        score.lastAwards()[0].text() == "+500","Completion popup text differs");
+    score.awardClearBonus();
+    expect(score.lastAwards().empty(),"Repeated completion check generated a duplicate popup");
+}
 } // namespace
 int main()
 {
-    try { testDifficultyAndDetached(); testComboCycle(); testBabyOrderAndRoundBonus(); testPointBonuses(); testBombScoring(); }
+    try { testDifficultyAndDetached(); testComboCycle(); testBabyOrderAndRoundBonus(); testPointBonuses(); testBombScoring(); testPopupAwards(); }
     catch (const std::exception& error) { std::cerr << error.what() << '\n'; return 1; }
     std::cout << "Stomped score, combos, detached multiplier, bonus baby and clear awards passed\n";
 }
