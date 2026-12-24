@@ -79,7 +79,7 @@ void StompedBoardPreview::handleEvent(const SDL_Event& event, bool focused)
         return;
     }
     if (!returnRequested_) { host_.handleEvent(event); }
-    if (!focused || returnRequested_ || paused_ || progress_.clearing() || arrival_.active() || chargeSwap_.active() || pressure_.lost()) { return; }
+    if (!focused || returnRequested_ || paused_ || progress_.clearing() || chargeSwap_.active() || pressure_.lost()) { return; }
     if (event.type == SDL_MOUSEMOTION && event.motion.windowID == windowId_ &&
         event.motion.x >= 150 && event.motion.x < 640 && event.motion.y >= 0 && event.motion.y < 480) {
         angle_ = EggFlight::aimAngle(250 + horizontalOffset(),event.motion.x-150,event.motion.y);
@@ -88,6 +88,7 @@ void StompedBoardPreview::handleEvent(const SDL_Event& event, bool focused)
         mouseY_ = event.motion.y;
         positionLoaded();
     }
+    if (arrival_.inputBlocked()) { return; }
     if (event.type == SDL_MOUSEBUTTONDOWN && event.button.windowID == windowId_ &&
         event.button.button == SDL_BUTTON_LEFT && event.button.x >= 150 && event.button.x < 640 &&
         event.button.y >= 0 && event.button.y < 480 && loaded_) {
@@ -199,7 +200,7 @@ void StompedBoardPreview::positionLoaded()
 
 std::optional<EggCellPosition> StompedBoardPreview::aimHint() const
 {
-    if (!aimGuide_.extended(mouseY_) || progress_.clearing() || arrival_.active() || chargeSwap_.active() || pressure_.lost()) { return std::nullopt; }
+    if (!aimGuide_.extended(mouseY_) || progress_.clearing() || chargeSwap_.active() || pressure_.lost()) { return std::nullopt; }
     // 0x402D90 makes its own preview projectile, even during the carrier throw.
     auto preview = EggFlight::launch(250+horizontalOffset(),angle_,1);
     preview.placeLoaded(preview.x(),preview.y()+float(chargeSwap_.offset()));
@@ -249,12 +250,15 @@ void StompedBoardPreview::update()
     if (arrival_.active()) {
         aimGuide_.update((bonuses_.mask()&1) != 0);
         updateFeeder();
-        pressure_.beginTick(grid_,boardWidth());
+        pressure_.beginArrivalTick(grid_,boardWidth());
+        // 0x411740 calls the scene/projectile update before geometry/reload
+        // and descent. Title hold does not suspend an already accepted shot.
+        updateFlights();
         if (arrival_.update(grid_,round().grid)) {
             pressure_.reset(roundInterval(),grid_);
             pressure_.descendTo(round().grid.originY);
         }
-        pressure_.finishTick(grid_);
+        pressure_.finishArrivalTick(grid_);
         bonuses_.updateScene();
         return;
     }
@@ -280,6 +284,17 @@ void StompedBoardPreview::update()
         bonuses_.updateScene();
         return;
     }
+    updateFlights();
+    pressure_.applyRaise(grid_,bonuses_.mask());
+    pressure_.finishTick(grid_);
+    arrival_.updatePlaying(progress_.hasFired());
+    if (pressure_.lost()) { loaded_.reset(); }
+    if (pressure_.phase() == StompedPressure::Phase::GameOver) { flights_.clear(); bandFlight_.reset(); launcher_.endFlight(); }
+    bonuses_.updateScene();
+}
+
+void StompedBoardPreview::updateFlights()
+{
     for (std::size_t i = 0; i < flights_.size();) {
         auto& flight = flights_[i];
         flight.egg.update(grid_,boardWidth());
@@ -303,12 +318,6 @@ void StompedBoardPreview::update()
         if (bandFlight_ == flight.id) { bandFlight_.reset(); launcher_.endFlight(); }
         flights_.erase(flights_.begin()+std::ptrdiff_t(i));
     }
-    pressure_.applyRaise(grid_,bonuses_.mask());
-    pressure_.finishTick(grid_);
-    arrival_.updatePlaying(progress_.hasFired());
-    if (pressure_.lost()) { loaded_.reset(); }
-    if (pressure_.phase() == StompedPressure::Phase::GameOver) { flights_.clear(); bandFlight_.reset(); launcher_.endFlight(); }
-    bonuses_.updateScene();
 }
 
 void StompedBoardPreview::addScorePopups(bool updateImmediately)
@@ -421,7 +430,7 @@ void StompedBoardPreview::draw()
             }
         }
         // 0x4044A0: aiming polygons and AimX precede falling eggs and the sling.
-        if (!progress_.clearing() && !arrival_.active() && !chargeSwap_.active() && !pressure_.lost()) {
+        if (!progress_.clearing() && !chargeSwap_.active() && !pressure_.lost()) {
             auto polygon = AimGuide::shortArrow(250+horizontalOffset(),angle_,mouseX_,mouseY_);
             std::optional<EggCellPosition> hint;
             const bool extended = aimGuide_.extended(mouseY_);

@@ -62,6 +62,7 @@ private:
     void loadNextEgg();
     std::optional<QueuedEgg> nextQueuedEgg();
     void updateFeeder();
+    void updateFlights();
     void positionLoaded();
     void advanceRound();
     void addDestructionEffects(std::optional<EggCellPosition> bombImpact);

@@ -137,10 +137,28 @@ void testRaiseAndDanger()
     expect(std::abs(board.originY-26.9f) < 0.00001f && descending.remaining() == 3,
         "Raise incorrectly cancelled pending descent or changed the shot countdown");
 }
+void testArrivalPressure()
+{
+    auto board = grid(); board.lastRow = 10; board.originY = 39;
+    StompedPressure state(3,board); state.descendTo(100);
+    for (unsigned i = 0; i < 326; ++i) { state.beginArrivalTick(board,306); }
+    expect(state.dangerTicks() == 326 && !state.lost(),"Arrival evaluated the playing branch's loss condition");
+    state.finishArrivalTick(board);
+    expect(board.originY == 41,"Entry danger suppressed its unconditional two-pixel descent");
+    state.beginTick(board,306);
+    expect(state.lost(),"Ordinary play did not evaluate danger accumulated during entry");
+
+    board = grid(); board.originY = -300;
+    StompedPressure early(3,board); early.descendTo(25);
+    for (unsigned i = 0; i < 3; ++i) { early.completedShot(board); }
+    for (unsigned i = 0; i < 18; ++i) { early.beginArrivalTick(board,306); early.finishArrivalTick(board); }
+    expect(board.originY == -266 && early.remaining() == 3,
+        "Early completed shots did not replace the entry descent target with currentY+33");
+}
 } // namespace
 int main()
 {
-    try { testCompletedShotsAndMeter(); testWarningRescueAndLoss(); testRaiseAndDanger(); }
+    try { testCompletedShotsAndMeter(); testWarningRescueAndLoss(); testRaiseAndDanger(); testArrivalPressure(); }
     catch (const std::exception& error) { std::cerr << error.what() << '\n'; return 1; }
     std::cout << "Stomped pressure, meter, descent, rescue and loss checks passed\n";
 }

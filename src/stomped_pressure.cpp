@@ -55,6 +55,14 @@ void StompedPressure::updateMeter()
 }
 void StompedPressure::beginTick(StompedGrid& grid, int boardWidth, unsigned bonusMask)
 {
+    beginGridTick(grid,boardWidth,bonusMask,true);
+}
+void StompedPressure::beginArrivalTick(StompedGrid& grid, int boardWidth)
+{
+    beginGridTick(grid,boardWidth,0,false);
+}
+void StompedPressure::beginGridTick(StompedGrid& grid, int boardWidth, unsigned bonusMask, bool checkLoss)
+{
     validate(grid);
     if (boardWidth < 57 || boardWidth > 490) { throw std::invalid_argument("Unsupported Stomped pressure width"); }
     updateMeter();
@@ -81,7 +89,7 @@ void StompedPressure::beginTick(StompedGrid& grid, int boardWidth, unsigned bonu
     }
     if (++flashTicks_ > 25) { flashTicks_ = 0; flash_ = !flash_; }
     // 0x406AA0: strict >325, checked before the projectile can rescue the grid this tick.
-    if (dangerTicks_ > 325 && !(bonusMask & 16)) { phase_ = Phase::Crushing; }
+    if (checkLoss && dangerTicks_ > 325 && !(bonusMask & 16)) { phase_ = Phase::Crushing; }
 }
 void StompedPressure::applyRaise(StompedGrid& grid, unsigned bonusMask) const
 {
@@ -103,7 +111,13 @@ void StompedPressure::finishTick(StompedGrid& grid)
             phase_ = Phase::GameOver;
             gameOverAlpha_ = 0;
         }
-    } else if (dangerTicks_ == 0 && descending_) {
+    } else if (dangerTicks_ == 0) {
+        finishArrivalTick(grid);
+    }
+}
+void StompedPressure::finishArrivalTick(StompedGrid& grid)
+{
+    if (descending_) {
         if (grid.originY >= targetY_) { descending_ = false; }
         else { grid.originY += 2.f; } // 33-pixel target deliberately overshoots to 34.
     }

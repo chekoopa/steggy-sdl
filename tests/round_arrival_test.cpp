@@ -12,14 +12,16 @@ void testGeometryAndHold()
     RoundArrival arrival(306,0);
     arrival.begin(312,-3,grid);
     expect(grid.originY == -148 && arrival.active() && arrival.clearedAlpha() == 255,"Arrival did not hide the full grid above the field");
+    expect(arrival.inputBlocked(),"Geometry transition did not initially block firing");
     for (unsigned tick = 1; tick <= 95; ++tick) {
         const bool reload = arrival.update(grid,source);
         expect(reload == (tick == 55),"Body reload did not wait for geometry plus the 49-tick tail");
+        expect(arrival.inputBlocked() == (tick < 55),"Input gate followed the title clock instead of geometry readiness");
         if (tick == 3) { expect(arrival.width() == 309 && arrival.offset() == -3,"Geometry did not move one pixel per axis"); }
         if (tick == 6) { expect(arrival.width() == 312 && arrival.offset() == -3,"Geometry overshot its target"); }
         if (tick == 50) { expect(arrival.clearedAlpha() == 5,"Old Cleared fade differs"); }
         if (tick == 85) { expect(arrival.titleAlpha() == 255 && arrival.active(),"Title fade skipped the ten-tick hold"); }
-        expect(arrival.active() == (tick < 95),"Entry input block ended at the wrong fade/hold boundary");
+        expect(arrival.active() == (tick < 95),"Title phase ended at the wrong fade/hold boundary");
     }
     expect(grid.cells == source.cells && grid.originY == -148,"Reload modified source cells or descended without the pressure model");
     for (unsigned i = 0; i < 499; ++i) { arrival.updatePlaying(false); }
@@ -38,6 +40,7 @@ void testEqualGeometryAndSwap()
     RoundArrival arrival(306,0);
     arrival.begin(306,0,grid);
     expect(grid.originY == -379 && arrival.update(grid,source),"Unchanged geometry should reload on the first update");
+    expect(!arrival.inputBlocked() && arrival.active(),"Equal geometry retained the title's input block");
     expect(!arrival.update(grid,source),"Body reloaded more than once");
     ChargeSwap swap; swap.begin();
     for (unsigned tick = 1; tick <= 112; ++tick) {
@@ -60,7 +63,8 @@ void testInitialArrival()
         expect(arrival.update(grid,source) == (tick == 1),"Initial entry did not reload exactly once on its first update");
         expect(arrival.width() == 304 && arrival.offset() == 22,"First entry animated the constructor geometry");
         expect(!arrival.clearedAlpha(),"First entry faded a nonexistent Cleared overlay");
-        expect(arrival.active() == (tick < 95),"First entry did not unlock after the title fade and hold");
+        expect(!arrival.inputBlocked(),"First entry blocked input after its first geometry/reload tick");
+        expect(arrival.active() == (tick < 95),"First title phase did not retain its fade and hold");
     }
     expect(arrival.titleAlpha() == 255 && grid.cells == source.cells && source.originY == 25,
         "Initial title or preserved source grid differs");

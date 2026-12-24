@@ -13,6 +13,7 @@ public:
     void beginClear() { titleAlpha_ = 0; }
     static float offscreenY(const StompedGrid& grid);
     bool active() const { return active_; }
+    bool inputBlocked() const { return active_ && !reloaded_; }
     int width() const { return width_; }
     int offset() const { return offset_; }
     unsigned titleAlpha() const { return titleAlpha_; }

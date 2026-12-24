@@ -498,7 +498,7 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
     expect(!title.showingBoard() && title.menuPage() == IntroPage::Main,
         "Snapshot New Game did not return to the menu");
 
-    // The title hold gates input, not completion of the downward movement.
+    // Geometry readiness gates input independently of the title and descent.
     auto firstLevels = originalLevels;
     auto& first = firstLevels.rounds[0];
     first.intervalParameter = 100;
@@ -517,28 +517,72 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
     expect(firstEntry.paused() && firstEntry.enteringRound() && firstEntry.grid().originY == -379 &&
         firstEntry.feeder().bodyOffset() == -5,"Pause did not freeze the initial entrance and carrier");
     firstEntry.handleEvent(key(SDLK_ESCAPE),true);
-    for (unsigned tick = 1; tick <= 94; ++tick) {
-        firstEntry.update();
-        expect(firstEntry.grid().originY == -379.f+float(tick*2) && firstEntry.enteringRound() &&
-            firstEntry.pressure().remaining() == 100 && firstEntry.pressure().dangerTicks() == 0,
-            "Initial descent, input gate or pressure clock differs");
-    }
     firstEntry.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,400,0),true);
-    expect(!firstEntry.shotInFlight() && firstEntry.hasLoadedEgg(),"Initial title hold accepted an early shot");
+    expect(!firstEntry.shotInFlight(),"Entry accepted a shot before its initial geometry/reload update");
     firstEntry.update();
-    expect(!firstEntry.enteringRound() && firstEntry.grid().originY == -189 && firstEntry.loadedType() == 1,
-        "Initial title did not unlock at tick 95 while the grid was still descending");
+    expect(firstEntry.enteringRound() && firstEntry.grid().originY == -377 && firstEntry.loadedType() == 1,
+        "First entry did not start its two-pixel descent on the geometry/reload tick");
     firstEntry.draw();
+    expect(SDL_RenderFlush(renderer.get()) == 0,SDL_GetError());
     expect(SDL_SaveBMP(surface.get(),(parent / "stomped-first-round-unlocked.bmp").u8string().c_str()) == 0,SDL_GetError());
-    firstEntry.handleEvent(pointer(SDL_MOUSEMOTION,400,0),true);
-    firstEntry.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,400,0),true);
-    expect(firstEntry.shotInFlight(),"Descending first field blocked a shot after the title hold");
+    firstEntry.handleEvent(pointer(SDL_MOUSEMOTION,500,0),true);
+    const auto frozenPrediction = EggFlight::launch(250,EggFlight::aimAngle(250,350,0),1).predictLanding(firstEntry.grid(),firstEntry.boardWidth());
+    expect(frozenPrediction.has_value(),"Stationary comparison trace did not reach the entry grid");
+    firstEntry.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,500,0),true);
+    expect(firstEntry.shotInFlight() && firstEntry.enteringRound(),"First shot waited for the 95-tick title phase");
     firstEntry.update();
-    expect(firstEntry.grid().originY == -187 && firstEntry.shotInFlight(),"First shot stopped the entrance descent");
-    for (unsigned i = 0; i < 200 && firstEntry.shotInFlight(); ++i) { firstEntry.update(); }
-    expect(!firstEntry.shotInFlight() && firstEntry.pressure().remaining() == 99 &&
+    expect(firstEntry.grid().originY == -375 && firstEntry.shotInFlight(),"Early shot stopped the entrance descent");
+    firstEntry.handleEvent(key(SDLK_ESCAPE),true);
+    for (unsigned i = 0; i < 100; ++i) { firstEntry.update(); }
+    expect(firstEntry.grid().originY == -375 && firstEntry.shotInFlight(),"Pause advanced the newly accepted entrance shot");
+    firstEntry.handleEvent(key(SDLK_ESCAPE),true);
+    for (unsigned i = 0; i < 90 && firstEntry.shotInFlight(); ++i) { firstEntry.update(); }
+    expect(!firstEntry.shotInFlight() && firstEntry.enteringRound() && firstEntry.pressure().remaining() == 99 &&
         firstEntry.lastResolution().matched.empty() && firstEntry.round().grid.cells == first.grid.cells,
-        "Shot into the descending first field did not finish normally or modified its source record");
+        "Shot into the descending first field did not finish during the title phase or modified its source");
+    bool differentLanding = false;
+    for (int col = 0; col < StompedGrid::columns; ++col) {
+        for (int row = 0; row < StompedGrid::rows; ++row) {
+            if ((firstEntry.grid().cell(col,row)&255) == 1) {
+                differentLanding = col != frozenPrediction->column || row != frozenPrediction->row;
+            }
+        }
+    }
+    expect(differentLanding,"Moving entrance unexpectedly landed in the frozen preview's cell");
+    firstEntry.draw();
+    expect(SDL_RenderFlush(renderer.get()) == 0,SDL_GetError());
+    expect(SDL_SaveBMP(surface.get(),(parent / "stomped-first-round-early-impact.bmp").u8string().c_str()) == 0,SDL_GetError());
+    for (unsigned i = 0; i < 200 && firstEntry.enteringRound(); ++i) { firstEntry.update(); }
+    expect(!firstEntry.enteringRound() && firstEntry.pressure().remaining() == 99,
+        "Title completion reset the early projectile's completed-shot counter");
+
+    // A triple can resolve during entry, while the win branch waits for play.
+    auto earlyWinLevels = firstLevels;
+    auto& earlyWinRound = earlyWinLevels.rounds[0];
+    earlyWinRound.grid.cells.fill(0);
+    earlyWinRound.grid.cells[0] = 18;
+    earlyWinRound.grid.cells[409] = 1 | (1u<<9);
+    earlyWinRound.grid.cells[410] = 1;
+    StompedBoardPreview earlyWin(renderer.get(),7,resources,earlyWinLevels,1,24690);
+    earlyWin.update();
+    earlyWin.handleEvent(pointer(SDL_MOUSEMOTION,400,0),true);
+    earlyWin.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,400,0),true);
+    for (unsigned i = 0; i < 90 && earlyWin.shotInFlight(); ++i) { earlyWin.update(); }
+    expect(!earlyWin.shotInFlight() && earlyWin.enteringRound() && !earlyWin.clearingRound() &&
+        earlyWin.lastResolution().matched.size() == 3 && earlyWin.score() == 10 && earlyWin.pressure().remaining() == 99 &&
+        earlyWin.shellFragments() == 12 && earlyWin.debris().yolks.size() == 3,
+        "Early triple did not score/spawn effects during entry, or entered Cleared before the title phase ended");
+    earlyWin.draw();
+    expect(SDL_RenderFlush(renderer.get()) == 0,SDL_GetError());
+    expect(SDL_SaveBMP(surface.get(),(parent / "stomped-first-round-early-match.bmp").u8string().c_str()) == 0,SDL_GetError());
+    for (unsigned i = 0; i < 30 && earlyWin.bonuses().effects().empty(); ++i) { earlyWin.update(); }
+    expect(earlyWin.enteringRound() && earlyWin.bonuses().effects().size() == 1 &&
+        earlyWin.bonuses().effects()[0].remaining == 6000 && !earlyWin.bonuses().active(),
+        "Early matching pickup did not finish its scene flight with its active clock frozen during entry");
+    for (unsigned i = 0; i < 100 && earlyWin.enteringRound(); ++i) { earlyWin.update(); }
+    expect(!earlyWin.clearingRound() && earlyWin.score() == 10,"Entry skipped directly into the victory branch");
+    earlyWin.update();
+    expect(earlyWin.clearingRound() && earlyWin.score() == 10,"First playing tick did not observe the early winning triple");
 
     // Exercise actual EGG queue -> SDL input -> flight -> modified grid -> drawing.
     auto easy = settledBoard(renderer.get(),7,resources,originalLevels,1);
@@ -1246,7 +1290,41 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
     lost.handleEvent(pointer(SDL_MOUSEBUTTONUP,60,170),true);
     expect(lost.returnRequested(),"Game Over blocked New Game");
 
-    // Equal charge metadata skips the swap; geometry still gates input and can finish before descent.
+    // A small geometry change unlocks input before the announcement finishes.
+    auto shortArrivalLevels = originalLevels;
+    auto& shortRound = shortArrivalLevels.rounds[1];
+    shortRound.targetWidth = originalLevels.rounds[0].targetWidth+2;
+    shortRound.horizontalOffset = 1;
+    shortRound.grid = {};
+    shortRound.grid.originY = 25; shortRound.grid.lastRow = 1;
+    shortRound.grid.setEggTypeLimit(5);
+    shortRound.grid.cells[400] = 5; shortRound.grid.cells[401] = 2;
+    shortRound.eggSequence.fill(20); shortRound.extraSequence.fill(0);
+    shortRound.eggSequence[0] = 4;
+    auto shortArrival = settledBoard(renderer.get(),7,resources,shortArrivalLevels,1,24690);
+    shortArrival.handleEvent(pointer(SDL_MOUSEMOTION,151,0),true);
+    shortArrival.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,151,0),true);
+    for (unsigned i = 0; i < 800 && shortArrival.roundIndex() == 0; ++i) { shortArrival.update(); }
+    expect(shortArrival.enteringRound() && !shortArrival.changingCharge(),"Short geometry transition did not reuse the identical charge");
+    for (unsigned i = 0; i < 50; ++i) { shortArrival.update(); }
+    shortArrival.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,401,0),true);
+    expect(!shortArrival.shotInFlight(),"Short geometry transition unlocked before its settling tail");
+    shortArrival.update(); // Two moving ticks + 49 settling ticks.
+    expect(shortArrival.enteringRound() && shortArrival.boardWidth() == shortRound.targetWidth &&
+        shortArrival.grid().originY == -80,"Geometry/reload gate did not finish before the title hold");
+    shortArrival.handleEvent(pointer(SDL_MOUSEMOTION,401,0),true);
+    shortArrival.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,401,0),true);
+    expect(shortArrival.shotInFlight() && shortArrival.enteringRound(),"Ready geometry remained blocked by the title clock");
+    const auto incomingCells = shortArrival.round().grid.cells;
+    for (unsigned i = 0; i < 43 && shortArrival.shotInFlight(); ++i) { shortArrival.update(); }
+    expect(!shortArrival.shotInFlight() && shortArrival.enteringRound() &&
+        shortArrival.pressure().remaining() == shortArrival.roundInterval()-1 &&
+        shortArrival.round().grid.cells == incomingCells,"Early shot on the next round froze, lost its pressure callback or changed source data");
+    shortArrival.draw();
+    expect(SDL_RenderFlush(renderer.get()) == 0,SDL_GetError());
+    expect(SDL_SaveBMP(surface.get(),(parent / "stomped-round-arrival-early-impact.bmp").u8string().c_str()) == 0,SDL_GetError());
+
+    // A longer geometry transition outlasts the title and still gates input.
     auto arrivalLevels = originalLevels;
     auto& arrivalRound = arrivalLevels.rounds[1];
     arrivalRound.targetWidth = 372;
@@ -1278,7 +1356,7 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
     expect(SDL_SaveBMP(surface.get(),(parent / "stomped-round-arrival-geometry.bmp").u8string().c_str()) == 0,SDL_GetError());
     arrivalBoard.handleEvent(pointer(SDL_MOUSEMOTION,422,0),true);
     arrivalBoard.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,422,0),true);
-    expect(arrivalBoard.flyingEggs() == 1,"Input did not resume at the native geometry/hold gate");
+    expect(arrivalBoard.flyingEggs() == 1,"Input did not resume at the native geometry gate");
 
     // Copy only the assets needed by this flow into an isolated fixture directory.
     // Synthetic EGG files contain preview headers, not playable level bodies.
