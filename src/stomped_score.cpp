@@ -53,6 +53,22 @@ std::uint64_t StompedScore::resolveShot(const EggResolution& resolution, unsigne
     comboIndex_ = newCombo;
     return points;
 }
+std::uint64_t StompedScore::resolveBomb(const EggResolution& resolution, unsigned multiplierMask)
+{
+    if (clearing_) { return 0; }
+    if (resolution.bombHits > 18 || resolution.matched.size() > resolution.bombHits) {
+        throw std::invalid_argument("Unsupported Stomped blast result");
+    }
+    std::uint64_t points = 0;
+    for (const auto& egg : resolution.matched) {
+        if (egg.cell & 0x100u) { points += calculate(25,0,comboIndex_,difficulty_,true,multiplierMask); }
+    }
+    // Stomped's virtual +208 is a no-op: bombs preserve the combo, including on an empty blast.
+    // 0x418100 scores BEFORE detachment, using raw=10*occupied hits, allowCombo=true.
+    if (resolution.bombHits) { points += calculate(10*resolution.bombHits,0,comboIndex_,difficulty_,true,multiplierMask); }
+    add(points);
+    return points;
+}
 std::uint64_t StompedScore::awardPointBonus(unsigned type, unsigned multiplierMask)
 {
     if (type < 8 || type > 10) { throw std::invalid_argument("Unsupported Stomped point bonus"); }

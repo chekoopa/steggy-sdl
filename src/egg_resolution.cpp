@@ -72,6 +72,33 @@ private:
 };
 } // namespace
 
+EggResolution resolveBombBlast(StompedGrid& grid, EggCellPosition landing)
+{
+    lastRow(grid); // Validate before the detachment scan.
+    EggResolution result;
+    if (!valid(landing)) { return result; }
+    // 0x418100: six near cells, then twelve outer cells, excluding the empty impact cell.
+    const int left = landing.row%2 ? 0 : -1;
+    const std::array<EggCellPosition,18> offsets{{
+        {left,-1},{left+1,-1},{-1,0},{1,0},{left,1},{left+1,1},
+        {-1,-2},{0,-2},{1,-2},{left-1,-1},{left+2,-1},
+        {-2,0},{2,0},{left-1,1},{left+2,1},
+        {-1,2},{0,2},{1,2}
+    }};
+    for (const auto offset : offsets) {
+        const EggCellPosition p{landing.column+offset.column,landing.row+offset.row};
+        // 0x417020 tests row<80 and col<20. The port limits columns to its real allocation (15).
+        if (!valid(p) || p.row >= 80) { continue; }
+        const auto type = typeAt(grid,p);
+        if (!type) { continue; }
+        ++result.bombHits;
+        if (type < 50) { remove(grid,p,result.matched); }
+    }
+    result.detached = detachUnanchoredEggs(grid);
+    // 0x418100 does not trim lastRow after detachment.
+    return result;
+}
+
 std::vector<RemovedEgg> detachUnanchoredEggs(StompedGrid& grid)
 {
     std::vector<RemovedEgg> result;

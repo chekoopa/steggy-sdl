@@ -9,6 +9,7 @@ public:
     static std::uint64_t calculate(unsigned base, unsigned detached, int comboIndex,
         int difficulty, bool allowCombo = true, unsigned multiplierMask = 0);
     std::uint64_t resolveShot(const EggResolution& resolution, unsigned type, unsigned multiplierMask = 0);
+    std::uint64_t resolveBomb(const EggResolution& resolution, unsigned multiplierMask = 0);
     std::uint64_t awardPointBonus(unsigned type, unsigned multiplierMask = 0);
     void beginClear();
     std::uint64_t awardClearBonus();

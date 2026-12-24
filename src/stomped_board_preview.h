@@ -30,6 +30,7 @@ public:
     std::size_t visibleEggs() const;
     const StompedGrid& grid() const { return grid_; }
     bool shotInFlight() const { return flight_.has_value(); }
+    bool hasLoadedEgg() const { return loaded_.has_value(); } // Type 0 is a loaded bomb, too.
     unsigned loadedType() const { return loaded_ ? loaded_->type() : 0; }
     unsigned loadedBonus() const { return loaded_ ? loaded_->bonus() : 0; }
     const TimedBonuses& bonuses() const { return bonuses_; }
@@ -52,7 +53,7 @@ private:
     StompedPressure pressure_;
     EggQueue queue_;
     EggRandom random_;
-    UiImage sidebar_, background_, eggs_, buttons_, score_, leftWall_, rightWall_, overlap_, sling_, cleared_;
+    UiImage sidebar_, background_, eggs_, bomb_, sparks_, buttons_, score_, leftWall_, rightWall_, overlap_, sling_, cleared_;
     UiImage bonusEggs_, bonusViews_, aimX_;
     UiImage gameOver_, mamaMeter_, mamaPortrait_;
     AtlasButton newGame_;
@@ -61,6 +62,7 @@ private:
     EggResolution resolution_;
     std::vector<FallingEgg> falling_;
     TimedBonuses bonuses_;
+    float loadedSpark_ = 0, flightSpark_ = 0;
     int angle_ = 0;
     int mouseY_ = 382;
     bool returnRequested_ = false;

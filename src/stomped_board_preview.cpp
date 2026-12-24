@@ -13,7 +13,8 @@ StompedBoardPreview::StompedBoardPreview(SDL_Renderer* renderer, Uint32 windowId
       pressure_(progress_.interval(round().intervalParameter),grid_),
       queue_(round()), random_(randomSeed >> 1,randomSeed),
       sidebar_(renderer, resources.load("images/sidebar")), background_(renderer, resources.load("images/jungleback")),
-      eggs_(renderer, resources.load("images/eggsheet")), buttons_(renderer, resources.load("images/sidebarbuttons")),
+      eggs_(renderer, resources.load("images/eggsheet")), bomb_(renderer, resources.load("images/bomb")),
+      sparks_(renderer, resources.load("images/sparksheet")), buttons_(renderer, resources.load("images/sidebarbuttons")),
       score_(renderer, resources.load("images/scorefont")), leftWall_(renderer, resources.load("images/leftwall")),
       rightWall_(renderer, resources.load("images/rightwall")), overlap_(renderer, resources.load("images/menuoverlap")),
       sling_(renderer, resources.load("images/slingshot")),
@@ -28,7 +29,8 @@ StompedBoardPreview::StompedBoardPreview(SDL_Renderer* renderer, Uint32 windowId
     if (eggs_.bounds().w != 700 || eggs_.bounds().h != 39 || background_.bounds().w != 490 ||
         background_.bounds().h != 480 || bonusEggs_.bounds().w != 260 || bonusEggs_.bounds().h != 29 ||
         bonusViews_.bounds().w != 330 || bonusViews_.bounds().h != 34 ||
-        score_.bounds().w != 187 || score_.bounds().h != 39 || mamaMeter_.bounds().w != 78 || mamaMeter_.bounds().h != 185) {
+        score_.bounds().w != 187 || score_.bounds().h != 39 || mamaMeter_.bounds().w != 78 || mamaMeter_.bounds().h != 185 ||
+        bomb_.bounds().w != 79 || bomb_.bounds().h != 101 || sparks_.bounds().w != 33 || sparks_.bounds().h != 11) {
         throw std::runtime_error("Unsupported Stomped snapshot geometry or egg atlas");
     }
     validateRound(round());
@@ -52,6 +54,7 @@ void StompedBoardPreview::handleEvent(const SDL_Event& event, bool focused)
         event.button.button == SDL_BUTTON_LEFT && event.button.x >= 150 && event.button.x < 640 &&
         event.button.y >= 0 && event.button.y < 480 && loaded_ && !flight_) {
         flight_ = loaded_;
+        flightSpark_ = 0;
         queue_.fired(loaded_->type());
         progress_.fired();
         loaded_.reset();
@@ -81,7 +84,7 @@ void StompedBoardPreview::advanceRound()
     auto nextRandom = random_;
     const auto egg = nextQueue.next(nextGrid,nextRandom);
     std::optional<EggFlight> nextLoaded;
-    if (egg.type >= 1 && egg.type <= 19 && TimedBonuses::supports(egg.bonus)) {
+    if (egg.type <= 19 && TimedBonuses::supports(egg.bonus)) {
         nextLoaded = EggFlight::launch(250+next.horizontalOffset,angle_,egg.type,egg.bonus);
     } else {
         std::cerr << "Stomped next round requires unsupported egg type " << egg.type << " or bonus " << egg.bonus << '\n';
@@ -93,6 +96,7 @@ void StompedBoardPreview::advanceRound()
     queue_ = std::move(nextQueue);
     random_ = std::move(nextRandom);
     loaded_ = std::move(nextLoaded);
+    loadedSpark_ = flightSpark_ = 0;
     flight_.reset();
     resolution_ = {};
     // RNG streams continue; next round uses its own grid and the first queue entry.
@@ -103,12 +107,13 @@ void StompedBoardPreview::advanceRound()
 void StompedBoardPreview::loadNextEgg()
 {
     const auto egg = queue_.next(grid_,random_);
-    if (egg.type < 1 || egg.type > 19 || !TimedBonuses::supports(egg.bonus)) {
+    if (egg.type > 19 || !TimedBonuses::supports(egg.bonus)) {
         std::cerr << "Stomped shot preview stopped at queue position " << queue_.position()
             << ": unsupported egg type " << egg.type << " or bonus " << egg.bonus << '\n';
         return;
     }
     loaded_ = EggFlight::launch(250 + round().horizontalOffset,angle_,egg.type,egg.bonus);
+    loadedSpark_ = 0;
 }
 
 std::optional<EggCellPosition> StompedBoardPreview::aimHint() const
@@ -165,8 +170,13 @@ void StompedBoardPreview::update()
             bonuses_.updateScene();
             return;
         }
-        resolution_ = resolveEggMatch(grid_,flight_->landing(),flight_->type());
-        scoring_.resolveShot(resolution_,flight_->type(),bonuses_.mask());
+        if (flight_->type() == 0) {
+            resolution_ = resolveBombBlast(grid_,flight_->landing());
+            scoring_.resolveBomb(resolution_,bonuses_.mask());
+        } else {
+            resolution_ = resolveEggMatch(grid_,flight_->landing(),flight_->type());
+            scoring_.resolveShot(resolution_,flight_->type(),bonuses_.mask());
+        }
         for (const auto& egg : resolution_.matched) { bonuses_.collect(egg,grid_,round().targetWidth); }
         for (const auto& egg : resolution_.detached) { falling_.emplace_back(egg,grid_,round().targetWidth); }
         pressure_.completedShot(grid_);
@@ -234,11 +244,18 @@ void StompedBoardPreview::draw()
                 }
             }
         }
-        const auto drawEgg = [&](const EggFlight& egg) {
-            field.DrawImage(eggs_.texture(), {int(egg.type()-1)*35,0,35,39},int(egg.x())-17,int(egg.y())-19);
+        const auto drawEgg = [&](const EggFlight& egg, float& spark) {
+            if (egg.type() == 0) { bomb_.draw(field,int(egg.x())-39,int(egg.y())-50); }
+            else { field.DrawImage(eggs_.texture(), {int(egg.type()-1)*35,0,35,39},int(egg.x())-17,int(egg.y())-19); }
             drawBonus(egg.bonus(),int(egg.x()),int(egg.y()));
+            if (egg.type() == 0) {
+                // 0x415660 animates on drawing, +0.2 per draw, three 11x11 frames.
+                spark = float(double(spark)+0.2);
+                if (spark >= 3.f) { spark = 0; }
+                field.DrawImage(sparks_.texture(),{int(spark)*11,0,11,11},int(egg.x()-23.f)-5,int(egg.y()-30.f)-5);
+            }
         };
-        if (flight_) { drawEgg(*flight_); }
+        if (flight_) { drawEgg(*flight_,flightSpark_); }
         for (const auto& egg : falling_) {
             if (egg.type() >= 1 && egg.type() <= 19) {
                 field.DrawImage(eggs_.texture(), {int(egg.type()-1)*35,0,35,39},int(egg.x())-17,int(egg.y())-19);
@@ -246,7 +263,7 @@ void StompedBoardPreview::draw()
             }
         }
         sling_.draw(field,250 + round().horizontalOffset - sling_.bounds().w/2,432-sling_.bounds().h/2);
-        if (loaded_) { drawEgg(*loaded_); }
+        if (loaded_) { drawEgg(*loaded_,loadedSpark_); }
         if (const auto hint = aimHint()) {
             const int x = 250-round().targetWidth/2+hint->column*33+(hint->row%2 ? 16 : 0)+16;
             const int y = int(double(grid.originY)+hint->row*33);

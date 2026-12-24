@@ -1,5 +1,6 @@
 #include "egg_resolution.h"
 
+#include <algorithm>
 #include <cmath>
 #include <iostream>
 #include <stdexcept>
@@ -79,6 +80,53 @@ void testDetachment()
     const auto original = grid.cells;
     expect(detachUnanchoredEggs(grid).empty() && grid.cells == original,"Original connectivity search limit changed");
 }
+int hexDistance(EggCellPosition a, EggCellPosition b)
+{
+    const int ax = a.column-(a.row-(a.row&1))/2, bx = b.column-(b.row-(b.row&1))/2;
+    return std::max(std::abs(ax-bx),std::max(std::abs(a.row-b.row),std::abs(-ax-a.row+bx+b.row)));
+}
+void testBombFootprint()
+{
+    for (const EggCellPosition center : {EggCellPosition{7,4}, {7,5}, {0,0}, {14,0}, {7,79}}) {
+        StompedGrid grid;
+        for (int col = 0; col < 15; ++col) {
+            for (int row = 0; row <= center.row+3; ++row) { put(grid,col,row,1); }
+        }
+        grid.cells[std::size_t(center.column*100+center.row)] = 0;
+        const auto before = grid.cells;
+        const auto result = resolveBombBlast(grid,center);
+        unsigned expected = 0;
+        for (int col = 0; col < 15; ++col) {
+            for (int row = 0; row <= center.row+3; ++row) {
+                const int distance = hexDistance(center,{col,row});
+                const bool hit = row < 80 && distance > 0 && distance <= 2;
+                if (hit) { ++expected; }
+                expect((grid.cell(col,row)&255) == (hit ? 0u : (before[std::size_t(col*100+row)]&255)),
+                    "Blast footprint differs from a radius-two hex ring or crossed its row/allocation boundary");
+            }
+        }
+        expect(result.bombHits == expected && result.matched.size() == expected && result.detached.empty(),
+            "Dense blast unexpectedly detached eggs or miscounted its occupied footprint");
+        expect(grid.lastRow == center.row+3,"Bomb unexpectedly trimmed lastRow");
+    }
+}
+void testBombTypesBonusesAndDetachment()
+{
+    StompedGrid grid;
+    put(grid,4,0,0x80000512u); // Special type 18 with baby bit and x2 pickup.
+    put(grid,4,4,0x1202u); // Outside the blast, detached afterward; its bonus stays on the falling egg.
+    const auto result = resolveBombBlast(grid,{4,1});
+    expect(result.bombHits == 1 && result.matched.size() == 1 && result.matched[0].cell == 0x80000512u &&
+        grid.cell(4,0) == 0x80000400u && result.detached.size() == 1 && result.detached[0].cell == 0x1202u &&
+        grid.lastRow == 4,"Blast failed to break a special egg, retain bonus bits or detach without trimming");
+    grid = {};
+    put(grid,4,0,19); put(grid,5,0,50);
+    const auto special = resolveBombBlast(grid,{4,1});
+    expect(special.bombHits == 2 && special.matched.size() == 1 && grid.cell(4,0) == 0 && grid.cell(5,0) == 50,
+        "Blast must count type>=50 but only destroy types 1..49");
+    const auto cells = grid.cells;
+    expect(resolveBombBlast(grid,{-1,0}).bombHits == 0 && grid.cells == cells,"Invalid blast changed the grid");
+}
 void testFalling()
 {
     StompedGrid grid;
@@ -99,7 +147,10 @@ void testFalling()
 } // namespace
 int main()
 {
-    try { testThresholdAndBits(); testParityAndPropagation(); testDetachment(); testFalling(); }
+    try {
+        testThresholdAndBits(); testParityAndPropagation(); testDetachment(); testFalling();
+        testBombFootprint(); testBombTypesBonusesAndDetachment();
+    }
     catch (const std::exception& error) { std::cerr << error.what() << '\n'; return 1; }
     std::cout << "Matching, ceiling connectivity, removal order and falling checks passed\n";
 }

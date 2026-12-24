@@ -19,7 +19,8 @@ StompedGrid emptyGrid()
 void finish(EggFlight& egg, StompedGrid& grid)
 {
     for (unsigned i = 0; i < 4097 && egg.state() == EggFlight::State::Flying; ++i) { egg.update(grid,306); }
-    expect(egg.state() == EggFlight::State::Attached,"Shot did not attach within the bounded simulation");
+    expect(egg.state() == EggFlight::State::Attached || egg.state() == EggFlight::State::Detonated,
+        "Shot did not reach an impact within the bounded simulation");
 }
 void testAimAndSpeed()
 {
@@ -98,10 +99,30 @@ void testWallsAndGuards()
     finish(egg,grid);
     expect(egg.landing().row == 0,"Negative grid origin mapped incorrectly");
 }
+void testBombImpactAndPrediction()
+{
+    for (const int angle : {0,60,300}) {
+        auto grid = emptyGrid();
+        grid.cells[400] = 18;
+        grid.lastRow = 0;
+        grid.setEggTypeLimit(5);
+        const auto cells = grid.cells;
+        auto bomb = EggFlight::launch(250,angle,0,9);
+        const auto predicted = bomb.predictLanding(grid,306);
+        expect(predicted.has_value() && grid.cells == cells && grid.lastRow == 0 && grid.eggTypeLimit() == 5,
+            "Bomb prediction changed the grid or did not return an impact cell");
+        finish(bomb,grid);
+        expect(bomb.state() == EggFlight::State::Detonated && bomb.type() == 0 && bomb.bonus() == 9 &&
+            bomb.landing().column == predicted->column && bomb.landing().row == predicted->row,
+            "Bomb impact differs from preview or lost its metadata on a ricochet");
+        expect(grid.cells == cells && grid.lastRow == 0 && grid.eggTypeLimit() == 5,
+            "Bomb inserted a cell or changed lastRow/random color bounds before the blast");
+    }
+}
 } // namespace
 int main()
 {
-    try { testAimAndSpeed(); testCeilingAndGrid(); testWallsAndGuards(); }
+    try { testAimAndSpeed(); testCeilingAndGrid(); testWallsAndGuards(); testBombImpactAndPrediction(); }
     catch (const std::exception& error) { std::cerr << error.what() << '\n'; return 1; }
     std::cout << "Aim, flight, wall reflection and grid insertion checks passed\n";
 }

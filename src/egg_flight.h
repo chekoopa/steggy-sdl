@@ -3,11 +3,11 @@
 #include "stomped_levels.h"
 #include <optional>
 
-// The ordinary egg's flight and grid insertion, before match/bonus callbacks.
+// Egg/bomb flight and impact mapping, before match/bonus callbacks.
 // Coordinates are local to the 490x480 game field. One update is 10 ms.
 class EggFlight {
 public:
-    enum class State { Flying, Attached, Stopped };
+    enum class State { Flying, Attached, Detonated, Stopped };
     static int aimAngle(int centerX, int pointerX, int pointerY);
     static EggFlight launch(int centerX, int angle, unsigned type, unsigned bonus = 0);
     void update(StompedGrid& grid, int boardWidth);

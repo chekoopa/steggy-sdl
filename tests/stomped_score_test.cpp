@@ -92,10 +92,35 @@ void testPointBonuses()
         expect(score.awardPointBonus(8) == expected[difficulty-1][0],"Point awards stayed locked in the next round");
     }
 }
+void testBombScoring()
+{
+    constexpr unsigned blastAwards[] = {160,330,660}, babyAwards[] = {140,280,560};
+    for (int difficulty = 1; difficulty <= 3; ++difficulty) {
+        StompedScore score(difficulty);
+        for (unsigned i = 0; i < 3; ++i) { score.resolveShot(triple(),1); }
+        const auto initial = score.total();
+        auto blast = triple(8);
+        blast.bombHits = 3;
+        expect(score.resolveBomb(blast) == blastAwards[difficulty-1] && score.comboIndex() == 2,
+            "Bomb did not score raw=10*hits with the existing combo, or multiplied by detached eggs");
+        expect(score.resolveBomb({}) == 0 && score.comboIndex() == 2,"Empty bomb reset or rewarded the combo");
+        blast.matched[0].cell |= 0x100;
+        expect(score.resolveBomb(blast,2) == 2*(blastAwards[difficulty-1]+babyAwards[difficulty-1]) &&
+            score.comboIndex() == 2 && score.bestCombo() == 2,"Bomb baby award, multiplier or unchanged combo differs");
+        expect(score.total() == initial+3*blastAwards[difficulty-1]+2*babyAwards[difficulty-1],
+            "Bomb awards did not reach the total");
+        EggResolution indestructible;
+        indestructible.bombHits = 1;
+        expect(score.resolveBomb(indestructible) == StompedScore::calculate(10,0,2,difficulty),
+            "Occupied non-removable blast target was omitted from the score");
+        score.beginClear();
+        expect(score.resolveBomb(blast) == 0,"Clearing phase accepted another bomb award");
+    }
+}
 } // namespace
 int main()
 {
-    try { testDifficultyAndDetached(); testComboCycle(); testBabyOrderAndRoundBonus(); testPointBonuses(); }
+    try { testDifficultyAndDetached(); testComboCycle(); testBabyOrderAndRoundBonus(); testPointBonuses(); testBombScoring(); }
     catch (const std::exception& error) { std::cerr << error.what() << '\n'; return 1; }
     std::cout << "Stomped score, combos, detached multiplier, bonus baby and clear awards passed\n";
 }

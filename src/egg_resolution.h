@@ -7,11 +7,13 @@ struct RemovedEgg {
     std::uint32_t cell; // Preserve bonus/state bits for subsequent effect callbacks.
 };
 struct EggResolution {
-    std::vector<RemovedEgg> matched, detached;
+    std::vector<RemovedEgg> matched, detached; // matched also holds cells destroyed by a blast.
+    unsigned bombHits = 0; // Blast visits count occupied cells even when type>=50 survives.
 };
 
 // 0x417BD0 / 0x416B80: grid mutations only; scoring, bonuses and fragments are separate.
 EggResolution resolveEggMatch(StompedGrid& grid, EggCellPosition landing, unsigned type);
+EggResolution resolveBombBlast(StompedGrid& grid, EggCellPosition landing);
 std::vector<RemovedEgg> detachUnanchoredEggs(StompedGrid& grid);
 
 // 0x4147F0 / 0x414840: detached egg, one update per 10 ms.

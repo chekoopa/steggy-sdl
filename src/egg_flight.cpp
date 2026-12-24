@@ -64,8 +64,8 @@ int EggFlight::aimAngle(int centerX, int pointerX, int pointerY)
 
 EggFlight EggFlight::launch(int centerX, int angle, unsigned type, unsigned bonus)
 {
-    if (centerX < -10000 || centerX > 10000 || angle < 0 || angle >= 360 || type < 1 || type > 19 || bonus > 15) {
-        throw std::invalid_argument("Unsupported ordinary egg flight");
+    if (centerX < -10000 || centerX > 10000 || angle < 0 || angle >= 360 || type > 19 || bonus > 15) {
+        throw std::invalid_argument("Unsupported egg or bomb flight");
     }
     EggFlight result;
     const double radians = double(pi) * angle / 180.0;
@@ -88,7 +88,7 @@ std::optional<EggCellPosition> EggFlight::predictLanding(const StompedGrid& grid
     auto simulated = *this;
     auto simulatedGrid = grid;
     while (simulated.state() == State::Flying) { simulated.advance(simulatedGrid,boardWidth,true); }
-    if (simulated.state() == State::Attached) { return simulated.landing(); }
+    if (simulated.state() == State::Attached || simulated.state() == State::Detonated) { return simulated.landing(); }
     return std::nullopt;
 }
 void EggFlight::advance(StompedGrid& grid, int boardWidth, bool preview)
@@ -125,10 +125,12 @@ void EggFlight::attach(StompedGrid& grid, int boardWidth)
         p = tileAt(x_,y_,grid,boardWidth);
     }
     if (!valid(p)) { state_ = State::Stopped; return; }
+    landing_ = p;
+    // 0x414D60: type zero invokes the blast instead of inserting a cell.
+    if (type_ == 0) { state_ = State::Detonated; return; }
     auto& word = grid.cells[std::size_t(p.column * StompedGrid::rows + p.row)];
     word = (word & 0xffffe000u) | type_ | (bonus_ << 9); // 0x416590: type and four-bit bonus.
     grid.lastRow = std::max(grid.lastRow,float(p.row));
     if (type_ > grid.eggTypeLimit()) { grid.setEggTypeLimit(type_); }
-    landing_ = p;
     state_ = State::Attached;
 }
