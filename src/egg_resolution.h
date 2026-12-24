@@ -9,6 +9,7 @@ struct RemovedEgg {
 struct EggResolution {
     std::vector<RemovedEgg> matched, detached; // matched also holds cells destroyed by a blast.
     unsigned bombHits = 0; // Blast visits count occupied cells even when type>=50 survives.
+    std::vector<EggCellPosition> bombTargets; // Includes surviving occupied cells for explosion sprites.
 };
 
 // 0x417BD0 / 0x416B80: grid mutations only; scoring, bonuses and fragments are separate.

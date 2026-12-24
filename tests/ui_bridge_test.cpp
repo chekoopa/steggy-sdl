@@ -422,6 +422,7 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
         easy.lastResolution().matched.size() == 3 && easy.lastResolution().detached.empty(),
         "Original Easy shot did not remove the bottom red triple and advance the serialized queue");
     expect(easy.score() == 10,"Original straight Easy triple did not score ten points");
+    expect(easy.shellFragments() == 12 && easy.explosions() == 0,"Ordinary triple did not create exactly four shell pieces per egg");
     expect(easy.round().grid.cells == originalLevels.rounds[0].grid.cells,
         "Flight modified the preserved source round");
     easy.draw();
@@ -619,10 +620,18 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
         bombBoard.hasLoadedEgg() && bombBoard.loadedType() == 1,"Bomb score, pressure or immediate diagnostic reload differs");
     expect(bombBoard.bonuses().collections().size() == 1 && bombBoard.bonuses().collections()[0].type == 2,
         "Bomb collected its own bonus or the falling egg's bonus instead of only the destroyed egg's pickup");
+    expect(bombBoard.explosions() == 4 && bombBoard.shellFragments() == 12,
+        "Bomb did not create its central explosion, three cell explosions and twelve shell fragments");
     bombBoard.draw();
     expect(SDL_SaveBMP(surface.get(),(parent / "stomped-bomb-result.bmp").u8string().c_str()) == 0,SDL_GetError());
     for (unsigned i = 0; i < 20; ++i) { bombBoard.update(); }
     expect(bombBoard.bonuses().mask() == 2 && bombBoard.score() == 150,"Destroyed egg's pickup did not activate after the bomb");
+    expect(bombBoard.explosions() == 4 && bombBoard.shellFragments() == 12,"Destruction effects expired before their animation");
+    bombBoard.draw();
+    expect(SDL_SaveBMP(surface.get(),(parent / "stomped-bomb-effects.bmp").u8string().c_str()) == 0,SDL_GetError());
+    for (unsigned i = 0; i < 200; ++i) { bombBoard.update(); }
+    expect(bombBoard.explosions() == 0 && bombBoard.shellFragments() == 0 && bombBoard.score() == 150,
+        "Destruction effects survived their lifetime or changed gameplay score");
 
     auto emptyBombLevels = bombLevels;
     for (const unsigned index : {400u,501u,602u,603u,604u}) { emptyBombLevels.rounds[0].grid.cells[index] = 0; }
@@ -632,6 +641,7 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
     for (unsigned i = 0; i < 200 && emptyBomb.shotInFlight(); ++i) { emptyBomb.update(); }
     expect(emptyBomb.score() == 0 && emptyBomb.lastResolution().bombHits == 0 && emptyBomb.visibleEggs() == 1 &&
         emptyBomb.pressure().remaining() == 2 && emptyBomb.hasLoadedEgg(),"Empty bomb awarded points, inserted a cell or skipped pressure/reload");
+    expect(emptyBomb.explosions() == 1 && emptyBomb.shellFragments() == 0,"Empty bomb omitted its central explosion");
 
     bombLevels.rounds[0].grid.cells[0] = 0;
     bombLevels.rounds[1].eggSequence.fill(20);
@@ -642,6 +652,9 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
     for (unsigned i = 0; i < 200 && winningBomb.shotInFlight(); ++i) { winningBomb.update(); }
     winningBomb.update();
     expect(winningBomb.clearingRound() && winningBomb.score() == 150,"Bomb did not trigger the ordinary next-tick win branch");
+    for (unsigned i = 0; i < 100; ++i) { winningBomb.update(); }
+    expect(winningBomb.explosions() == 0 && winningBomb.shellFragments() == 0 && winningBomb.clearingRound(),
+        "Winning phase froze the explosion or shell lifetimes");
     for (unsigned i = 0; i < 500 && winningBomb.roundIndex() == 0; ++i) { winningBomb.update(); }
     expect(winningBomb.roundIndex() == 1 && winningBomb.hasLoadedEgg() && winningBomb.loadedType() == 0 &&
         winningBomb.score() == 650,"Bomb win did not preserve score, award completion or charge the next round's bomb");

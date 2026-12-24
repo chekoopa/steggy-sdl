@@ -23,6 +23,7 @@ StompedBoardPreview::StompedBoardPreview(SDL_Renderer* renderer, Uint32 windowId
       bonusViews_(renderer, resources.load("images/bonus(view)sheet")), aimX_(renderer, resources.load("images/aimx")),
       gameOver_(renderer, resources.load("images/gameover")), mamaMeter_(renderer, resources.load("images/mamameter")),
       mamaPortrait_(renderer, resources.load("images/mamaportrait")),
+      booms_(renderer, resources.load("images/boomsheet")),
       newGame_(0, *this, buttons_, {0,0,102,52}, {103,0,102,52}),
       host_(windowId)
 {
@@ -30,10 +31,15 @@ StompedBoardPreview::StompedBoardPreview(SDL_Renderer* renderer, Uint32 windowId
         background_.bounds().h != 480 || bonusEggs_.bounds().w != 260 || bonusEggs_.bounds().h != 29 ||
         bonusViews_.bounds().w != 330 || bonusViews_.bounds().h != 34 ||
         score_.bounds().w != 187 || score_.bounds().h != 39 || mamaMeter_.bounds().w != 78 || mamaMeter_.bounds().h != 185 ||
-        bomb_.bounds().w != 79 || bomb_.bounds().h != 101 || sparks_.bounds().w != 33 || sparks_.bounds().h != 11) {
+        bomb_.bounds().w != 79 || bomb_.bounds().h != 101 || sparks_.bounds().w != 33 || sparks_.bounds().h != 11 ||
+        booms_.bounds().w != 704 || booms_.bounds().h != 246) {
         throw std::runtime_error("Unsupported Stomped snapshot geometry or egg atlas");
     }
     validateRound(round());
+    const auto eggPixels = resources.load("images/eggsheet");
+    for (unsigned i = 1; i <= 4; ++i) {
+        shellAtlases_.emplace_back(renderer,makeEggShellAtlas(eggPixels,resources.load("images/crackmask"+std::to_string(i),false)));
+    }
     newGame_.Resize(24, 148, 104, 54);
     host_.add(newGame_);
     loadNextEgg();
@@ -126,6 +132,10 @@ void StompedBoardPreview::update()
 {
     host_.update();
     if (returnRequested_) { return; }
+    explosions_.erase(std::remove_if(explosions_.begin(),explosions_.end(),
+        [](EggExplosion& effect) { return !effect.update(); }),explosions_.end());
+    shells_.erase(std::remove_if(shells_.begin(),shells_.end(),
+        [](EggShellFragment& effect) { return !effect.update(); }),shells_.end());
     falling_.erase(std::remove_if(falling_.begin(),falling_.end(),
         [](FallingEgg& egg) { return !egg.update(); }),falling_.end());
     if (progress_.clearing()) {
@@ -177,6 +187,7 @@ void StompedBoardPreview::update()
             resolution_ = resolveEggMatch(grid_,flight_->landing(),flight_->type());
             scoring_.resolveShot(resolution_,flight_->type(),bonuses_.mask());
         }
+        addDestructionEffects(flight_->type() == 0 ? std::optional<EggCellPosition>(flight_->landing()) : std::nullopt);
         for (const auto& egg : resolution_.matched) { bonuses_.collect(egg,grid_,round().targetWidth); }
         for (const auto& egg : resolution_.detached) { falling_.emplace_back(egg,grid_,round().targetWidth); }
         pressure_.completedShot(grid_);
@@ -190,6 +201,32 @@ void StompedBoardPreview::update()
     // Diagnostic re-arm; original character/refill animation is still pending.
     if (reload && !pressure_.lost()) { loadNextEgg(); }
     bonuses_.updateScene();
+}
+
+void StompedBoardPreview::addDestructionEffects(std::optional<EggCellPosition> bombImpact)
+{
+    const auto center = [&](EggCellPosition p) {
+        return std::pair<int,int>{250-round().targetWidth/2+p.column*33+(p.row%2 ? 16 : 0)+16,
+            int(double(grid_.originY)+p.row*33)+16};
+    };
+    const auto explode = [&](EggCellPosition p, bool large) {
+        const auto xy = center(p);
+        explosions_.emplace_back(xy.first,xy.second,large);
+        explosions_.back().update(); // Scene effects created by the projectile update run this same tick.
+    };
+    if (bombImpact) {
+        explode(*bombImpact,true);
+        for (const auto p : resolution_.bombTargets) { explode(p,false); }
+    }
+    for (const auto& egg : resolution_.matched) {
+        const auto type = egg.cell&255;
+        if (type < 1 || type > 20) { continue; } // Only the source atlas's twenty frames are available.
+        const auto xy = center(egg.position);
+        for (unsigned piece = 0; piece < 4; ++piece) {
+            shells_.emplace_back(xy.first,xy.second,type,piece);
+            shells_.back().update();
+        }
+    }
 }
 
 std::size_t StompedBoardPreview::visibleEggs() const
@@ -264,6 +301,18 @@ void StompedBoardPreview::draw()
         }
         sling_.draw(field,250 + round().horizontalOffset - sling_.bounds().w/2,432-sling_.bounds().h/2);
         if (loaded_) { drawEgg(*loaded_,loadedSpark_); }
+        for (const auto& boom : explosions_) {
+            const auto frame = int(boom.frame());
+            const SDL_Rect source{(frame%8)*88,(frame/8)*123,88,123};
+            if (boom.large) {
+                const int left = int(boom.x-75.f), top = int(boom.y-100.f);
+                field.drawImageStretched(booms_.texture(),source,left,top,
+                    int(boom.x+75.f)-left,int(boom.y+100.f)-top);
+            } else { field.DrawImage(booms_.texture(),source,int(boom.x)-44,int(boom.y)-61); }
+        }
+        for (const auto& shell : shells_) {
+            field.DrawImage(shellAtlases_[shell.quadrant].texture(),{int(shell.type-1)*35,0,35,39},int(shell.x)-17,int(shell.y)-19);
+        }
         if (const auto hint = aimHint()) {
             const int x = 250-round().targetWidth/2+hint->column*33+(hint->row%2 ? 16 : 0)+16;
             const int y = int(double(grid.originY)+hint->row*33);

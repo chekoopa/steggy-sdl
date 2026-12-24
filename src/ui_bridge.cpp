@@ -101,7 +101,11 @@ void SdlUiGraphics::FillRect(int x, int y, int width, int height)
 
 void SdlUiGraphics::DrawImage(SDL_Texture* texture, const SDL_Rect& source, int x, int y)
 {
-    const SDL_Rect destination{x_ + x, y_ + y, source.w, source.h};
+    drawImageStretched(texture,source,x,y,source.w,source.h);
+}
+void SdlUiGraphics::drawImageStretched(SDL_Texture* texture, const SDL_Rect& source, int x, int y, int width, int height)
+{
+    const SDL_Rect destination{x_ + x, y_ + y, width, height};
     if (SDL_RenderCopy(renderer_, texture, &source, &destination) != 0) {
         throw std::runtime_error(std::string("UI DrawImage: ") + SDL_GetError());
     }

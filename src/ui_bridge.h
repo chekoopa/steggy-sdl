@@ -27,6 +27,7 @@ public:
     void DrawString(const std::string& text, int x, int baseline) override;
     void FillRect(int x, int y, int width, int height) override;
     void DrawImage(SDL_Texture* texture, const SDL_Rect& source, int x, int y) override;
+    void drawImageStretched(SDL_Texture* texture, const SDL_Rect& source, int x, int y, int width, int height);
     void ClipRect(int x, int y, int width, int height) override;
 private:
     SDL_Renderer* renderer_;

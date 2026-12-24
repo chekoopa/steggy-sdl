@@ -92,6 +92,7 @@ EggResolution resolveBombBlast(StompedGrid& grid, EggCellPosition landing)
         const auto type = typeAt(grid,p);
         if (!type) { continue; }
         ++result.bombHits;
+        result.bombTargets.push_back(p);
         if (type < 50) { remove(grid,p,result.matched); }
     }
     result.detached = detachUnanchoredEggs(grid);
