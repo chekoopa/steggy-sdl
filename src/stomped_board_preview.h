@@ -28,6 +28,7 @@ public:
     void update();
     void draw();
     bool returnRequested() const { return returnRequested_; }
+    bool paused() const { return paused_; }
     std::size_t roundIndex() const { return progress_.index(); }
     const StompedRound& round() const { return levels_.rounds.at(roundIndex()); }
     bool clearingRound() const { return progress_.clearing(); }
@@ -65,8 +66,9 @@ private:
     void advanceRound();
     void addDestructionEffects(std::optional<EggCellPosition> bombImpact);
     void addScorePopups(bool updateImmediately);
+    void setPaused(bool paused);
     static void validateRound(const StompedRound& round);
-    void ButtonDepress(int id) override { if (id == 0) { returnRequested_ = true; } }
+    void ButtonDepress(int id) override;
     SDL_Renderer* renderer_;
     Uint32 windowId_;
     StompedLevels levels_;
@@ -78,18 +80,19 @@ private:
     EggQueue queue_;
     EggRandom random_;
     UiImage sidebar_, background_, eggs_, bomb_, sparks_, buttons_, score_, leftWall_, rightWall_, overlap_, sling_, cleared_;
-    UiImage bonusEggs_, bonusViews_, aimX_;
+    UiImage bonusEggs_, bonusViews_, aimX_, pauseButtons_;
     UiImage gameOver_, mamaMeter_, mamaPortrait_;
     UiImage booms_, yolkSheet_, eggWhite_, wowStars_, babySheet_, rubberBand_, handSheet_, steggy_, steggyTerror_, alert_;
     std::vector<UiImage> shellAtlases_;
     BitmapFont popupFont_;
     TextRenderer popupText_;
-    AtlasButton newGame_;
+    AtlasButton newGame_, pauseButton_;
     WidgetHost host_;
     std::optional<EggFlight> loaded_;
     ChargeSwap chargeSwap_;
     std::optional<QueuedEgg> pendingSwap_;
     std::string roundCaptionTemplate_;
+    std::string pausedCaption_;
     struct FlyingEgg { EggFlight egg; float spark = 0; std::uint64_t id; };
     std::vector<FlyingEgg> flights_;
     std::uint64_t nextFlightId_ = 0;
@@ -110,4 +113,5 @@ private:
     int mouseY_ = 382;
     bool returnRequested_ = false;
     bool transitionFailed_ = false;
+    bool paused_ = false;
 };

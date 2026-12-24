@@ -247,7 +247,15 @@ int runPlatform(const Options& options)
     const auto handleEvent = [&](const SDL_Event& event) {
         platform.handleEvent(event);
         if (titlePreview) {
+            const bool wasPaused = titlePreview->paused();
             titlePreview->handleEvent(event, platform.focused());
+            if (wasPaused != titlePreview->paused()) {
+                // Discard any queued/partial game time at either pause boundary.
+                updateClock.beginFrame(SDL_GetTicks64(), true);
+            }
+        } else if (event.type == SDL_KEYDOWN && event.key.windowID == SDL_GetWindowID(window.get()) &&
+            platform.focused() && event.key.keysym.sym == SDLK_ESCAPE) {
+            platform.requestQuit(); // Escape still closes standalone resource diagnostics.
         }
         if (event.type == SDL_APP_WILLENTERBACKGROUND ||
             event.type == SDL_APP_DIDENTERBACKGROUND ||

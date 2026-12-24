@@ -158,7 +158,9 @@ void testEvents()
     event.key.windowID = 7;
     event.key.keysym.sym = SDLK_ESCAPE;
     state.handleEvent(event);
-    expect(!state.running(), "Escape does not close app");
+    expect(state.running(), "Platform input closed the app before the game could handle Escape");
+    state.requestQuit();
+    expect(!state.running(), "Explicit application quit request was ignored");
     PlatformState close(7, false);
     close.handleEvent(windowEvent(SDL_WINDOWEVENT_CLOSE));
     expect(!close.running(), "Window close ignored");

@@ -1,5 +1,6 @@
 #include "ui_bridge.h"
 #include "title_preview.h"
+#include "platform_loop.h"
 
 #include <chrono>
 #include <cmath>
@@ -58,6 +59,15 @@ SDL_Event pointer(Uint32 type, int x, int y, Uint32 windowId = 7, Uint8 button =
         event.button.button = button;
         event.button.clicks = 1;
     }
+    return event;
+}
+SDL_Event key(SDL_Keycode symbol, Uint32 windowId = 7, Uint8 repeat = 0)
+{
+    SDL_Event event{};
+    event.type = SDL_KEYDOWN;
+    event.key.windowID = windowId;
+    event.key.keysym.sym = symbol;
+    event.key.repeat = repeat;
     return event;
 }
 
@@ -437,6 +447,53 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
         }
     }
     expect(checkedEggs > 0, "No opaque egg centers checked");
+    // Platform routing must leave Escape available to the board. A press
+    // captured before pausing must not activate New Game on its later release.
+    title.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,60,170),true);
+    PlatformState pausePlatform(7,true);
+    pausePlatform.handleEvent(key(SDLK_ESCAPE));
+    title.handleEvent(key(SDLK_ESCAPE),pausePlatform.focused());
+    expect(pausePlatform.running() && title.paused(),"Escape quit the app or failed to pause the menu-started game");
+    title.handleEvent(pointer(SDL_MOUSEBUTTONUP,60,170),true);
+    const auto pausedGrid = title.board()->grid();
+    const auto pausedBody = title.board()->feeder().bodyOffset();
+    for (unsigned i = 0; i < 500; ++i) { title.update(); }
+    title.handleEvent(pointer(SDL_MOUSEMOTION,639,400),true);
+    title.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,400,0),true);
+    title.handleEvent(pointer(SDL_MOUSEBUTTONUP,400,0),true);
+    title.handleEvent(key(SDLK_ESCAPE,7,1),true);
+    title.handleEvent(key(SDLK_SPACE,8),true);
+    title.handleEvent(key(SDLK_p),false);
+    expect(title.showingBoard() && title.paused() && !title.board()->shotInFlight() &&
+        title.board()->grid().cells == pausedGrid.cells && title.board()->grid().originY == pausedGrid.originY &&
+        title.board()->feeder().bodyOffset() == pausedBody,"Paused board advanced, accepted a shot/invalid key or retained a stale button capture");
+    capture("stomped-paused.bmp");
+    const auto pauseFont = BitmapFont::load(resources,"data/AnnounceFont.txt");
+    const auto pauseLayout = pauseFont.layout("Paused");
+    expect(SDL_RenderReadPixels(renderer.get(),nullptr,SDL_PIXELFORMAT_ARGB8888,
+        boardPixels.data(),640*sizeof(std::uint32_t)) == 0,SDL_GetError());
+    unsigned pausePixels = 0;
+    for (const auto& glyph : pauseLayout.glyphs) {
+        const auto& atlas = pauseFont.layers()[glyph.layer].atlas;
+        for (int y = 0; y < glyph.source.h; ++y) {
+            for (int x = 0; x < glyph.source.w; ++x) {
+                if (atlas.pixels[std::size_t((glyph.source.y+y)*atlas.width+glyph.source.x+x)] != 0xffffffffu) { continue; }
+                const int px = 400-pauseLayout.width/2+glyph.destination.x+x;
+                const int py = 400+glyph.destination.y+y;
+                expect((boardPixels[std::size_t(py*640+px)]&0xffffff) == 0xffff00,"Paused label did not use the original yellow font at top 400");
+                ++pausePixels;
+            }
+        }
+    }
+    expect(pausePixels > 0,"No opaque Paused glyph pixels checked");
+    title.handleEvent(key(SDLK_SPACE),true);
+    expect(!title.paused(),"Space did not resume the game");
+    title.handleEvent(key(SDLK_p),true);
+    expect(title.paused(),"P did not pause the game");
+    click(110,297);
+    expect(!title.paused(),"Sidebar play button did not resume the game");
+    click(110,297);
+    expect(title.paused(),"Sidebar pause button did not stop the game");
     click(60, 170);
     expect(!title.showingBoard() && title.menuPage() == IntroPage::Main,
         "Snapshot New Game did not return to the menu");
@@ -455,6 +512,11 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
     expect(firstEntry.enteringRound() && firstEntry.grid().originY == -379 && firstEntry.loadedType() == 1 &&
         firstEntry.feeder().held()->egg.type == 2 && !firstEntry.changingCharge(),
         "New game did not prepare the first charge/prefetch without a charge replacement");
+    firstEntry.handleEvent(key(SDLK_ESCAPE),true);
+    for (unsigned i = 0; i < 200; ++i) { firstEntry.update(); }
+    expect(firstEntry.paused() && firstEntry.enteringRound() && firstEntry.grid().originY == -379 &&
+        firstEntry.feeder().bodyOffset() == -5,"Pause did not freeze the initial entrance and carrier");
+    firstEntry.handleEvent(key(SDLK_ESCAPE),true);
     for (unsigned tick = 1; tick <= 94; ++tick) {
         firstEntry.update();
         expect(firstEntry.grid().originY == -379.f+float(tick*2) && firstEntry.enteringRound() &&
@@ -499,6 +561,15 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
     easy.draw();
     expect(!easy.slingshotMotion().following(),"First below-388 drawing did not release the stretched bands");
     expect(SDL_SaveBMP(surface.get(),(parent / "stomped-shot-flight.bmp").u8string().c_str()) == 0,SDL_GetError());
+    const auto thrownAtPause = easy.feeder().thrown();
+    const auto recoilAtPause = easy.slingshotMotion().recoil();
+    easy.handleEvent(key(SDLK_p),true);
+    for (unsigned i = 0; i < 500; ++i) { easy.update(); }
+    expect(easy.shotInFlight() && easy.feeder().thrown() && thrownAtPause &&
+        easy.feeder().thrown()->x == thrownAtPause->x && easy.feeder().thrown()->y == thrownAtPause->y &&
+        easy.slingshotMotion().recoil() == recoilAtPause && easy.score() == 0,
+        "Paused projectile/carrier/recoil advanced or resolved a shot");
+    easy.handleEvent(key(SDLK_p),true);
     for (unsigned i = 0; i < 200 && easy.shotInFlight(); ++i) { easy.update(); }
     expect(!easy.shotInFlight() && easy.visibleEggs() == initialEggs - 2 &&
         easy.lastResolution().matched.size() == 3 && easy.lastResolution().detached.empty(),
@@ -509,6 +580,13 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
     expect(easy.shellFragments() == 12 && easy.explosions() == 0,"Ordinary triple did not create exactly four shell pieces per egg");
     expect(easy.debris().yolks.size() == 3 && easy.debris().whites.size() >= 6 && easy.debris().whites.size() <= 33 &&
         easy.debris().stars.empty(),"Ordinary triple omitted yolks/splashes or emitted multiplier particles");
+    const auto popupAtPause = easy.scorePopups()[0];
+    const auto yolkYAtPause = easy.debris().yolks[0].y;
+    easy.handleEvent(key(SDLK_ESCAPE),true);
+    for (unsigned i = 0; i < 300; ++i) { easy.update(); }
+    expect(easy.scorePopups()[0].remaining == popupAtPause.remaining && easy.scorePopups()[0].y == popupAtPause.y &&
+        easy.debris().yolks[0].y == yolkYAtPause,"Pause advanced score popups or debris physics");
+    easy.handleEvent(key(SDLK_ESCAPE),true);
     expect(easy.round().grid.cells == originalLevels.rounds[0].grid.cells,
         "Flight modified the preserved source round");
     easy.draw();
@@ -617,6 +695,12 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
         cleared.lastResolution().matched.size() == 3 && cleared.lastResolution().detached.size() == 8,
         "Original Easy bank shot did not clear the round");
     expect(cleared.score() == 120,"Easy bank shot did not award 120 points for three matches and eight detached eggs");
+    const auto clearYAtPause = cleared.grid().originY;
+    cleared.handleEvent(key(SDLK_ESCAPE),true);
+    for (unsigned i = 0; i < 700; ++i) { cleared.update(); }
+    expect(cleared.clearingRound() && cleared.roundIndex() == 0 && cleared.score() == 120 &&
+        cleared.grid().originY == clearYAtPause,"Pause advanced Cleared, its award clock or the next round");
+    cleared.handleEvent(key(SDLK_ESCAPE),true);
     cleared.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,400,60),true);
     expect(!cleared.shotInFlight(),"Clearing round accepted another shot");
     for (unsigned i = 0; i < 100; ++i) { cleared.update(); }
@@ -629,6 +713,11 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
     expect(cleared.scorePopups().size() == 1 && cleared.scorePopups()[0].text == "+500" &&
         cleared.scorePopups()[0].remaining == 275 && cleared.scorePopups()[0].speed == 0,
         "First completion popup did not start after scene updates with its stationary 275-tick lifetime");
+    cleared.handleEvent(key(SDLK_p),true);
+    for (unsigned i = 0; i < 300; ++i) { cleared.update(); }
+    expect(cleared.scorePopups()[0].remaining == 275 && cleared.roundIndex() == 0 && cleared.score() == 620,
+        "Paused completion award expired, advanced the round or added its bonus twice");
+    cleared.handleEvent(key(SDLK_p),true);
     cleared.draw();
     expect(SDL_SaveBMP(surface.get(),(parent / "stomped-clear-score.bmp").u8string().c_str()) == 0,SDL_GetError());
     for (unsigned i = 250; i < 449; ++i) { cleared.update(); }
@@ -652,6 +741,12 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
     expect(SDL_SaveBMP(surface.get(),(parent / "stomped-clear-faded-score.bmp").u8string().c_str()) == 0,SDL_GetError());
     for (unsigned i = 51; i < 55; ++i) { cleared.update(); }
     expect(cleared.loadedBonus() == 0 && cleared.changingCharge(),"Old charge was replaced before tick 56");
+    const auto swapYAtPause = cleared.grid().originY;
+    cleared.handleEvent(key(SDLK_SPACE),true);
+    for (unsigned i = 0; i < 200; ++i) { cleared.update(); }
+    expect(cleared.changingCharge() && cleared.loadedBonus() == 0 && cleared.grid().originY == swapYAtPause,
+        "Pause advanced the incoming field or replaced its charge before resuming");
+    cleared.handleEvent(key(SDLK_SPACE),true);
     cleared.update();
     expect(cleared.loadedBonus() == 1 && cleared.changingCharge(),"New charge did not replace the old one at tick 56");
     cleared.draw();
@@ -718,6 +813,12 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
     for (unsigned i = 1; i < 600; ++i) { cleared.update(); }
     expect(cleared.aimGuide().extension() == -600 && !cleared.aimGuide().red() && cleared.aimGuide().cyan() == 255 &&
         cleared.grid().cells == beforeHint,"Guide did not reach its full cyan state without changing the board");
+    const auto lightbulbAtPause = cleared.bonuses().effects()[0].remaining;
+    cleared.handleEvent(key(SDLK_ESCAPE),true);
+    for (unsigned i = 0; i < 300; ++i) { cleared.update(); }
+    expect(cleared.bonuses().effects()[0].remaining == lightbulbAtPause && cleared.aimGuide().extension() == -600,
+        "Pause consumed the timed bonus or advanced the aiming guide");
+    cleared.handleEvent(key(SDLK_ESCAPE),true);
     cleared.draw();
     expect(SDL_RenderFlush(renderer.get()) == 0,SDL_GetError());
     expect(SDL_SaveBMP(surface.get(),(parent / "stomped-lightbulb-full.bmp").u8string().c_str()) == 0,SDL_GetError());
@@ -1127,6 +1228,10 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
     auto lost = settledBoard(renderer.get(),7,resources,std::move(rescueLevels),1,24690);
     for (unsigned i = 0; i < 325; ++i) { lost.update(); }
     expect(!lost.pressure().lost() && lost.pressure().dangerTicks() == 325,"SDL loss deadline fired too early");
+    lost.handleEvent(key(SDLK_ESCAPE),true);
+    for (unsigned i = 0; i < 1000; ++i) { lost.update(); }
+    expect(!lost.pressure().lost() && lost.pressure().dangerTicks() == 325,"Paused warning advanced to defeat");
+    lost.handleEvent(key(SDLK_ESCAPE),true);
     lost.update();
     expect(lost.pressure().phase() == StompedPressure::Phase::Crushing,"SDL loss deadline did not begin crushing");
     lost.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,400,0),true);

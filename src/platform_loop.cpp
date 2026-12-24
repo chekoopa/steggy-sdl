@@ -84,9 +84,6 @@ void PlatformState::handleEvent(const SDL_Event& event)
             if (key < keys_.size()) {
                 keys_[key] = event.type == SDL_KEYDOWN;
             }
-            if (event.type == SDL_KEYDOWN && event.key.keysym.sym == SDLK_ESCAPE) {
-                running_ = false;
-            }
         }
         break;
     case SDL_MOUSEMOTION:

@@ -188,7 +188,7 @@ if(BUILD_TESTING)
     set_tests_properties(platform-loop PROPERTIES TIMEOUT 15)
     add_executable(ui-bridge-test tests/ui_bridge_test.cpp)
     target_compile_definitions(ui-bridge-test PRIVATE SDL_MAIN_HANDLED)
-    target_link_libraries(ui-bridge-test PRIVATE ui_bridge)
+    target_link_libraries(ui-bridge-test PRIVATE ui_bridge platform_loop)
     add_test(NAME ui-bridge COMMAND ui-bridge-test
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures" "${CMAKE_CURRENT_BINARY_DIR}")
     set_tests_properties(ui-bridge PROPERTIES TIMEOUT 15)

@@ -25,6 +25,7 @@ public:
     std::size_t stompedSet() const { return menu_->stompedSet(); }
     std::string stompedResource() const { return menu_->stompedResource(); }
     bool showingBoard() const { return bool(board_); }
+    bool paused() const { return board_ && board_->paused(); }
     const StompedBoardPreview* board() const { return board_.get(); }
     std::string boardTitle() const { return board_ ? board_->round().title : ""; }
     std::size_t boardRound() const { return board_ ? board_->roundIndex() : 0; }

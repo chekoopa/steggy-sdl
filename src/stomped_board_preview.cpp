@@ -23,6 +23,7 @@ StompedBoardPreview::StompedBoardPreview(SDL_Renderer* renderer, Uint32 windowId
       cleared_(renderer, resources.load("images/cleared")),
       bonusEggs_(renderer, resources.load("images/bonus(egg)sheet")),
       bonusViews_(renderer, resources.load("images/bonus(view)sheet")), aimX_(renderer, resources.load("images/aimx")),
+      pauseButtons_(renderer, resources.load("images/pausebuttons",false)),
       gameOver_(renderer, resources.load("images/gameover")), mamaMeter_(renderer, resources.load("images/mamameter")),
       mamaPortrait_(renderer, resources.load("images/mamaportrait")),
       booms_(renderer, resources.load("images/boomsheet")),
@@ -33,11 +34,12 @@ StompedBoardPreview::StompedBoardPreview(SDL_Renderer* renderer, Uint32 windowId
       steggyTerror_(renderer, resources.load("images/steggyterror")), alert_(renderer, resources.load("images/alert")),
       popupFont_(BitmapFont::load(resources,"data/AnnounceFont.txt")), popupText_(renderer,popupFont_),
       newGame_(0, *this, buttons_, {0,0,102,52}, {103,0,102,52}),
+      pauseButton_(3, *this, pauseButtons_, {0,0,25,24}, {25,0,25,24}),
       host_(windowId)
 {
     if (eggs_.bounds().w != 700 || eggs_.bounds().h != 39 || background_.bounds().w != 490 ||
         background_.bounds().h != 480 || bonusEggs_.bounds().w != 260 || bonusEggs_.bounds().h != 29 ||
-        bonusViews_.bounds().w != 330 || bonusViews_.bounds().h != 34 ||
+        bonusViews_.bounds().w != 330 || bonusViews_.bounds().h != 34 || pauseButtons_.bounds().w != 202 || pauseButtons_.bounds().h != 24 ||
         score_.bounds().w != 187 || score_.bounds().h != 39 || mamaMeter_.bounds().w != 78 || mamaMeter_.bounds().h != 185 ||
         bomb_.bounds().w != 79 || bomb_.bounds().h != 101 || sparks_.bounds().w != 33 || sparks_.bounds().h != 11 ||
         booms_.bounds().w != 704 || booms_.bounds().h != 246 || yolkSheet_.bounds().w != 74 || yolkSheet_.bounds().h != 60 ||
@@ -48,13 +50,17 @@ StompedBoardPreview::StompedBoardPreview(SDL_Renderer* renderer, Uint32 windowId
         throw std::runtime_error("Unsupported Stomped snapshot geometry or egg atlas");
     }
     validateRound(round());
-    roundCaptionTemplate_ = Properties::parse(resources.readText("properties/default.xml")).string("ROUND_D");
+    const auto properties = Properties::parse(resources.readText("properties/default.xml"));
+    roundCaptionTemplate_ = properties.string("ROUND_D");
+    pausedCaption_ = properties.string("PAUSED");
     const auto eggPixels = resources.load("images/eggsheet");
     for (unsigned i = 1; i <= 4; ++i) {
         shellAtlases_.emplace_back(renderer,makeEggShellAtlas(eggPixels,resources.load("images/crackmask"+std::to_string(i),false)));
     }
     newGame_.Resize(24, 148, 104, 54);
     host_.add(newGame_);
+    pauseButton_.Resize(98,285,26,25); // Sidebar Resize, 0x4351B2.
+    host_.add(pauseButton_);
     loadNextEgg();
     feeder_.reset(250+horizontalOffset(),nextQueuedEgg());
     mouseX_ = 250+horizontalOffset();
@@ -67,8 +73,13 @@ StompedBoardPreview::StompedBoardPreview(SDL_Renderer* renderer, Uint32 windowId
 void StompedBoardPreview::handleEvent(const SDL_Event& event, bool focused)
 {
     host_.setFocused(focused);
+    if (focused && !returnRequested_ && event.type == SDL_KEYDOWN && event.key.windowID == windowId_ &&
+        !event.key.repeat && (event.key.keysym.sym == SDLK_ESCAPE || event.key.keysym.sym == SDLK_SPACE || event.key.keysym.sym == SDLK_p)) {
+        setPaused(!paused_);
+        return;
+    }
     if (!returnRequested_) { host_.handleEvent(event); }
-    if (!focused || returnRequested_ || progress_.clearing() || arrival_.active() || chargeSwap_.active() || pressure_.lost()) { return; }
+    if (!focused || returnRequested_ || paused_ || progress_.clearing() || arrival_.active() || chargeSwap_.active() || pressure_.lost()) { return; }
     if (event.type == SDL_MOUSEMOTION && event.motion.windowID == windowId_ &&
         event.motion.x >= 150 && event.motion.x < 640 && event.motion.y >= 0 && event.motion.y < 480) {
         angle_ = EggFlight::aimAngle(250 + horizontalOffset(),event.motion.x-150,event.motion.y);
@@ -90,6 +101,17 @@ void StompedBoardPreview::handleEvent(const SDL_Event& event, bool focused)
         progress_.fired();
         loaded_.reset();
     }
+}
+void StompedBoardPreview::setPaused(bool paused)
+{
+    paused_ = paused;
+    pauseButton_.setCrops({paused ? 50 : 0,0,25,24},{paused ? 75 : 25,0,25,24});
+    host_.setFocused(false); // Cancel a captured press across the mode change.
+}
+void StompedBoardPreview::ButtonDepress(int id)
+{
+    if (id == 0) { returnRequested_ = true; }
+    else if (id == 3) { setPaused(!paused_); }
 }
 
 void StompedBoardPreview::validateRound(const StompedRound& round)
@@ -187,7 +209,7 @@ std::optional<EggCellPosition> StompedBoardPreview::aimHint() const
 void StompedBoardPreview::update()
 {
     host_.update();
-    if (returnRequested_) { return; }
+    if (returnRequested_ || paused_) { return; }
     launcher_.update();
     if (chargeSwap_.update() && pendingSwap_) {
         loaded_ = EggFlight::launch(250+horizontalOffset(),angle_,pendingSwap_->type,pendingSwap_->bonus);
@@ -567,6 +589,14 @@ void StompedBoardPreview::draw()
             const int x = 250-gameOver_.bounds().w/2, y = 240-gameOver_.bounds().h/2;
             gameOver_.drawRegion(field,gameOver_.bounds(),x+3,y+3,{0,0,0,alpha});
             gameOver_.drawRegion(field,gameOver_.bounds(),x,y,{255,255,255,alpha});
+        }
+        if (paused_) {
+            // 0x406D60: AnnounceFont, top 400, yellow, black shadow (+4,+4).
+            // The EXE centers by literal "Paused" and localizes only its shadow.
+            const auto label = popupFont_.layout("Paused");
+            const int x = 150+250-label.width/2;
+            popupText_.draw(popupFont_.layout(pausedCaption_),x+4,404,{0,0,0,255});
+            popupText_.draw(label,x,400,{255,255,0,255});
         }
     }
     host_.draw(renderer_);

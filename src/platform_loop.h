@@ -30,6 +30,7 @@ public:
     PlatformState(Uint32 windowId, bool focused) : windowId_(windowId), focused_(focused) {}
     void handleEvent(const SDL_Event& event);
     bool running() const { return running_; }
+    void requestQuit() { running_ = false; }
     bool focused() const { return focused_ && !minimized_ && !background_; }
     bool suspended() const { return background_; }
     bool keyDown(SDL_Scancode key) const;
