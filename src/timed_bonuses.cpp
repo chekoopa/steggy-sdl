@@ -19,14 +19,22 @@ void TimedBonuses::collect(const RemovedEgg& egg, const StompedGrid& grid, int w
     collections_.push_back({float(x),float(y),float(double(targetX-x)*double(0.05f)),
         float(double(190-y)*double(0.05f)),20,type});
 }
-void TimedBonuses::updateActive()
+std::vector<BonusScoreAward> TimedBonuses::updateActive()
 {
+    std::vector<BonusScoreAward> awards;
     mask_ = 0;
     for (auto& effect : effects_) {
         // Stomped mode is zero: 0x4038D0 clamps its orbit radius to 45, not 65.
         effect.radius = std::min(45u,effect.radius+1);
         --effect.remaining;
         if (effect.remaining < 0) { continue; }
+        // 0x4038D0 invokes scoring and returns false immediately for IDs 8..10.
+        // 0x406AA0 ORs each surviving flag only after that effect's Update returns.
+        if (effect.type >= 8) {
+            awards.push_back({effect.type,mask_});
+            effect.remaining = -1;
+            continue;
+        }
         mask_ |= 1u << (effect.type-1);
         if (effect.remaining < 500 && --effect.blinkTicks <= 0) {
             effect.blinkTicks = 15;
@@ -35,14 +43,15 @@ void TimedBonuses::updateActive()
     }
     effects_.erase(std::remove_if(effects_.begin(),effects_.end(),
         [](const TimedBonusEffect& effect) { return effect.remaining < 0; }),effects_.end());
+    return awards;
 }
 void TimedBonuses::updateScene()
 {
     angle_ = (angle_+1) % 360;
     for (auto& icon : collections_) {
         if (--icon.ticks == 0) {
-            const int duration = icon.type == 1 ? 6000 : (icon.type == 5 ? 400 : 3000);
-            effects_.push_back({duration,0,0,nextOffset_,true,icon.type});
+            constexpr int durations[] = {0,6000,3000,3000,3000,400,33,33,150,300,450};
+            effects_.push_back({durations[icon.type],0,0,nextOffset_,true,icon.type});
             nextOffset_ = (nextOffset_+20) % 360;
         } else {
             icon.x += icon.vx;

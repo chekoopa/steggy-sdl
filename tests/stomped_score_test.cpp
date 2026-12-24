@@ -70,10 +70,32 @@ void testBabyOrderAndRoundBonus()
             "Next round lost total score or retained its scoring lock");
     }
 }
+void testPointBonuses()
+{
+    constexpr unsigned expected[3][3] = {{20,50,70},{50,100,150},{100,200,300}};
+    for (int difficulty = 1; difficulty <= 3; ++difficulty) {
+        StompedScore score(difficulty);
+        for (unsigned i = 0; i < 3; ++i) { score.resolveShot(triple(),1); }
+        expect(score.comboIndex() == 2,"Point bonus fixture did not establish its combo");
+        auto total = score.total();
+        for (unsigned type = 8; type <= 10; ++type) {
+            const auto base = expected[difficulty-1][type-8];
+            expect(score.awardPointBonus(type) == base && score.comboIndex() == 2,
+                "Point bonus included a combo, changed the streak or used the wrong difficulty rounding");
+            expect(score.awardPointBonus(type,14) == base*24,"Point bonus ignored active multipliers");
+            total += base*25;
+        }
+        expect(score.total() == total,"Point pickup awards did not reach the total");
+        score.beginClear();
+        expect(score.awardPointBonus(8) == 0 && score.total() == total,"Frozen winning phase accepted a point bonus");
+        score.startRound();
+        expect(score.awardPointBonus(8) == expected[difficulty-1][0],"Point awards stayed locked in the next round");
+    }
+}
 } // namespace
 int main()
 {
-    try { testDifficultyAndDetached(); testComboCycle(); testBabyOrderAndRoundBonus(); }
+    try { testDifficultyAndDetached(); testComboCycle(); testBabyOrderAndRoundBonus(); testPointBonuses(); }
     catch (const std::exception& error) { std::cerr << error.what() << '\n'; return 1; }
     std::cout << "Stomped score, combos, detached multiplier, bonus baby and clear awards passed\n";
 }

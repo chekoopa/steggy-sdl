@@ -33,8 +33,8 @@ void testTypesAndDurations()
 {
     TimedBonuses bonuses;
     for (unsigned type = 1; type <= 4; ++type) { collect(bonuses,type); }
-    collect(bonuses,6);
-    expect(bonuses.collections().size() == 4 && !TimedBonuses::supports(6),"Unsupported effect entered the timed bonus list");
+    collect(bonuses,11);
+    expect(bonuses.collections().size() == 4 && !TimedBonuses::supports(11),"Unsupported effect entered the timed bonus list");
     tick(bonuses,19);
     expect(bonuses.mask() == 0 && bonuses.effects().empty(),"Multiplier became active before collection arrival");
     tick(bonuses,1);
@@ -115,10 +115,67 @@ void testRaiseDuration()
     tick(bonuses,1);
     expect(bonuses.mask() == 0 && bonuses.effects().empty(),"Raise survived its 401st active update");
 }
+void testWidthFlags()
+{
+    TimedBonuses bonuses;
+    collect(bonuses,6); collect(bonuses,7);
+    tick(bonuses,20);
+    expect(bonuses.effects().size() == 2 && bonuses.effects()[0].remaining == 33 &&
+        bonuses.effects()[1].remaining == 33,"Width effects did not retain the original short timers");
+    tick(bonuses,1);
+    expect(bonuses.mask() == 96 && bonuses.active(6) && bonuses.active(7) && !bonuses.effects()[0].visible,
+        "Width flags failed to coexist or to blink immediately");
+    tick(bonuses,32);
+    expect(bonuses.mask() == 96 && bonuses.effects()[0].remaining == 0,"Width flags expired before the zero tick");
+    tick(bonuses,1);
+    expect(bonuses.mask() == 0 && bonuses.effects().empty(),"Width flags survived their 34th update");
+}
+void testPointAwardsAndListOrder()
+{
+    TimedBonuses bonuses;
+    for (unsigned type = 8; type <= 10; ++type) { collect(bonuses,type); }
+    tick(bonuses,20);
+    expect(bonuses.effects().size() == 3 && bonuses.effects()[0].remaining == 150 &&
+        bonuses.effects()[1].remaining == 300 && bonuses.effects()[2].remaining == 450,
+        "Point bonus constructor durations differ");
+    const auto awards = bonuses.updateActive();
+    expect(awards.size() == 3 && bonuses.effects().empty() && bonuses.mask() == 0,
+        "Point bonuses were retained as timed flags instead of consumed on the first update");
+    StompedScore score(2);
+    for (unsigned i = 0; i < 3; ++i) {
+        expect(awards[i].type == i+8 && awards[i].multiplierMask == 0,"Point bonus type or collection order changed");
+        score.awardPointBonus(awards[i].type,awards[i].multiplierMask);
+    }
+    expect(score.total() == 300 && bonuses.updateActive().empty(),"Point bonus amount or single-consumption guard differs");
+
+    for (bool multiplierFirst : {true,false}) {
+        TimedBonuses ordered;
+        collect(ordered,multiplierFirst ? 2 : 8);
+        collect(ordered,multiplierFirst ? 8 : 2);
+        tick(ordered,20);
+        const auto result = ordered.updateActive();
+        expect(result.size() == 1 && result[0].type == 8 && result[0].multiplierMask == (multiplierFirst ? 2u : 0u) &&
+            ordered.mask() == 2 && ordered.effects().size() == 1,
+            "Point bonus used final flags instead of the partial mask at its position in the active list");
+        expect(ordered.updateActive().empty(),"Point bonus awarded a second time alongside a surviving multiplier");
+    }
+
+    TimedBonuses duplicates;
+    collect(duplicates,9); collect(duplicates,9);
+    tick(duplicates,20);
+    expect(duplicates.updateActive().size() == 2,"Duplicate point pickups were collapsed into one award");
+    collect(duplicates,10);
+    duplicates.clearEffects();
+    tick(duplicates,20);
+    expect(duplicates.updateActive().size() == 1,"Clearing active effects lost an in-transit point pickup");
+}
 } // namespace
 int main()
 {
-    try { testTypesAndDurations(); testDuplicatesAndBlinking(); testScoringAndClear(); testRaiseDuration(); }
+    try {
+        testTypesAndDurations(); testDuplicatesAndBlinking(); testScoringAndClear(); testRaiseDuration();
+        testWidthFlags(); testPointAwardsAndListOrder();
+    }
     catch (const std::exception& error) { std::cerr << error.what() << '\n'; return 1; }
-    std::cout << "Timed multiplier types, masks, independent expiry, blinking and scoring checks passed\n";
+    std::cout << "Bonus types, lifetimes, flags, instant awards and ordered multiplier checks passed\n";
 }

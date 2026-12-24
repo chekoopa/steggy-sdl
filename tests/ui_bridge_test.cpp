@@ -582,7 +582,7 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
     expect(blocked.returnRequested(),"New Game is blocked during a failed round transition");
 
     // Controlled layouts with original atlases: collect each effect, then resolve a second group.
-    for (unsigned bonusType = 2; bonusType <= 5; ++bonusType) {
+    for (unsigned bonusType = 2; bonusType <= 10; ++bonusType) {
         auto bonusLevels = originalLevels;
         auto& bonusRound = bonusLevels.rounds[0];
         bonusRound.intervalParameter = 100;
@@ -607,13 +607,34 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
         expect(bonusBoard.score() == 10 && bonusBoard.bonuses().collections().size() == 1 &&
             bonusBoard.bonuses().collections()[0].type == bonusType && bonusBoard.bonuses().mask() == 0,
             "Timed bonus affected its collecting match or lost its icon type");
-        for (unsigned i = 0; i < 20; ++i) { bonusBoard.update(); }
-        expect(bonusBoard.bonuses().mask() == (1u<<(bonusType-1)) && !bonusBoard.aimHint(),
+        for (unsigned i = 0; i < 19; ++i) { bonusBoard.update(); }
+        expect(bonusBoard.score() == 10 && bonusBoard.bonuses().mask() == 0,
+            "Bonus acted on arrival instead of the next active update");
+        if (bonusType >= 8) {
+            bonusBoard.draw();
+            const auto pickupName = "stomped-point-pickup-"+std::to_string(bonusType)+".bmp";
+            expect(SDL_SaveBMP(surface.get(),(parent / pickupName).u8string().c_str()) == 0,SDL_GetError());
+        }
+        bonusBoard.update();
+        constexpr unsigned pointAwards[] = {20,50,70};
+        const unsigned pickupAward = bonusType >= 8 ? pointAwards[bonusType-8] : 0;
+        expect(bonusBoard.score() == 10+pickupAward,"Point pickup used the wrong award or difficulty rounding");
+        const unsigned expectedMask = bonusType < 8 ? 1u<<(bonusType-1) : 0;
+        expect(bonusBoard.bonuses().mask() == expectedMask && !bonusBoard.aimHint(),
             "Arrived bonus did not set its own flag or incorrectly enabled AimX");
+        if (bonusType == 6 || bonusType == 7) {
+            const auto cells = bonusBoard.grid().cells;
+            for (unsigned i = 0; i < 15; ++i) { bonusBoard.update(); }
+            expect(bonusBoard.grid().cells == cells && bonusBoard.grid().originY == 25 &&
+                bonusBoard.bonuses().active(bonusType),"Width bonus altered Stomped grid geometry");
+            bonusBoard.draw();
+            const auto widthName = "stomped-width-"+std::to_string(bonusType)+".bmp";
+            expect(SDL_SaveBMP(surface.get(),(parent / widthName).u8string().c_str()) == 0,SDL_GetError());
+        }
         bonusBoard.handleEvent(pointer(SDL_MOUSEMOTION,461,0),true);
         bonusBoard.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,461,0),true);
         for (unsigned i = 0; i < 200 && bonusBoard.shotInFlight(); ++i) { bonusBoard.update(); }
-        expect(bonusBoard.lastResolution().matched.size() == 3 && bonusBoard.score() == 10+(bonusType == 5 ? 10 : 10*bonusType),
+        expect(bonusBoard.lastResolution().matched.size() == 3 && bonusBoard.score() == 10+pickupAward+(bonusType <= 4 ? 10*bonusType : 10),
             "Timed bonus produced the wrong score for the next SDL-driven blue triple");
         if (bonusType == 5) {
             expect(bonusBoard.grid().originY < 25 && !bonusBoard.pressure().lost(),
@@ -621,7 +642,8 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
             for (unsigned i = 0; i < 15 && !bonusBoard.bonuses().effects()[0].visible; ++i) { bonusBoard.update(); }
         }
         bonusBoard.draw();
-        const auto captureName = bonusType == 5 ? std::string("stomped-raise.bmp") : "stomped-multiplier-"+std::to_string(bonusType)+".bmp";
+        const auto captureName = bonusType == 5 ? std::string("stomped-raise.bmp") :
+            (bonusType <= 4 ? "stomped-multiplier-" : "stomped-bonus-")+std::to_string(bonusType)+".bmp";
         expect(SDL_SaveBMP(surface.get(),(parent / captureName).u8string().c_str()) == 0,SDL_GetError());
         for (unsigned i = 0; i < 3001; ++i) { bonusBoard.update(); }
         expect(bonusBoard.bonuses().mask() == 0,"Timed bonus remained active after its original duration");
@@ -632,6 +654,37 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
             bonusBoard.update();
             expect(bonusBoard.grid().originY == finalY,"Expired raise kept moving the SDL field");
         }
+    }
+
+    // The fired egg is collected first: point-before-x2 and x2-before-point differ this tick.
+    for (bool multiplierFirst : {true,false}) {
+        auto orderedLevels = originalLevels;
+        auto& orderedRound = orderedLevels.rounds[0];
+        orderedRound.intervalParameter = 100;
+        orderedRound.grid = {};
+        orderedRound.grid.originY = 25;
+        orderedRound.grid.lastRow = 1;
+        orderedRound.grid.setEggTypeLimit(5);
+        orderedRound.grid.cells[0] = 5;
+        orderedRound.grid.cells[400] = 1u | ((multiplierFirst ? 8u : 2u)<<9);
+        orderedRound.grid.cells[401] = 1;
+        orderedRound.grid.cells[600] = orderedRound.grid.cells[601] = 2;
+        orderedRound.eggSequence.fill(20);
+        orderedRound.eggSequence[0] = 1;
+        orderedRound.eggSequence[1] = 2;
+        orderedRound.extraSequence.fill(0);
+        orderedRound.extraSequence[0] = multiplierFirst ? 2 : 8;
+        StompedBoardPreview ordered(renderer.get(),7,resources,std::move(orderedLevels),1,24690);
+        ordered.handleEvent(pointer(SDL_MOUSEMOTION,400,0),true);
+        ordered.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,400,0),true);
+        for (unsigned i = 0; i < 200 && ordered.shotInFlight(); ++i) { ordered.update(); }
+        expect(ordered.score() == 10 && ordered.bonuses().collections().size() == 2,
+            "Mixed bonus triple did not collect both pickups before their awards");
+        for (unsigned i = 0; i < 20; ++i) { ordered.update(); }
+        expect(ordered.bonuses().mask() == 2 && ordered.score() == (multiplierFirst ? 50 : 30),
+            "SDL mixed pickups ignored partial multiplier flags or the original collection order");
+        ordered.update();
+        expect(ordered.score() == (multiplierFirst ? 50 : 30),"SDL point pickup was awarded twice");
     }
 
     // Keep an unsafe column attached while a separate red triple grants the raise effect.

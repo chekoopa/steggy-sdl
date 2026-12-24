@@ -53,6 +53,15 @@ std::uint64_t StompedScore::resolveShot(const EggResolution& resolution, unsigne
     comboIndex_ = newCombo;
     return points;
 }
+std::uint64_t StompedScore::awardPointBonus(unsigned type, unsigned multiplierMask)
+{
+    if (type < 8 || type > 10) { throw std::invalid_argument("Unsupported Stomped point bonus"); }
+    if (clearing_) { return 0; }
+    // 0x4038D0 calls the score callback with raw 5/10/15, detached=0, allowCombo=false.
+    const auto points = calculate((type-7)*5,0,comboIndex_,difficulty_,false,multiplierMask);
+    add(points);
+    return points;
+}
 void StompedScore::beginClear()
 {
     clearing_ = true;

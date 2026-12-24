@@ -138,7 +138,9 @@ void StompedBoardPreview::update()
         bonuses_.updateScene();
         return;
     }
-    bonuses_.updateActive();
+    for (const auto& award : bonuses_.updateActive()) {
+        scoring_.awardPointBonus(award.type,award.multiplierMask);
+    }
     pressure_.beginTick(grid_,round().targetWidth,bonuses_.mask());
     // 0x406AA0 counts the grid before its projectile list updates; 0x411740 then
     // tests that cached count. A match from this tick is observed on the next tick.
