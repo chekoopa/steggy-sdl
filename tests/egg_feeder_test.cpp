@@ -39,10 +39,21 @@ void testFreezeAndFailure()
     for (unsigned i = 0; i < 100; ++i) { feeder.update(350,false,missing); }
     expect(calls == 1 && !feeder.held() && !feeder.thrown(),"Unsupported queue result repeatedly consumed entries");
 }
+void testRoundInvalidation()
+{
+    EggFeeder feeder; feeder.reset(250,QueuedEgg{2,0}); feeder.invalidateHeld();
+    unsigned calls = 0;
+    const auto next = [&]() -> std::optional<QueuedEgg> { ++calls; return QueuedEgg{9,3}; };
+    for (unsigned i = 0; i < 20; ++i) { feeder.update(250,false,next); }
+    expect(calls == 0 && feeder.held()->egg.type == 2,"Round change replaced the held egg before it went below the field");
+    feeder.update(250,false,next);
+    expect(calls == 1 && feeder.held()->egg.type == 9 && feeder.held()->egg.bonus == 3,
+        "Round change did not replace the old held egg at hidden>160");
+}
 }
 int main()
 {
-    try { testThrowAndPrefetch(); testFreezeAndFailure(); }
+    try { testThrowAndPrefetch(); testFreezeAndFailure(); testRoundInvalidation(); }
     catch (const std::exception& e) { std::cerr << e.what() << '\n'; return 1; }
     std::cout << "Carrier throw, handoff, hidden prefetch, rise and GameOver freeze passed\n";
 }

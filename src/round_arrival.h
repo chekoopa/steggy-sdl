@@ -1,0 +1,35 @@
+#pragma once
+
+#include "stomped_levels.h"
+
+// 0x411740: geometry settling, title fade/hold and the one-time grid reload.
+class RoundArrival {
+public:
+    RoundArrival(int width, int offset) : width_(width), offset_(offset) {}
+    void begin(int targetWidth, int targetOffset, StompedGrid& grid);
+    bool update(StompedGrid& grid, const StompedGrid& source); // True on the one-time body reload.
+    void updatePlaying(bool fired);
+    void beginClear() { titleAlpha_ = 0; }
+    static float offscreenY(const StompedGrid& grid);
+    bool active() const { return active_; }
+    int width() const { return width_; }
+    int offset() const { return offset_; }
+    unsigned titleAlpha() const { return titleAlpha_; }
+    unsigned clearedAlpha() const { return clearedAlpha_; }
+private:
+    int width_, offset_, targetWidth_ = 0, targetOffset_ = 0, settle_ = 0, titleDelay_ = 500;
+    unsigned titleAlpha_ = 0, clearedAlpha_ = 0, hold_ = 10;
+    bool active_ = false, reloaded_ = false;
+};
+
+// 0x4014F0/0x402C10: replace on tick 56, then raise the new charge for another 56 ticks.
+class ChargeSwap {
+public:
+    void begin() { active_ = pending_ = true; offset_ = 0; }
+    bool update(); // True on the replacement tick.
+    bool active() const { return active_; }
+    int offset() const { return offset_; }
+private:
+    int offset_ = 0;
+    bool active_ = false, pending_ = false;
+};

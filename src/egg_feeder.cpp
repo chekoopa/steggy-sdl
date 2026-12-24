@@ -11,6 +11,7 @@ void EggFeeder::reset(int centerX, std::optional<QueuedEgg> held)
 {
     held_.reset(); thrown_.reset(); hidden_ = 0; bob_ = -5; phase_ = 0; throwVy_ = -8;
     blocked_ = !held.has_value();
+    invalid_ = false;
     if (held) { held_ = CarriedEgg{*held}; }
     positionHeld(centerX);
 }
@@ -24,10 +25,11 @@ void EggFeeder::shoot()
 std::optional<CarriedEgg> EggFeeder::update(int centerX, bool gameOver, const NextEgg& next)
 {
     if (gameOver) { return std::nullopt; }
-    if (!held_) {
+    if (!held_ || invalid_) {
         hidden_ += 8;
         if (hidden_ > 160 && !blocked_) {
             const auto egg = next();
+            held_.reset(); invalid_ = false;
             if (egg) { held_ = CarriedEgg{*egg}; }
             else { blocked_ = true; }
         }

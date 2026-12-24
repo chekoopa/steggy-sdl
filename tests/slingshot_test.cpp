@@ -20,6 +20,11 @@ void testHandAndBands()
         bands[2].to.x == 250 && bands[2].to.y == 467,"Loaded bands do not use the original anchors and contact offsets");
     const auto dropped = sling.hand(std::nullopt);
     expect(dropped.x == 250 && dropped.y == 537,"Released hand did not retain its last pose and drop thirty pixels");
+    sling.setVerticalOffset(20);
+    const auto changing = sling.hand(SlingshotMotion::EggPosition{250,477});
+    const auto changingBands = sling.loadedBands(250,SlingshotMotion::EggPosition{250,477});
+    expect(changing.y == 547 && changingBands[2].to.y == 507,
+        "Swap displacement did not reach both the loaded egg and its hand contact offset");
     sling.aim(45);
     expect(sling.handFrame() == 1,"Right diagonal hand frame differs");
     sling.aim(315);

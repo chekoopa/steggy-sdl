@@ -8,6 +8,7 @@
 #include "egg_queue.h"
 #include "egg_feeder.h"
 #include "stomped_progress.h"
+#include "round_arrival.h"
 #include "timed_bonuses.h"
 #include "stomped_score.h"
 #include "stomped_pressure.h"
@@ -28,6 +29,10 @@ public:
     std::size_t roundIndex() const { return progress_.index(); }
     const StompedRound& round() const { return levels_.rounds.at(roundIndex()); }
     bool clearingRound() const { return progress_.clearing(); }
+    bool enteringRound() const { return arrival_.active(); }
+    bool changingCharge() const { return chargeSwap_.active(); }
+    int boardWidth() const { return arrival_.width(); }
+    int horizontalOffset() const { return arrival_.offset(); }
     std::uint64_t roundNumber() const { return progress_.roundNumber(); }
     int roundInterval() const { return progress_.interval(round().intervalParameter); }
     std::size_t visibleEggs() const;
@@ -53,6 +58,7 @@ private:
     void loadNextEgg();
     std::optional<QueuedEgg> nextQueuedEgg();
     void updateFeeder();
+    void positionLoaded();
     void advanceRound();
     void addDestructionEffects(std::optional<EggCellPosition> bombImpact);
     void addScorePopups(bool updateImmediately);
@@ -65,6 +71,7 @@ private:
     StompedScore scoring_;
     StompedGrid grid_;
     StompedPressure pressure_;
+    RoundArrival arrival_;
     EggQueue queue_;
     EggRandom random_;
     UiImage sidebar_, background_, eggs_, bomb_, sparks_, buttons_, score_, leftWall_, rightWall_, overlap_, sling_, cleared_;
@@ -77,6 +84,9 @@ private:
     AtlasButton newGame_;
     WidgetHost host_;
     std::optional<EggFlight> loaded_;
+    ChargeSwap chargeSwap_;
+    std::optional<QueuedEgg> pendingSwap_;
+    std::string roundCaptionTemplate_;
     struct FlyingEgg { EggFlight egg; float spark = 0; std::uint64_t id; };
     std::vector<FlyingEgg> flights_;
     std::uint64_t nextFlightId_ = 0;

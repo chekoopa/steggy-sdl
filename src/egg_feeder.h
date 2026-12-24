@@ -15,6 +15,7 @@ public:
     using NextEgg = std::function<std::optional<QueuedEgg>()>;
     void reset(int centerX, std::optional<QueuedEgg> held);
     void shoot();
+    void invalidateHeld() { invalid_ = true; blocked_ = false; }
     std::optional<CarriedEgg> update(int centerX, bool gameOver, const NextEgg& next);
     const std::optional<CarriedEgg>& held() const { return held_; }
     const std::optional<CarriedEgg>& thrown() const { return thrown_; }
@@ -27,5 +28,5 @@ private:
     std::optional<CarriedEgg> held_, thrown_;
     float hidden_ = 0, bob_ = -5, throwVy_ = -8;
     unsigned phase_ = 0;
-    bool blocked_ = false;
+    bool blocked_ = false, invalid_ = false;
 };

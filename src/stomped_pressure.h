@@ -14,6 +14,7 @@ public:
     void finishTick(StompedGrid& grid); // Movement after the projectile update.
     void updateMeter();
     void clearRound() { meterTarget_ = 0; remaining_ = 100; descending_ = false; }
+    void descendTo(float targetY) { targetY_ = targetY; descending_ = true; }
     Phase phase() const { return phase_; }
     bool lost() const { return phase_ != Phase::Playing; }
     int remaining() const { return remaining_; }

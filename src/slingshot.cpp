@@ -31,7 +31,7 @@ std::pair<int,int> SlingshotMotion::contactOffset() const
 {
     const double radians = double(3.1415925f)*angle_/180.0;
     const float s = float(std::sin(radians)), c = float(-std::cos(radians));
-    return {int(-double(s)*10.0),-int(double(c)*10.0)};
+    return {int(-double(s)*10.0),vertical_-int(double(c)*10.0)};
 }
 SlingHand SlingshotMotion::hand(std::optional<EggPosition> loaded)
 {

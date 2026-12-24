@@ -8,6 +8,7 @@ public:
     StompedProgress(const StompedLevels& levels, int difficulty);
     static unsigned countOrdinaryEggs(StompedGrid& grid, int boardWidth);
     void fired() { fired_ = true; }
+    bool hasFired() const { return fired_; }
     bool beginClear(StompedGrid& grid, int boardWidth);
     bool updateClear(StompedGrid& grid); // Ready to advance at settlement counter 400.
     void advance();

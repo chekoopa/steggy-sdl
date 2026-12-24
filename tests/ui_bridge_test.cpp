@@ -15,6 +15,14 @@ void expect(bool condition, const char* message)
         throw std::runtime_error(message);
     }
 }
+void settleRound(StompedBoardPreview& board)
+{
+    for (unsigned i = 0; i < 4000 && (board.enteringRound() || board.changingCharge() || board.grid().originY < board.round().grid.originY); ++i) {
+        board.update();
+    }
+    expect(!board.enteringRound() && !board.changingCharge() && board.grid().originY >= board.round().grid.originY,
+        "Round did not finish its geometry, charge swap and downward arrival");
+}
 
 struct Listener : Sexy::ButtonListener {
     int presses = 0, releases = 0, ticks = 0, enters = 0, leaves = 0;
@@ -535,7 +543,7 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
     for (unsigned i = 0; i < 200 && cleared.shotInFlight(); ++i) { cleared.update(); }
     expect(!cleared.clearingRound(),"Completion used a post-projectile count instead of the original cached count");
     cleared.update();
-    expect(cleared.clearingRound() && cleared.loadedType() == 0 && cleared.visibleEggs() == 0 &&
+    expect(cleared.clearingRound() && cleared.loadedType() == 4 && cleared.visibleEggs() == 0 &&
         cleared.lastResolution().matched.size() == 3 && cleared.lastResolution().detached.size() == 8,
         "Original Easy bank shot did not clear the round");
     expect(cleared.score() == 120,"Easy bank shot did not award 120 points for three matches and eight detached eggs");
@@ -557,9 +565,21 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
     expect(cleared.clearingRound() && cleared.roundIndex() == 0,"Round loaded before the 400-count settlement gate");
     cleared.update();
     expect(!cleared.clearingRound() && cleared.roundIndex() == 1 && cleared.roundNumber() == 2 &&
-        cleared.grid().cells == originalLevels.rounds[1].grid.cells &&
-        cleared.loadedType() == 4 && cleared.loadedBonus() == 1,
-        "Round advance did not load Zig Zag and its first lightbulb egg");
+        cleared.grid().cells == originalLevels.rounds[1].grid.cells && cleared.enteringRound() && cleared.changingCharge() &&
+        cleared.loadedType() == 4 && cleared.loadedBonus() == 0 && cleared.grid().originY < -20,
+        "Round advance did not retain the old charge and start Zig Zag above the field");
+    cleared.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,400,0),true);
+    expect(!cleared.shotInFlight(),"Incoming round accepted a shot while geometry/charge were blocked");
+    cleared.draw();
+    expect(SDL_SaveBMP(surface.get(),(parent / "stomped-round-arrival-start.bmp").u8string().c_str()) == 0,SDL_GetError());
+    for (unsigned i = 0; i < 55; ++i) { cleared.update(); }
+    expect(cleared.loadedBonus() == 0 && cleared.changingCharge(),"Old charge was replaced before tick 56");
+    cleared.update();
+    expect(cleared.loadedBonus() == 1 && cleared.changingCharge(),"New charge did not replace the old one at tick 56");
+    cleared.draw();
+    expect(SDL_SaveBMP(surface.get(),(parent / "stomped-round-arrival-middle.bmp").u8string().c_str()) == 0,SDL_GetError());
+    settleRound(cleared);
+    expect(cleared.loadedType() == 4 && cleared.loadedBonus() == 1,"Settled Zig Zag lost its first bonus charge");
     expect(cleared.score() == 620,"Round transition changed the accumulated score");
     cleared.draw();
     expect(SDL_SaveBMP(surface.get(),(parent / "stomped-next-round.bmp").u8string().c_str()) == 0,SDL_GetError());
@@ -636,6 +656,7 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
     for (unsigned i = 0; i < 200 && wrapped.shotInFlight(); ++i) { wrapped.update(); }
     wrapped.update();
     for (unsigned i = 0; i < 450; ++i) { wrapped.update(); }
+    settleRound(wrapped);
     expect(!wrapped.clearingRound() && wrapped.roundIndex() == 0 && wrapped.roundNumber() == 2 &&
         wrapped.loadedType() == 1 && wrapped.roundInterval() == 8 &&
         wrapped.grid().cells == originalLevels.rounds[0].grid.cells,
@@ -652,7 +673,7 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
     for (unsigned i = 0; i < 200 && blocked.shotInFlight(); ++i) { blocked.update(); }
     blocked.update();
     for (unsigned i = 0; i < 500; ++i) { blocked.update(); }
-    expect(blocked.clearingRound() && blocked.roundIndex() == 0 && blocked.loadedType() == 0,
+    expect(blocked.clearingRound() && blocked.roundIndex() == 0 && !blocked.shotInFlight(),
         "Invalid later record partially replaced the current round");
     blocked.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,60,170),true);
     blocked.handleEvent(pointer(SDL_MOUSEBUTTONUP,60,170),true);
@@ -777,6 +798,7 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
         "Winning phase froze the explosion or shell lifetimes");
     expect(winningBomb.debris().yolks.empty() && winningBomb.debris().whites.empty(),"Cleared froze the debris lifetimes");
     for (unsigned i = 0; i < 500 && winningBomb.roundIndex() == 0; ++i) { winningBomb.update(); }
+    settleRound(winningBomb);
     expect(winningBomb.roundIndex() == 1 && winningBomb.hasLoadedEgg() && winningBomb.loadedType() == 0 &&
         winningBomb.score() == 650,"Bomb win did not preserve score, award completion or charge the next round's bomb");
 
@@ -991,6 +1013,40 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
     lost.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,60,170),true);
     lost.handleEvent(pointer(SDL_MOUSEBUTTONUP,60,170),true);
     expect(lost.returnRequested(),"Game Over blocked New Game");
+
+    // Equal charge metadata skips the swap; geometry still gates input and can finish before descent.
+    auto arrivalLevels = originalLevels;
+    auto& arrivalRound = arrivalLevels.rounds[1];
+    arrivalRound.targetWidth = 372;
+    arrivalRound.horizontalOffset = 22;
+    arrivalRound.eggSequence[0] = 4;
+    arrivalRound.extraSequence[0] = 0;
+    const unsigned geometryTicks = unsigned(arrivalRound.targetWidth-arrivalLevels.rounds[0].targetWidth);
+    StompedBoardPreview arrivalBoard(renderer.get(),7,resources,std::move(arrivalLevels),1,24690);
+    arrivalBoard.handleEvent(pointer(SDL_MOUSEMOTION,151,0),true);
+    arrivalBoard.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,151,0),true);
+    for (unsigned i = 0; i < 200 && arrivalBoard.shotInFlight(); ++i) { arrivalBoard.update(); }
+    arrivalBoard.update();
+    for (unsigned i = 0; i < 500 && arrivalBoard.roundIndex() == 0; ++i) { arrivalBoard.update(); }
+    expect(arrivalBoard.enteringRound() && !arrivalBoard.changingCharge() && arrivalBoard.loadedType() == 4,
+        "Identical incoming type/bonus did not reuse the existing charge");
+    for (unsigned i = 0; i < geometryTicks-1; ++i) { arrivalBoard.update(); }
+    expect(arrivalBoard.boardWidth() == 371 && arrivalBoard.horizontalOffset() == 22 && arrivalBoard.enteringRound(),
+        "SDL arrival geometry did not approach width/offset one pixel per tick");
+    arrivalBoard.update();
+    expect(arrivalBoard.boardWidth() == 372 && arrivalBoard.enteringRound(),"Geometry settling tail was omitted");
+    arrivalBoard.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,422,0),true);
+    expect(!arrivalBoard.shotInFlight(),"Settling geometry accepted a shot");
+    for (unsigned i = 0; i < 48; ++i) { arrivalBoard.update(); }
+    expect(arrivalBoard.enteringRound(),"Geometry unlocked before its 49-tick tail ended");
+    arrivalBoard.update();
+    expect(!arrivalBoard.enteringRound() && arrivalBoard.grid().originY < 0 && arrivalBoard.boardWidth() == 372,
+        "Arrival incorrectly waited for the whole grid descent before unlocking input");
+    arrivalBoard.draw();
+    expect(SDL_SaveBMP(surface.get(),(parent / "stomped-round-arrival-geometry.bmp").u8string().c_str()) == 0,SDL_GetError());
+    arrivalBoard.handleEvent(pointer(SDL_MOUSEMOTION,422,0),true);
+    arrivalBoard.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,422,0),true);
+    expect(arrivalBoard.flyingEggs() == 1,"Input did not resume at the native geometry/hold gate");
 
     // Copy only the assets needed by this flow into an isolated fixture directory.
     // Synthetic EGG files contain preview headers, not playable level bodies.
