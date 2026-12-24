@@ -1,6 +1,7 @@
 #include "stomped_pressure.h"
 
 #include <iostream>
+#include <cmath>
 #include <stdexcept>
 
 namespace {
@@ -82,10 +83,64 @@ void testWarningRescueAndLoss()
     expect(rescued.dangerTicks() == 0 && !rescued.lost() && board.originY == 41,
         "Rescue did not reset the warning and resume the pending descent");
 }
+void testRaiseAndDanger()
+{
+    auto board = grid();
+    StompedPressure state(3,board);
+    state.beginTick(board,306,16);
+    state.applyRaise(board,16); state.finishTick(board);
+    expect(std::abs(board.originY-24.9f) < 0.00001f,"Raise above zero did not move by 0.1");
+    board.originY = 0;
+    state.beginTick(board,306,16); state.applyRaise(board,16);
+    expect(board.originY == -0.1f,"Raise at zero did not retain the 0.1 step");
+    board.originY = -27;
+    state.beginTick(board,306,16); state.applyRaise(board,16);
+    expect(board.originY == -27,"Cached bottom equal to -43 must stop raising");
+    board.originY = -26.5f;
+    state.beginTick(board,306,16); state.applyRaise(board,16);
+    expect(std::abs(board.originY+26.55f) < 0.00001f,"Bottom truncation or negative-Y raise differs");
+
+    // A projectile can change lastRow after beginTick: this tick still uses the old bottom.
+    board.originY = -100; board.lastRow = 10;
+    state.beginTick(board,306,16);
+    board.lastRow = 0;
+    state.applyRaise(board,16);
+    expect(board.originY == -100.05f,"Raise recomputed the bottom after a projectile changed the grid");
+    state.beginTick(board,306,16); state.applyRaise(board,16);
+    expect(board.originY == -100.05f,"Raise ignored the new cached bottom on the next tick");
+
+    board = grid(); board.lastRow = 12; board.originY = 39;
+    StompedPressure protectedState(3,board);
+    for (unsigned i = 0; i < 400; ++i) {
+        protectedState.beginTick(board,306,16);
+        protectedState.applyRaise(board,16); protectedState.finishTick(board);
+    }
+    expect(!protectedState.lost() && protectedState.dangerTicks() == 400,
+        "Raise did not suppress loss while preserving accumulated danger");
+    protectedState.beginTick(board,306);
+    expect(protectedState.lost(),"Expired raise did not expose an already unsafe grid to loss");
+    protectedState.applyRaise(board,16);
+    expect(protectedState.lost(),"A late raise cleared the sticky loss flag");
+
+    board = grid(); board.lastRow = 10; board.originY = 39;
+    StompedPressure rescued(3,board);
+    for (unsigned i = 0; i < 100; ++i) {
+        rescued.beginTick(board,306,16); rescued.applyRaise(board,16); rescued.finishTick(board);
+    }
+    expect(!rescued.lost() && rescued.dangerTicks() == 0 && board.originY < 35,
+        "Raise did not move a warned grid back across the safe boundary");
+
+    board = grid();
+    StompedPressure descending(3,board);
+    for (unsigned i = 0; i < 3; ++i) { descending.completedShot(board); }
+    descending.beginTick(board,306,16); descending.applyRaise(board,16); descending.finishTick(board);
+    expect(std::abs(board.originY-26.9f) < 0.00001f && descending.remaining() == 3,
+        "Raise incorrectly cancelled pending descent or changed the shot countdown");
+}
 } // namespace
 int main()
 {
-    try { testCompletedShotsAndMeter(); testWarningRescueAndLoss(); }
+    try { testCompletedShotsAndMeter(); testWarningRescueAndLoss(); testRaiseAndDanger(); }
     catch (const std::exception& error) { std::cerr << error.what() << '\n'; return 1; }
     std::cout << "Stomped pressure, meter, descent, rescue and loss checks passed\n";
 }

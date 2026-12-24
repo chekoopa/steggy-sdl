@@ -41,7 +41,8 @@ void TimedBonuses::updateScene()
     angle_ = (angle_+1) % 360;
     for (auto& icon : collections_) {
         if (--icon.ticks == 0) {
-            effects_.push_back({icon.type == 1 ? 6000 : 3000,0,0,nextOffset_,true,icon.type});
+            const int duration = icon.type == 1 ? 6000 : (icon.type == 5 ? 400 : 3000);
+            effects_.push_back({duration,0,0,nextOffset_,true,icon.type});
             nextOffset_ = (nextOffset_+20) % 360;
         } else {
             icon.x += icon.vx;

@@ -33,8 +33,8 @@ void testTypesAndDurations()
 {
     TimedBonuses bonuses;
     for (unsigned type = 1; type <= 4; ++type) { collect(bonuses,type); }
-    collect(bonuses,5);
-    expect(bonuses.collections().size() == 4 && !TimedBonuses::supports(5),"Unsupported effect entered the timed bonus list");
+    collect(bonuses,6);
+    expect(bonuses.collections().size() == 4 && !TimedBonuses::supports(6),"Unsupported effect entered the timed bonus list");
     tick(bonuses,19);
     expect(bonuses.mask() == 0 && bonuses.effects().empty(),"Multiplier became active before collection arrival");
     tick(bonuses,1);
@@ -98,10 +98,27 @@ void testScoringAndClear()
     tick(bonuses,21);
     expect(bonuses.mask() == 4 && bonuses.effects()[0].type == 3,"In-transit multiplier lost its type during clearing");
 }
+void testRaiseDuration()
+{
+    TimedBonuses bonuses;
+    collect(bonuses,5);
+    tick(bonuses,20);
+    expect(bonuses.mask() == 0 && bonuses.effects().size() == 1 && bonuses.effects()[0].remaining == 400,
+        "Raise did not use its own 400-tick timer after collection");
+    tick(bonuses,1);
+    expect(bonuses.active(5) && bonuses.mask() == 16 && !bonuses.effects()[0].visible,
+        "Raise must blink from its first active update without losing its flag");
+    StompedScore score(2);
+    expect(score.resolveShot(triple(),1,bonuses.mask()) == 30,"Raise flag altered scoring");
+    tick(bonuses,399);
+    expect(bonuses.active(5) && bonuses.effects()[0].remaining == 0,"Raise expired before remaining reached zero");
+    tick(bonuses,1);
+    expect(bonuses.mask() == 0 && bonuses.effects().empty(),"Raise survived its 401st active update");
+}
 } // namespace
 int main()
 {
-    try { testTypesAndDurations(); testDuplicatesAndBlinking(); testScoringAndClear(); }
+    try { testTypesAndDurations(); testDuplicatesAndBlinking(); testScoringAndClear(); testRaiseDuration(); }
     catch (const std::exception& error) { std::cerr << error.what() << '\n'; return 1; }
     std::cout << "Timed multiplier types, masks, independent expiry, blinking and scoring checks passed\n";
 }

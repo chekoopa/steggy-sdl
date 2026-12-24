@@ -139,10 +139,11 @@ void StompedBoardPreview::update()
         return;
     }
     bonuses_.updateActive();
-    pressure_.beginTick(grid_,round().targetWidth);
+    pressure_.beginTick(grid_,round().targetWidth,bonuses_.mask());
     // 0x406AA0 counts the grid before its projectile list updates; 0x411740 then
     // tests that cached count. A match from this tick is observed on the next tick.
     if (!pressure_.lost() && progress_.beginClear(grid_,round().targetWidth)) {
+        pressure_.applyRaise(grid_,bonuses_.mask());
         pressure_.clearRound();
         scoring_.beginClear();
         bonuses_.clearEffects();
@@ -157,6 +158,7 @@ void StompedBoardPreview::update()
         if (flight_->state() == EggFlight::State::Stopped) {
             std::cerr << "Stomped shot stopped outside supported flight geometry\n";
             flight_.reset();
+            pressure_.applyRaise(grid_,bonuses_.mask());
             pressure_.finishTick(grid_);
             bonuses_.updateScene();
             return;
@@ -169,6 +171,7 @@ void StompedBoardPreview::update()
         flight_.reset();
         reload = true;
     }
+    pressure_.applyRaise(grid_,bonuses_.mask());
     pressure_.finishTick(grid_);
     if (pressure_.lost()) { loaded_.reset(); }
     if (pressure_.phase() == StompedPressure::Phase::GameOver) { flight_.reset(); }

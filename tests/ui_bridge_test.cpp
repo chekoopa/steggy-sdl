@@ -2,6 +2,7 @@
 #include "title_preview.h"
 
 #include <chrono>
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -580,46 +581,85 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
     blocked.handleEvent(pointer(SDL_MOUSEBUTTONUP,60,170),true);
     expect(blocked.returnRequested(),"New Game is blocked during a failed round transition");
 
-    // Controlled layouts with original atlases: collect each multiplier, then score a second group.
-    for (unsigned bonusType = 2; bonusType <= 4; ++bonusType) {
-        auto multiplierLevels = originalLevels;
-        auto& multiplierRound = multiplierLevels.rounds[0];
-        multiplierRound.intervalParameter = 100;
-        multiplierRound.grid = {};
-        multiplierRound.grid.originY = 25;
-        multiplierRound.grid.lastRow = 1;
-        multiplierRound.grid.setEggTypeLimit(5);
-        multiplierRound.grid.cells[0] = 5;
-        multiplierRound.grid.cells[400] = multiplierRound.grid.cells[401] = 1;
-        multiplierRound.grid.cells[600] = multiplierRound.grid.cells[601] = 2;
-        multiplierRound.eggSequence.fill(20);
-        multiplierRound.eggSequence[0] = 1;
-        multiplierRound.eggSequence[1] = 2;
-        multiplierRound.eggSequence[2] = 3;
-        multiplierRound.extraSequence.fill(0);
-        multiplierRound.extraSequence[0] = std::uint8_t(bonusType);
-        StompedBoardPreview multiplier(renderer.get(),7,resources,std::move(multiplierLevels),1,24690);
-        expect(multiplier.loadedBonus() == bonusType,"Multiplier queue entry did not load");
-        multiplier.handleEvent(pointer(SDL_MOUSEMOTION,400,0),true);
-        multiplier.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,400,0),true);
-        for (unsigned i = 0; i < 200 && multiplier.shotInFlight(); ++i) { multiplier.update(); }
-        expect(multiplier.score() == 10 && multiplier.bonuses().collections().size() == 1 &&
-            multiplier.bonuses().collections()[0].type == bonusType && multiplier.bonuses().mask() == 0,
-            "Multiplier affected its collecting match or lost its icon type");
-        for (unsigned i = 0; i < 20; ++i) { multiplier.update(); }
-        expect(multiplier.bonuses().mask() == (1u<<(bonusType-1)) && !multiplier.aimHint(),
-            "Arrived multiplier did not set its own flag or incorrectly enabled AimX");
-        multiplier.handleEvent(pointer(SDL_MOUSEMOTION,461,0),true);
-        multiplier.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,461,0),true);
-        for (unsigned i = 0; i < 200 && multiplier.shotInFlight(); ++i) { multiplier.update(); }
-        expect(multiplier.lastResolution().matched.size() == 3 && multiplier.score() == 10+10*bonusType,
-            "Active multiplier did not scale the next SDL-driven blue triple");
-        multiplier.draw();
-        const auto captureName = "stomped-multiplier-"+std::to_string(bonusType)+".bmp";
+    // Controlled layouts with original atlases: collect each effect, then resolve a second group.
+    for (unsigned bonusType = 2; bonusType <= 5; ++bonusType) {
+        auto bonusLevels = originalLevels;
+        auto& bonusRound = bonusLevels.rounds[0];
+        bonusRound.intervalParameter = 100;
+        bonusRound.grid = {};
+        bonusRound.grid.originY = 25;
+        bonusRound.grid.lastRow = 1;
+        bonusRound.grid.setEggTypeLimit(5);
+        bonusRound.grid.cells[0] = 5;
+        bonusRound.grid.cells[400] = bonusRound.grid.cells[401] = 1;
+        bonusRound.grid.cells[600] = bonusRound.grid.cells[601] = 2;
+        bonusRound.eggSequence.fill(20);
+        bonusRound.eggSequence[0] = 1;
+        bonusRound.eggSequence[1] = 2;
+        bonusRound.eggSequence[2] = 3;
+        bonusRound.extraSequence.fill(0);
+        bonusRound.extraSequence[0] = std::uint8_t(bonusType);
+        StompedBoardPreview bonusBoard(renderer.get(),7,resources,std::move(bonusLevels),1,24690);
+        expect(bonusBoard.loadedBonus() == bonusType,"Supported timed bonus queue entry did not load");
+        bonusBoard.handleEvent(pointer(SDL_MOUSEMOTION,400,0),true);
+        bonusBoard.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,400,0),true);
+        for (unsigned i = 0; i < 200 && bonusBoard.shotInFlight(); ++i) { bonusBoard.update(); }
+        expect(bonusBoard.score() == 10 && bonusBoard.bonuses().collections().size() == 1 &&
+            bonusBoard.bonuses().collections()[0].type == bonusType && bonusBoard.bonuses().mask() == 0,
+            "Timed bonus affected its collecting match or lost its icon type");
+        for (unsigned i = 0; i < 20; ++i) { bonusBoard.update(); }
+        expect(bonusBoard.bonuses().mask() == (1u<<(bonusType-1)) && !bonusBoard.aimHint(),
+            "Arrived bonus did not set its own flag or incorrectly enabled AimX");
+        bonusBoard.handleEvent(pointer(SDL_MOUSEMOTION,461,0),true);
+        bonusBoard.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,461,0),true);
+        for (unsigned i = 0; i < 200 && bonusBoard.shotInFlight(); ++i) { bonusBoard.update(); }
+        expect(bonusBoard.lastResolution().matched.size() == 3 && bonusBoard.score() == 10+(bonusType == 5 ? 10 : 10*bonusType),
+            "Timed bonus produced the wrong score for the next SDL-driven blue triple");
+        if (bonusType == 5) {
+            expect(bonusBoard.grid().originY < 25 && !bonusBoard.pressure().lost(),
+                "Collected raise did not move the SDL field upward");
+            for (unsigned i = 0; i < 15 && !bonusBoard.bonuses().effects()[0].visible; ++i) { bonusBoard.update(); }
+        }
+        bonusBoard.draw();
+        const auto captureName = bonusType == 5 ? std::string("stomped-raise.bmp") : "stomped-multiplier-"+std::to_string(bonusType)+".bmp";
         expect(SDL_SaveBMP(surface.get(),(parent / captureName).u8string().c_str()) == 0,SDL_GetError());
-        for (unsigned i = 0; i < 3001; ++i) { multiplier.update(); }
-        expect(multiplier.bonuses().mask() == 0,"Multiplier remained active after its original duration");
+        for (unsigned i = 0; i < 3001; ++i) { bonusBoard.update(); }
+        expect(bonusBoard.bonuses().mask() == 0,"Timed bonus remained active after its original duration");
+        if (bonusType == 5) {
+            expect(std::abs(bonusBoard.grid().originY+7.5f) < 0.001f && bonusBoard.score() == 20,
+                "Raise did not stop after 400 movement steps or incorrectly multiplied score");
+            const float finalY = bonusBoard.grid().originY;
+            bonusBoard.update();
+            expect(bonusBoard.grid().originY == finalY,"Expired raise kept moving the SDL field");
+        }
     }
+
+    // Keep an unsafe column attached while a separate red triple grants the raise effect.
+    auto raiseLevels = originalLevels;
+    auto& raiseRound = raiseLevels.rounds[0];
+    raiseRound.intervalParameter = 100;
+    raiseRound.grid = {};
+    raiseRound.grid.originY = 39;
+    raiseRound.grid.lastRow = 12;
+    raiseRound.grid.setEggTypeLimit(3);
+    for (unsigned row = 0; row <= 12; ++row) { raiseRound.grid.cells[row] = 2; }
+    raiseRound.grid.cells[400] = raiseRound.grid.cells[401] = 1;
+    raiseRound.eggSequence.fill(20);
+    raiseRound.eggSequence[0] = 1;
+    raiseRound.eggSequence[1] = 3;
+    raiseRound.extraSequence.fill(0);
+    raiseRound.extraSequence[0] = 5;
+    StompedBoardPreview raisedWarning(renderer.get(),7,resources,std::move(raiseLevels),1,24690);
+    raisedWarning.handleEvent(pointer(SDL_MOUSEMOTION,400,0),true);
+    raisedWarning.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,400,0),true);
+    for (unsigned i = 0; i < 200 && raisedWarning.shotInFlight(); ++i) { raisedWarning.update(); }
+    for (unsigned i = 0; i < 350; ++i) { raisedWarning.update(); }
+    expect(raisedWarning.bonuses().active(5) && raisedWarning.pressure().dangerTicks() > 325 &&
+        !raisedWarning.pressure().lost() && raisedWarning.grid().originY < 39,
+        "Active SDL raise failed to protect an unsafe grid beyond the normal loss deadline");
+    for (unsigned i = 0; i < 100; ++i) { raisedWarning.update(); }
+    expect(!raisedWarning.bonuses().active(5) && raisedWarning.pressure().lost() && !raisedWarning.clearingRound(),
+        "Expired SDL raise permanently suppressed loss on a grid that remained unsafe");
 
     // Controlled pressure fixture: three distinct attachments, then the original 2-pixel descent.
     auto pressureLevels = originalLevels;

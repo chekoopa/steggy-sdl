@@ -29,6 +29,7 @@ void StompedPressure::reset(int interval, const StompedGrid& grid)
     interval_ = remaining_ = interval;
     meter_ = meterTarget_ = 0;
     targetY_ = grid.originY;
+    cachedBottom_ = int(int(double(grid.lastRow)*33.0-16.0)+double(grid.originY));
     descending_ = false;
     dangerTicks_ = danger;
     flashTicks_ = flashTicks;
@@ -52,11 +53,12 @@ void StompedPressure::updateMeter()
     if (meter_ > meterTarget_) { --meter_; }
     else if (meter_ < meterTarget_) { ++meter_; }
 }
-void StompedPressure::beginTick(StompedGrid& grid, int boardWidth)
+void StompedPressure::beginTick(StompedGrid& grid, int boardWidth, unsigned bonusMask)
 {
     validate(grid);
     if (boardWidth < 57 || boardWidth > 490) { throw std::invalid_argument("Unsupported Stomped pressure width"); }
     updateMeter();
+    cachedBottom_ = int(int(double(grid.lastRow)*33.0-16.0)+double(grid.originY));
     if (phase_ == Phase::GameOver) { return; }
     if (phase_ == Phase::Crushing) {
         // 0x416E30: destructive grid mode starts on the tick AFTER the loss flag.
@@ -71,7 +73,7 @@ void StompedPressure::beginTick(StompedGrid& grid, int boardWidth)
         return;
     }
     // 0x4174C0 computes grid+12 with two truncations, then compares it to 352.
-    const int bottom = int(int(double(grid.lastRow)*33.0-16.0)+double(grid.originY));
+    const int bottom = cachedBottom_;
     if (bottom <= 352) { dangerTicks_ = 0; }
     else {
         if (dangerTicks_ == 0) { flash_ = true; flashTicks_ = 0; }
@@ -79,7 +81,16 @@ void StompedPressure::beginTick(StompedGrid& grid, int boardWidth)
     }
     if (++flashTicks_ > 25) { flashTicks_ = 0; flash_ = !flash_; }
     // 0x406AA0: strict >325, checked before the projectile can rescue the grid this tick.
-    if (dangerTicks_ > 325) { phase_ = Phase::Crushing; }
+    if (dangerTicks_ > 325 && !(bonusMask & 16)) { phase_ = Phase::Crushing; }
+}
+void StompedPressure::applyRaise(StompedGrid& grid, unsigned bonusMask) const
+{
+    // 0x411AC7: use the bottom cached before projectiles; do not clamp the new Y.
+    if ((bonusMask & 16) && cachedBottom_ > -43) {
+        // 0x411ADF..0x411AF7: x87 C0/C2 selects 0.05 below zero, otherwise 0.1.
+        const float speed = grid.originY < 0.f ? 0.05f : 0.1f;
+        grid.originY = float(double(grid.originY)-double(speed));
+    }
 }
 void StompedPressure::finishTick(StompedGrid& grid)
 {
