@@ -27,6 +27,7 @@ StompedBoardPreview::StompedBoardPreview(SDL_Renderer* renderer, Uint32 windowId
       yolkSheet_(renderer, resources.load("images/yolksheet")), eggWhite_(renderer, resources.load("images/eggwhite")),
       wowStars_(renderer, resources.load("images/wowstarsheet")),
       babySheet_(renderer, resources.load("images/babysheet")),
+      rubberBand_(renderer, resources.load("images/rubberband")), handSheet_(renderer, resources.load("images/handsheet")),
       popupFont_(BitmapFont::load(resources,"data/AnnounceFont.txt")), popupText_(renderer,popupFont_),
       newGame_(0, *this, buttons_, {0,0,102,52}, {103,0,102,52}),
       host_(windowId)
@@ -38,7 +39,8 @@ StompedBoardPreview::StompedBoardPreview(SDL_Renderer* renderer, Uint32 windowId
         bomb_.bounds().w != 79 || bomb_.bounds().h != 101 || sparks_.bounds().w != 33 || sparks_.bounds().h != 11 ||
         booms_.bounds().w != 704 || booms_.bounds().h != 246 || yolkSheet_.bounds().w != 74 || yolkSheet_.bounds().h != 60 ||
         eggWhite_.bounds().w != 10 || eggWhite_.bounds().h != 10 || wowStars_.bounds().w != 60 || wowStars_.bounds().h != 11 ||
-        babySheet_.bounds().w != 192 || babySheet_.bounds().h != 64) {
+        babySheet_.bounds().w != 192 || babySheet_.bounds().h != 64 || rubberBand_.bounds().w != 1 ||
+        rubberBand_.bounds().h != 12 || handSheet_.bounds().w != 729 || handSheet_.bounds().h != 118) {
         throw std::runtime_error("Unsupported Stomped snapshot geometry or egg atlas");
     }
     validateRound(round());
@@ -59,6 +61,7 @@ void StompedBoardPreview::handleEvent(const SDL_Event& event, bool focused)
     if (event.type == SDL_MOUSEMOTION && event.motion.windowID == windowId_ &&
         event.motion.x >= 150 && event.motion.x < 640 && event.motion.y >= 0 && event.motion.y < 480) {
         angle_ = EggFlight::aimAngle(250 + round().horizontalOffset,event.motion.x-150,event.motion.y);
+        launcher_.aim(angle_);
         mouseY_ = event.motion.y;
         if (loaded_) { loaded_ = EggFlight::launch(250 + round().horizontalOffset,angle_,loaded_->type(),loaded_->bonus()); }
     }
@@ -66,6 +69,8 @@ void StompedBoardPreview::handleEvent(const SDL_Event& event, bool focused)
         event.button.button == SDL_BUTTON_LEFT && event.button.x >= 150 && event.button.x < 640 &&
         event.button.y >= 0 && event.button.y < 480 && loaded_ && !flight_) {
         flight_ = loaded_;
+        launcher_.hand(SlingshotMotion::EggPosition{loaded_->x(),loaded_->y()});
+        launcher_.fire(loaded_->velocityX(),loaded_->velocityY());
         flightSpark_ = 0;
         queue_.fired(loaded_->type());
         progress_.fired();
@@ -110,6 +115,8 @@ void StompedBoardPreview::advanceRound()
     loaded_ = std::move(nextLoaded);
     loadedSpark_ = flightSpark_ = 0;
     flight_.reset();
+    launcher_ = SlingshotMotion{};
+    launcher_.aim(angle_);
     resolution_ = {};
     // RNG streams continue; next round uses its own grid and the first queue entry.
     std::cout << "Stomped round " << progress_.roundNumber() << ": record " << roundIndex()
@@ -138,6 +145,7 @@ void StompedBoardPreview::update()
 {
     host_.update();
     if (returnRequested_) { return; }
+    launcher_.update();
     debris_.update();
     popups_.erase(std::remove_if(popups_.begin(),popups_.end(),[](ScorePopup& popup) { return !popup.update(); }),popups_.end());
     explosions_.erase(std::remove_if(explosions_.begin(),explosions_.end(),
@@ -179,6 +187,7 @@ void StompedBoardPreview::update()
         bonuses_.clearEffects();
         loaded_.reset();
         flight_.reset();
+        launcher_.endFlight();
         bonuses_.updateScene();
         return;
     }
@@ -188,6 +197,7 @@ void StompedBoardPreview::update()
         if (flight_->state() == EggFlight::State::Stopped) {
             std::cerr << "Stomped shot stopped outside supported flight geometry\n";
             flight_.reset();
+            launcher_.endFlight();
             pressure_.applyRaise(grid_,bonuses_.mask());
             pressure_.finishTick(grid_);
             bonuses_.updateScene();
@@ -205,13 +215,14 @@ void StompedBoardPreview::update()
         for (const auto& egg : resolution_.matched) { bonuses_.collect(egg,grid_,round().targetWidth); }
         for (const auto& egg : resolution_.detached) { falling_.emplace_back(egg,grid_,round().targetWidth); }
         pressure_.completedShot(grid_);
+        launcher_.endFlight();
         flight_.reset();
         reload = true;
     }
     pressure_.applyRaise(grid_,bonuses_.mask());
     pressure_.finishTick(grid_);
     if (pressure_.lost()) { loaded_.reset(); }
-    if (pressure_.phase() == StompedPressure::Phase::GameOver) { flight_.reset(); }
+    if (pressure_.phase() == StompedPressure::Phase::GameOver) { flight_.reset(); launcher_.endFlight(); }
     // Diagnostic re-arm; original character/refill animation is still pending.
     if (reload && !pressure_.lost()) { loadNextEgg(); }
     bonuses_.updateScene();
@@ -326,26 +337,49 @@ void StompedBoardPreview::draw()
                 }
             }
         }
-        const auto drawEgg = [&](const EggFlight& egg, float& spark) {
-            if (egg.type() == 0) { bomb_.draw(field,int(egg.x())-39,int(egg.y())-50); }
-            else { field.DrawImage(eggs_.texture(), {int(egg.type()-1)*35,0,35,39},int(egg.x())-17,int(egg.y())-19); }
+        const auto drawEgg = [&](SdlUiGraphics& graphics, const EggFlight& egg, float& spark) {
+            if (egg.type() == 0) { bomb_.draw(graphics,int(egg.x())-39,int(egg.y())-50); }
+            else { graphics.DrawImage(eggs_.texture(), {int(egg.type()-1)*35,0,35,39},int(egg.x())-17,int(egg.y())-19); }
             drawBonus(egg.bonus(),int(egg.x()),int(egg.y()));
             if (egg.type() == 0) {
                 // 0x415660 animates on drawing, +0.2 per draw, three 11x11 frames.
                 spark = float(double(spark)+0.2);
                 if (spark >= 3.f) { spark = 0; }
-                field.DrawImage(sparks_.texture(),{int(spark)*11,0,11,11},int(egg.x()-23.f)-5,int(egg.y()-30.f)-5);
+                graphics.DrawImage(sparks_.texture(),{int(spark)*11,0,11,11},int(egg.x()-23.f)-5,int(egg.y()-30.f)-5);
             }
         };
-        if (flight_) { drawEgg(*flight_,flightSpark_); }
         for (const auto& egg : falling_) {
             if (egg.type() >= 1 && egg.type() <= 19) {
                 field.DrawImage(eggs_.texture(), {int(egg.type()-1)*35,0,35,39},int(egg.x())-17,int(egg.y())-19);
                 drawBonus(egg.bonus(),int(egg.x()),int(egg.y()));
             }
         }
-        sling_.draw(field,250 + round().horizontalOffset - sling_.bounds().w/2,432-sling_.bounds().h/2);
-        if (loaded_) { drawEgg(*loaded_,loadedSpark_); }
+        const int slingCenter = 250+round().horizontalOffset;
+        const double gridBottom = double(grid.originY)+sling_.bounds().h/2;
+        const int slingClip = gridBottom > 432.0 ? int(gridBottom) : 0;
+        if (slingClip < 480) {
+            SdlUiGraphics slingGraphics(renderer_,150,0);
+            slingGraphics.ClipRect(0,slingClip,490,480-slingClip);
+            sling_.draw(slingGraphics,slingCenter-sling_.bounds().w/2,432-sling_.bounds().h/2);
+            if (loaded_) { drawEgg(slingGraphics,*loaded_,loadedSpark_); }
+        }
+        // 0x4044A0: the released front projectile is above the sling body/loaded egg.
+        if (flight_) { drawEgg(field,*flight_,flightSpark_); }
+        if (slingClip < 480) {
+            SdlUiGraphics slingGraphics(renderer_,150,0);
+            slingGraphics.ClipRect(0,slingClip,490,480-slingClip);
+            const auto drawBands = [&](const std::vector<SlingSegment>& segments) {
+                for (const auto& segment : segments) {
+                    for (const auto point : rasterBand(segment)) { rubberBand_.draw(slingGraphics,point.x,point.y-6); }
+                }
+            };
+            const auto loaded = loaded_ ? std::optional<SlingshotMotion::EggPosition>{{loaded_->x(),loaded_->y()}} : std::nullopt;
+            const auto flying = flight_ ? std::optional<SlingshotMotion::EggPosition>{{flight_->x(),flight_->y()}} : std::nullopt;
+            drawBands(launcher_.loadedBands(slingCenter,loaded));
+            const auto hand = launcher_.hand(loaded);
+            slingGraphics.DrawImage(handSheet_.texture(),{int(hand.frame)*81,0,81,118},hand.x-40,hand.y-59);
+            drawBands(launcher_.releasedBands(slingCenter,flying));
+        }
         for (const auto& boom : explosions_) {
             const auto frame = int(boom.frame());
             const SDL_Rect source{(frame%8)*88,(frame/8)*123,88,123};

@@ -414,8 +414,12 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
     easy.handleEvent(pointer(SDL_MOUSEMOTION,400,60),true);
     easy.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,400,60),true);
     expect(easy.shotInFlight() && easy.loadedType() == 0,"Mouse press did not consume the loaded egg");
+    expect(easy.slingshotMotion().following() && easy.slingshotMotion().recoil().second == 20,
+        "SDL shot did not initialize the release link and inverse launch recoil");
     for (unsigned i = 0; i < 10; ++i) { easy.update(); }
+    expect(easy.slingshotMotion().following(),"Release tracking changed during Update instead of the original Draw branch");
     easy.draw();
+    expect(!easy.slingshotMotion().following(),"First below-388 drawing did not release the stretched bands");
     expect(SDL_SaveBMP(surface.get(),(parent / "stomped-shot-flight.bmp").u8string().c_str()) == 0,SDL_GetError());
     for (unsigned i = 0; i < 200 && easy.shotInFlight(); ++i) { easy.update(); }
     expect(!easy.shotInFlight() && easy.loadedType() == 4 && easy.visibleEggs() == initialEggs - 2 &&
@@ -431,6 +435,21 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
         "Flight modified the preserved source round");
     easy.draw();
     expect(SDL_SaveBMP(surface.get(),(parent / "stomped-shot-landed.bmp").u8string().c_str()) == 0,SDL_GetError());
+
+    // Original assets and geometry: right diagonal hand, release before and after the drawing boundary.
+    StompedBoardPreview slingBoard(renderer.get(),7,resources,originalLevels,1,24690);
+    slingBoard.handleEvent(pointer(SDL_MOUSEMOTION,640-1,190),true);
+    expect(slingBoard.slingshotMotion().handFrame() <= 2,"Rightward aiming did not select the original hand strip");
+    slingBoard.draw();
+    expect(SDL_SaveBMP(surface.get(),(parent / "stomped-sling-aim.bmp").u8string().c_str()) == 0,SDL_GetError());
+    slingBoard.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,639,190),true);
+    for (unsigned i = 0; i < 3; ++i) { slingBoard.update(); }
+    slingBoard.draw();
+    expect(slingBoard.slingshotMotion().following(),"Released bands stopped following the diagonal egg too soon");
+    expect(SDL_SaveBMP(surface.get(),(parent / "stomped-sling-release.bmp").u8string().c_str()) == 0,SDL_GetError());
+    for (unsigned i = 0; i < 12; ++i) { slingBoard.update(); }
+    slingBoard.draw();
+    expect(!slingBoard.slingshotMotion().following(),"Diagonal release link survived its below-388 drawing");
 
     // Controlled layout, original textures: matching a bridge detaches two unlike eggs.
     auto bridgeLevels = originalLevels;
