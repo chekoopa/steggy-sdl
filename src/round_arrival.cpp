@@ -21,6 +21,13 @@ void RoundArrival::begin(int targetWidth, int targetOffset, StompedGrid& grid)
     active_ = true; reloaded_ = false;
     grid.originY = offscreenY(grid);
 }
+void RoundArrival::beginInitial(StompedGrid& grid)
+{
+    // 0x40EA50 sets game+914: the first entry snaps to the record's geometry.
+    // It uses the same title/reload/hold clock, without a previous Cleared.
+    begin(width_,offset_,grid);
+    clearedAlpha_ = 0;
+}
 bool RoundArrival::update(StompedGrid& grid, const StompedGrid& source)
 {
     if (!active_) { return false; }

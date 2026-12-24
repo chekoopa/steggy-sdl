@@ -48,10 +48,27 @@ void testEqualGeometryAndSwap()
     }
     expect(!swap.update() && swap.offset() == 0,"Settled charge kept changing");
 }
+void testInitialArrival()
+{
+    StompedGrid source; source.originY = 25; source.lastRow = 10; source.cells[0] = 2;
+    auto grid = source;
+    RoundArrival arrival(304,22);
+    arrival.beginInitial(grid);
+    expect(grid.originY == -379 && arrival.active() && !arrival.clearedAlpha() && !arrival.titleAlpha(),
+        "Initial entry did not hide the grid or showed a previous Cleared/title");
+    for (unsigned tick = 1; tick <= 95; ++tick) {
+        expect(arrival.update(grid,source) == (tick == 1),"Initial entry did not reload exactly once on its first update");
+        expect(arrival.width() == 304 && arrival.offset() == 22,"First entry animated the constructor geometry");
+        expect(!arrival.clearedAlpha(),"First entry faded a nonexistent Cleared overlay");
+        expect(arrival.active() == (tick < 95),"First entry did not unlock after the title fade and hold");
+    }
+    expect(arrival.titleAlpha() == 255 && grid.cells == source.cells && source.originY == 25,
+        "Initial title or preserved source grid differs");
+}
 }
 int main()
 {
-    try { testGeometryAndHold(); testEqualGeometryAndSwap(); }
+    try { testGeometryAndHold(); testEqualGeometryAndSwap(); testInitialArrival(); }
     catch (const std::exception& e) { std::cerr << e.what() << '\n'; return 1; }
     std::cout << "Round arrival geometry, reload, fade/hold, title and charge swap checks passed\n";
 }

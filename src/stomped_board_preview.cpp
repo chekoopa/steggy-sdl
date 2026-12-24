@@ -8,7 +8,7 @@
 #include "properties.h"
 
 StompedBoardPreview::StompedBoardPreview(SDL_Renderer* renderer, Uint32 windowId,
-    const ImageLoader& resources, StompedLevels levels, int difficulty, std::uint32_t randomSeed)
+    const ImageLoader& resources, StompedLevels levels, int difficulty, std::uint32_t randomSeed, Start start)
     : renderer_(renderer), windowId_(windowId), levels_(std::move(levels)),
       progress_(levels_,difficulty), scoring_(difficulty), grid_(round().grid),
       pressure_(progress_.interval(round().intervalParameter),grid_),
@@ -57,6 +57,10 @@ StompedBoardPreview::StompedBoardPreview(SDL_Renderer* renderer, Uint32 windowId
     host_.add(newGame_);
     loadNextEgg();
     feeder_.reset(250+horizontalOffset(),nextQueuedEgg());
+    if (start == Start::Arrival) {
+        arrival_.beginInitial(grid_);
+        pressure_.reset(roundInterval(),grid_);
+    }
 }
 
 void StompedBoardPreview::handleEvent(const SDL_Event& event, bool focused)

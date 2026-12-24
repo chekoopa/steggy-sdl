@@ -6,6 +6,7 @@
 class RoundArrival {
 public:
     RoundArrival(int width, int offset) : width_(width), offset_(offset) {}
+    void beginInitial(StompedGrid& grid);
     void begin(int targetWidth, int targetOffset, StompedGrid& grid);
     bool update(StompedGrid& grid, const StompedGrid& source); // True on the one-time body reload.
     void updatePlaying(bool fired);

@@ -15,11 +15,12 @@
 #include "ui_bridge.h"
 #include <optional>
 
-// Settled board diagnostic: egg queue, matching and detached eggs.
+// Stomped simulation and drawing; snapshots can skip the initial entrance.
 class StompedBoardPreview : private Sexy::ButtonListener {
 public:
+    enum class Start { Arrival, SettledSnapshot };
     StompedBoardPreview(SDL_Renderer* renderer, Uint32 windowId, const ImageLoader& resources,
-        StompedLevels levels, int difficulty, std::uint32_t randomSeed = SDL_GetTicks());
+        StompedLevels levels, int difficulty, std::uint32_t randomSeed = SDL_GetTicks(), Start start = Start::Arrival);
     StompedBoardPreview(StompedBoardPreview&&) = delete;
     StompedBoardPreview& operator=(StompedBoardPreview&&) = delete;
     void handleEvent(const SDL_Event& event, bool focused);

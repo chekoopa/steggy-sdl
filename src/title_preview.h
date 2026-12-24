@@ -3,7 +3,7 @@
 #include "menu_preview.h"
 #include "stomped_board_preview.h"
 
-// Diagnostic title -> IntroScreen configuration path; gameplay is not connected yet.
+// Title -> IntroScreen -> Stomped, using the original resources.
 class TitlePreview : private Sexy::ButtonListener {
 public:
     TitlePreview(SDL_Renderer* renderer, Uint32 windowId, const ImageLoader& resources,
@@ -25,6 +25,7 @@ public:
     std::size_t stompedSet() const { return menu_->stompedSet(); }
     std::string stompedResource() const { return menu_->stompedResource(); }
     bool showingBoard() const { return bool(board_); }
+    const StompedBoardPreview* board() const { return board_.get(); }
     std::string boardTitle() const { return board_ ? board_->round().title : ""; }
     std::size_t boardRound() const { return board_ ? board_->roundIndex() : 0; }
 private:

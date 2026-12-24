@@ -15,6 +15,14 @@ void expect(bool condition, const char* message)
         throw std::runtime_error(message);
     }
 }
+// Isolate established flight/score/pressure fixtures from the entrance clock.
+// Separate scenarios below exercise the default new-game entrance through SDL.
+StompedBoardPreview settledBoard(SDL_Renderer* renderer, Uint32 windowId, const ImageLoader& resources,
+    StompedLevels levels, int difficulty, std::uint32_t seed = SDL_GetTicks())
+{
+    return StompedBoardPreview(renderer,windowId,resources,std::move(levels),difficulty,seed,
+        StompedBoardPreview::Start::SettledSnapshot);
+}
 void settleRound(StompedBoardPreview& board)
 {
     for (unsigned i = 0; i < 4000 && (board.enteringRound() || board.changingCharge() || board.grid().originY < board.round().grid.originY); ++i) {
@@ -381,9 +389,22 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
     click(480, 430);
     expect(title.showingBoard() && title.boardRound() == 18 && title.boardTitle() == "Not so Easy",
         "Let's Play did not load the Hard starting record");
-    capture("stomped-board-preview.bmp");
     const auto originalLevels = StompedLevels::load(resources, "default.egg");
     const auto& originalRound = originalLevels.rounds[18];
+    expect(title.board()->enteringRound() && !title.board()->changingCharge() &&
+        title.board()->grid().originY == RoundArrival::offscreenY(originalRound.grid) &&
+        title.board()->boardWidth() == originalRound.targetWidth,
+        "Let's Play skipped the initial offscreen grid or animated the first width");
+    capture("stomped-first-round-start.bmp");
+    for (unsigned i = 0; i < 50; ++i) { title.update(); }
+    expect(title.board()->enteringRound() && title.board()->grid().originY < originalRound.grid.originY,
+        "Initial menu-started field did not descend while announcing the round");
+    capture("stomped-first-round-middle.bmp");
+    for (unsigned i = 0; i < 1000 && (title.board()->enteringRound() ||
+        title.board()->grid().originY < originalRound.grid.originY); ++i) { title.update(); }
+    expect(!title.board()->enteringRound() && title.board()->grid().originY >= originalRound.grid.originY &&
+        title.board()->grid().cells == originalRound.grid.cells,"Menu-started field did not settle with its source cells intact");
+    capture("stomped-board-preview.bmp");
     const auto eggAtlas = resources.load("images/eggsheet");
     std::vector<std::uint32_t> boardPixels(640 * 480);
     expect(SDL_RenderReadPixels(renderer.get(), nullptr, SDL_PIXELFORMAT_ARGB8888,
@@ -394,9 +415,10 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
             const auto type = originalRound.grid.cell(column,row) & 255;
             if (type < 1 || type > 19) { continue; }
             const int x = 150 + 250 - originalRound.targetWidth / 2 + 16 + column * 33 + (row % 2 ? 16 : 0);
-            const int y = int(originalRound.grid.originY) + row * 33;
+            const int y = int(title.board()->grid().originY) + row * 33;
             const auto expected = eggAtlas.pixels[19 * eggAtlas.width + (type - 1) * 35 + 17];
-            if (x > 300 && x < 500 && y > 40 && y < 300 && (expected >> 24) == 255) {
+            // The new-game announcement now covers the middle rows.
+            if (x > 300 && x < 500 && y > 40 && y < 300 && (y < 95 || y > 180) && (expected >> 24) == 255) {
                 expect(boardPixels[std::size_t(y * 640 + x)] == expected,
                     "Egg frame selection or grid placement differs from the original atlas");
                 ++checkedEggs;
@@ -408,8 +430,45 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
     expect(!title.showingBoard() && title.menuPage() == IntroPage::Main,
         "Snapshot New Game did not return to the menu");
 
+    // The title hold gates input, not completion of the downward movement.
+    auto firstLevels = originalLevels;
+    auto& first = firstLevels.rounds[0];
+    first.intervalParameter = 100;
+    first.grid = {};
+    first.grid.originY = 25; first.grid.lastRow = 10;
+    first.grid.setEggTypeLimit(5);
+    first.grid.cells[0] = 5; first.grid.cells[410] = 2;
+    first.eggSequence.fill(20); first.extraSequence.fill(0);
+    first.eggSequence[0] = 1; first.eggSequence[1] = 2;
+    StompedBoardPreview firstEntry(renderer.get(),7,resources,firstLevels,1,24690);
+    expect(firstEntry.enteringRound() && firstEntry.grid().originY == -379 && firstEntry.loadedType() == 1 &&
+        firstEntry.feeder().held()->egg.type == 2 && !firstEntry.changingCharge(),
+        "New game did not prepare the first charge/prefetch without a charge replacement");
+    for (unsigned tick = 1; tick <= 94; ++tick) {
+        firstEntry.update();
+        expect(firstEntry.grid().originY == -379.f+float(tick*2) && firstEntry.enteringRound() &&
+            firstEntry.pressure().remaining() == 100 && firstEntry.pressure().dangerTicks() == 0,
+            "Initial descent, input gate or pressure clock differs");
+    }
+    firstEntry.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,400,0),true);
+    expect(!firstEntry.shotInFlight() && firstEntry.hasLoadedEgg(),"Initial title hold accepted an early shot");
+    firstEntry.update();
+    expect(!firstEntry.enteringRound() && firstEntry.grid().originY == -189 && firstEntry.loadedType() == 1,
+        "Initial title did not unlock at tick 95 while the grid was still descending");
+    firstEntry.draw();
+    expect(SDL_SaveBMP(surface.get(),(parent / "stomped-first-round-unlocked.bmp").u8string().c_str()) == 0,SDL_GetError());
+    firstEntry.handleEvent(pointer(SDL_MOUSEMOTION,400,0),true);
+    firstEntry.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,400,0),true);
+    expect(firstEntry.shotInFlight(),"Descending first field blocked a shot after the title hold");
+    firstEntry.update();
+    expect(firstEntry.grid().originY == -187 && firstEntry.shotInFlight(),"First shot stopped the entrance descent");
+    for (unsigned i = 0; i < 200 && firstEntry.shotInFlight(); ++i) { firstEntry.update(); }
+    expect(!firstEntry.shotInFlight() && firstEntry.pressure().remaining() == 99 &&
+        firstEntry.lastResolution().matched.empty() && firstEntry.round().grid.cells == first.grid.cells,
+        "Shot into the descending first field did not finish normally or modified its source record");
+
     // Exercise actual EGG queue -> SDL input -> flight -> modified grid -> drawing.
-    StompedBoardPreview easy(renderer.get(),7,resources,originalLevels,1);
+    auto easy = settledBoard(renderer.get(),7,resources,originalLevels,1);
     expect(easy.loadedType() == 1,"Easy's first scripted egg was not loaded");
     const auto initialEggs = easy.visibleEggs();
     easy.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,400,60),false);
@@ -445,7 +504,7 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
     expect(SDL_SaveBMP(surface.get(),(parent / "stomped-shot-landed.bmp").u8string().c_str()) == 0,SDL_GetError());
 
     // Original assets and geometry: right diagonal hand, release before and after the drawing boundary.
-    StompedBoardPreview slingBoard(renderer.get(),7,resources,originalLevels,1,24690);
+    auto slingBoard = settledBoard(renderer.get(),7,resources,originalLevels,1,24690);
     slingBoard.handleEvent(pointer(SDL_MOUSEMOTION,640-1,190),true);
     expect(slingBoard.slingshotMotion().handFrame() <= 2,"Rightward aiming did not select the original hand strip");
     slingBoard.draw();
@@ -470,7 +529,7 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
     concurrentRound.eggSequence.fill(20);
     for (unsigned i = 0; i < 4; ++i) { concurrentRound.eggSequence[i] = std::uint8_t(i+1); }
     concurrentRound.extraSequence.fill(0);
-    StompedBoardPreview concurrent(renderer.get(),7,resources,std::move(concurrentLevels),1,24690);
+    auto concurrent = settledBoard(renderer.get(),7,resources,std::move(concurrentLevels),1,24690);
     expect(concurrent.loadedType() == 1 && concurrent.feeder().held()->egg.type == 2,
         "Initial settled field did not contain both its first charge and prefetched second egg");
     concurrent.handleEvent(pointer(SDL_MOUSEMOTION,639,422),true);
@@ -510,7 +569,7 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
     bridgeGrid.cells[400] = 18;
     bridgeGrid.cells[401] = bridgeGrid.cells[402] = 1;
     bridgeGrid.cells[502] = bridgeGrid.cells[503] = 2;
-    StompedBoardPreview bridge(renderer.get(),7,resources,std::move(bridgeLevels),1);
+    auto bridge = settledBoard(renderer.get(),7,resources,std::move(bridgeLevels),1);
     bridge.handleEvent(pointer(SDL_MOUSEMOTION,400,60),true);
     bridge.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,400,60),true);
     for (unsigned i = 0; i < 200 && bridge.shotInFlight(); ++i) { bridge.update(); }
@@ -523,7 +582,7 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
     expect(SDL_SaveBMP(surface.get(),(parent / "stomped-detached-eggs.bmp").u8string().c_str()) == 0,SDL_GetError());
     for (unsigned i = 0; i < 200; ++i) { bridge.update(); }
     expect(bridge.fallingEggs() == 0,"Detached eggs remained alive after falling offscreen");
-    StompedBoardPreview hard(renderer.get(),7,resources,originalLevels,3,24690);
+    auto hard = settledBoard(renderer.get(),7,resources,originalLevels,3,24690);
     expect(hard.loadedType() == 3,"Hard did not resolve its first random egg from the fixed game seed");
     expect(hard.feeder().held().has_value(),"Hard did not prefetch the carrier's next egg");
     const unsigned hardNext = hard.feeder().held()->egg.type;
@@ -537,7 +596,7 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
     expect(SDL_SaveBMP(surface.get(),(parent / "stomped-hard-random.bmp").u8string().c_str()) == 0,SDL_GetError());
 
     // Original Easy: bank the first red egg into the upper pair; the entire chain detaches.
-    StompedBoardPreview cleared(renderer.get(),7,resources,originalLevels,1,24690);
+    auto cleared = settledBoard(renderer.get(),7,resources,originalLevels,1,24690);
     cleared.handleEvent(pointer(SDL_MOUSEMOTION,151,0),true);
     cleared.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,151,0),true);
     for (unsigned i = 0; i < 200 && cleared.shotInFlight(); ++i) { cleared.update(); }
@@ -562,17 +621,25 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
     cleared.draw();
     expect(SDL_SaveBMP(surface.get(),(parent / "stomped-clear-score.bmp").u8string().c_str()) == 0,SDL_GetError());
     for (unsigned i = 250; i < 449; ++i) { cleared.update(); }
-    expect(cleared.clearingRound() && cleared.roundIndex() == 0,"Round loaded before the 400-count settlement gate");
+    expect(cleared.clearingRound() && cleared.roundIndex() == 0 && cleared.scorePopups().size() == 1 &&
+        cleared.scorePopups()[0].remaining == 76,"Round or first completion popup advanced before the settlement gate");
     cleared.update();
     expect(!cleared.clearingRound() && cleared.roundIndex() == 1 && cleared.roundNumber() == 2 &&
         cleared.grid().cells == originalLevels.rounds[1].grid.cells && cleared.enteringRound() && cleared.changingCharge() &&
         cleared.loadedType() == 4 && cleared.loadedBonus() == 0 && cleared.grid().originY < -20,
         "Round advance did not retain the old charge and start Zig Zag above the field");
+    expect(cleared.scorePopups().size() == 1 && cleared.scorePopups()[0].remaining == 75,
+        "First completion popup did not retain the source's extra 75 ticks across round advance");
     cleared.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,400,0),true);
     expect(!cleared.shotInFlight(),"Incoming round accepted a shot while geometry/charge were blocked");
     cleared.draw();
     expect(SDL_SaveBMP(surface.get(),(parent / "stomped-round-arrival-start.bmp").u8string().c_str()) == 0,SDL_GetError());
-    for (unsigned i = 0; i < 55; ++i) { cleared.update(); }
+    for (unsigned i = 0; i < 51; ++i) { cleared.update(); }
+    expect(cleared.scorePopups().size() == 1 && cleared.scorePopups()[0].remaining == 24,
+        "First completion popup was tied to the old Cleared's 51-tick fade instead of its own source lifetime");
+    cleared.draw();
+    expect(SDL_SaveBMP(surface.get(),(parent / "stomped-clear-faded-score.bmp").u8string().c_str()) == 0,SDL_GetError());
+    for (unsigned i = 51; i < 55; ++i) { cleared.update(); }
     expect(cleared.loadedBonus() == 0 && cleared.changingCharge(),"Old charge was replaced before tick 56");
     cleared.update();
     expect(cleared.loadedBonus() == 1 && cleared.changingCharge(),"New charge did not replace the old one at tick 56");
@@ -650,7 +717,7 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
     auto oneRound = originalLevels;
     oneRound.rounds.resize(1);
     oneRound.header.difficultyEntries = {0,0,0};
-    StompedBoardPreview wrapped(renderer.get(),7,resources,std::move(oneRound),1,24690);
+    auto wrapped = settledBoard(renderer.get(),7,resources,std::move(oneRound),1,24690);
     wrapped.handleEvent(pointer(SDL_MOUSEMOTION,151,0),true);
     wrapped.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,151,0),true);
     for (unsigned i = 0; i < 200 && wrapped.shotInFlight(); ++i) { wrapped.update(); }
@@ -667,7 +734,7 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
     // A bad later record must leave the cleared current record intact and allow New Game.
     auto badNext = originalLevels;
     badNext.rounds[1].targetWidth = 0;
-    StompedBoardPreview blocked(renderer.get(),7,resources,std::move(badNext),1,24690);
+    auto blocked = settledBoard(renderer.get(),7,resources,std::move(badNext),1,24690);
     blocked.handleEvent(pointer(SDL_MOUSEMOTION,151,0),true);
     blocked.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,151,0),true);
     for (unsigned i = 0; i < 200 && blocked.shotInFlight(); ++i) { blocked.update(); }
@@ -695,7 +762,7 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
     babyRound.eggSequence[0] = 1;
     babyRound.eggSequence[1] = 2;
     babyRound.extraSequence.fill(0);
-    StompedBoardPreview babyBoard(renderer.get(),7,resources,std::move(babyLevels),1,24690);
+    auto babyBoard = settledBoard(renderer.get(),7,resources,std::move(babyLevels),1,24690);
     babyBoard.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,400,0),true);
     for (unsigned i = 0; i < 200 && babyBoard.shotInFlight(); ++i) { babyBoard.update(); }
     expect(babyBoard.score() == 130 && babyBoard.debris().hatchlings.size() == 1 && babyBoard.debris().yolks.size() == 2,
@@ -738,7 +805,7 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
     bombRound.eggSequence[1] = 1;
     bombRound.extraSequence.fill(0);
     bombRound.extraSequence[0] = 8; // A bonus on the bomb itself is not collected by insertion.
-    StompedBoardPreview bombBoard(renderer.get(),7,resources,bombLevels,1,24690);
+    auto bombBoard = settledBoard(renderer.get(),7,resources,bombLevels,1,24690);
     expect(bombBoard.hasLoadedEgg() && bombBoard.loadedType() == 0,"Scripted type zero did not charge a bomb");
     bombBoard.draw();
     expect(SDL_SaveBMP(surface.get(),(parent / "stomped-bomb-loaded.bmp").u8string().c_str()) == 0,SDL_GetError());
@@ -777,7 +844,7 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
     auto emptyBombLevels = bombLevels;
     for (const unsigned index : {400u,501u,602u,603u,604u}) { emptyBombLevels.rounds[0].grid.cells[index] = 0; }
     emptyBombLevels.rounds[0].grid.lastRow = 0;
-    StompedBoardPreview emptyBomb(renderer.get(),7,resources,std::move(emptyBombLevels),1,24690);
+    auto emptyBomb = settledBoard(renderer.get(),7,resources,std::move(emptyBombLevels),1,24690);
     emptyBomb.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,400,0),true);
     for (unsigned i = 0; i < 200 && emptyBomb.shotInFlight(); ++i) { emptyBomb.update(); }
     expect(emptyBomb.score() == 0 && emptyBomb.lastResolution().bombHits == 0 && emptyBomb.visibleEggs() == 1 &&
@@ -788,7 +855,7 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
     bombLevels.rounds[1].eggSequence.fill(20);
     bombLevels.rounds[1].eggSequence[0] = 0;
     bombLevels.rounds[1].extraSequence.fill(0);
-    StompedBoardPreview winningBomb(renderer.get(),7,resources,std::move(bombLevels),1,24690);
+    auto winningBomb = settledBoard(renderer.get(),7,resources,std::move(bombLevels),1,24690);
     winningBomb.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,400,0),true);
     for (unsigned i = 0; i < 200 && winningBomb.shotInFlight(); ++i) { winningBomb.update(); }
     winningBomb.update();
@@ -820,7 +887,7 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
         bonusRound.eggSequence[2] = 3;
         bonusRound.extraSequence.fill(0);
         bonusRound.extraSequence[0] = std::uint8_t(bonusType);
-        StompedBoardPreview bonusBoard(renderer.get(),7,resources,std::move(bonusLevels),1,24690);
+        auto bonusBoard = settledBoard(renderer.get(),7,resources,std::move(bonusLevels),1,24690);
         expect(bonusBoard.loadedBonus() == bonusType,"Supported timed bonus queue entry did not load");
         bonusBoard.handleEvent(pointer(SDL_MOUSEMOTION,400,0),true);
         bonusBoard.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,400,0),true);
@@ -909,7 +976,7 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
         orderedRound.eggSequence[1] = 2;
         orderedRound.extraSequence.fill(0);
         orderedRound.extraSequence[0] = multiplierFirst ? 2 : 8;
-        StompedBoardPreview ordered(renderer.get(),7,resources,std::move(orderedLevels),1,24690);
+        auto ordered = settledBoard(renderer.get(),7,resources,std::move(orderedLevels),1,24690);
         ordered.handleEvent(pointer(SDL_MOUSEMOTION,400,0),true);
         ordered.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,400,0),true);
         for (unsigned i = 0; i < 200 && ordered.shotInFlight(); ++i) { ordered.update(); }
@@ -937,7 +1004,7 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
     raiseRound.eggSequence[1] = 3;
     raiseRound.extraSequence.fill(0);
     raiseRound.extraSequence[0] = 5;
-    StompedBoardPreview raisedWarning(renderer.get(),7,resources,std::move(raiseLevels),1,24690);
+    auto raisedWarning = settledBoard(renderer.get(),7,resources,std::move(raiseLevels),1,24690);
     raisedWarning.handleEvent(pointer(SDL_MOUSEMOTION,400,0),true);
     raisedWarning.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,400,0),true);
     for (unsigned i = 0; i < 200 && raisedWarning.shotInFlight(); ++i) { raisedWarning.update(); }
@@ -962,7 +1029,7 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
     pressureRound.eggSequence[0] = 1;
     pressureRound.eggSequence[1] = 2;
     pressureRound.eggSequence[2] = 3;
-    StompedBoardPreview pressureBoard(renderer.get(),7,resources,pressureLevels,1,24690);
+    auto pressureBoard = settledBoard(renderer.get(),7,resources,pressureLevels,1,24690);
     pressureBoard.handleEvent(pointer(SDL_MOUSEMOTION,400,0),true);
     for (unsigned shot = 0; shot < 3; ++shot) {
         const int before = pressureBoard.pressure().remaining();
@@ -986,7 +1053,7 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
     rescueGrid.cells[409] = rescueGrid.cells[410] = 1;
     rescueGrid.originY = 39;
     rescueGrid.lastRow = 10;
-    StompedBoardPreview rescue(renderer.get(),7,resources,rescueLevels,1,24690);
+    auto rescue = settledBoard(renderer.get(),7,resources,rescueLevels,1,24690);
     const auto calmSteggy = resources.load("images/steggy");
     const auto scaredSteggy = resources.load("images/steggyterror");
     const auto expectSteggy = [&](const StompedBoardPreview& board, bool scared) {
@@ -1028,7 +1095,7 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
     expect(SDL_SaveBMP(surface.get(),(parent / "stomped-steggy-rescued.bmp").u8string().c_str()) == 0,SDL_GetError());
 
     // With no rescue, the 326th unsafe tick begins crushing and ultimately fades Game Over.
-    StompedBoardPreview lost(renderer.get(),7,resources,std::move(rescueLevels),1,24690);
+    auto lost = settledBoard(renderer.get(),7,resources,std::move(rescueLevels),1,24690);
     for (unsigned i = 0; i < 325; ++i) { lost.update(); }
     expect(!lost.pressure().lost() && lost.pressure().dangerTicks() == 325,"SDL loss deadline fired too early");
     lost.update();
@@ -1053,7 +1120,7 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
     arrivalRound.eggSequence[0] = 4;
     arrivalRound.extraSequence[0] = 0;
     const unsigned geometryTicks = unsigned(arrivalRound.targetWidth-arrivalLevels.rounds[0].targetWidth);
-    StompedBoardPreview arrivalBoard(renderer.get(),7,resources,std::move(arrivalLevels),1,24690);
+    auto arrivalBoard = settledBoard(renderer.get(),7,resources,std::move(arrivalLevels),1,24690);
     arrivalBoard.handleEvent(pointer(SDL_MOUSEMOTION,151,0),true);
     arrivalBoard.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,151,0),true);
     for (unsigned i = 0; i < 200 && arrivalBoard.shotInFlight(); ++i) { arrivalBoard.update(); }
