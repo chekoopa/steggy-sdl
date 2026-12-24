@@ -32,6 +32,12 @@ StompedBoardPreview::StompedBoardPreview(SDL_Renderer* renderer, Uint32 windowId
       babySheet_(renderer, resources.load("images/babysheet")),
       rubberBand_(renderer, resources.load("images/rubberband")), handSheet_(renderer, resources.load("images/handsheet")), steggy_(renderer, resources.load("images/steggy")),
       steggyTerror_(renderer, resources.load("images/steggyterror")), alert_(renderer, resources.load("images/alert")),
+      eggPiles_(renderer, resources.load("images/eggpilesheet")), rope_(renderer, resources.load("images/rope")),
+      ceiling_(renderer, resources.load("images/ceiling")), foot_(renderer, resources.load("images/foot")),
+      tankSheet_(renderer, resources.load("images/tanksheet")), tankEyes_(renderer, resources.load("images/tankeyesheet")),
+      tankMouth_(renderer, resources.load("images/tankmouthsheet")), tankTerror_(renderer, resources.load("images/tankterror")),
+      tankSweat_(renderer, resources.load("images/tanksweat")), textBalloons_(renderer, resources.load("images/textballoons")),
+      textWords_(renderer, resources.load("images/textwords")),
       popupFont_(BitmapFont::load(resources,"data/AnnounceFont.txt")), popupText_(renderer,popupFont_),
       newGame_(0, *this, buttons_, {0,0,102,52}, {103,0,102,52}),
       pauseButton_(3, *this, pauseButtons_, {0,0,25,24}, {25,0,25,24}),
@@ -50,6 +56,12 @@ StompedBoardPreview::StompedBoardPreview(SDL_Renderer* renderer, Uint32 windowId
         throw std::runtime_error("Unsupported Stomped snapshot geometry or egg atlas");
     }
     validateRound(round());
+    if (eggPiles_.bounds().w != 434 || eggPiles_.bounds().h != 95 || rope_.bounds().w != 26 || rope_.bounds().h != 8 ||
+        ceiling_.bounds().w != 49 || ceiling_.bounds().h != 22 || foot_.bounds().w != 291 || foot_.bounds().h != 480 ||
+        tankSheet_.bounds().w != 324 || tankSheet_.bounds().h != 122 || tankEyes_.bounds().w != 56 || tankEyes_.bounds().h != 13 ||
+        tankMouth_.bounds().w != 68 || tankMouth_.bounds().h != 19 || tankTerror_.bounds().w != 108 || tankTerror_.bounds().h != 122 ||
+        tankSweat_.bounds().w != 19 || tankSweat_.bounds().h != 34 || textBalloons_.bounds().w != 360 || textBalloons_.bounds().h != 71 ||
+        textWords_.bounds().w != 498 || textWords_.bounds().h != 32) { throw std::runtime_error("Unsupported Stomped scenery atlas"); }
     const auto properties = Properties::parse(resources.readText("properties/default.xml"));
     roundCaptionTemplate_ = properties.string("ROUND_D");
     pausedCaption_ = properties.string("PAUSED");
@@ -79,7 +91,7 @@ void StompedBoardPreview::handleEvent(const SDL_Event& event, bool focused)
         return;
     }
     if (!returnRequested_) { host_.handleEvent(event); }
-    if (!focused || returnRequested_ || paused_ || progress_.clearing() || chargeSwap_.active() || pressure_.lost()) { return; }
+    if (!focused || returnRequested_ || paused_ || pressure_.lost()) { return; }
     if (event.type == SDL_MOUSEMOTION && event.motion.windowID == windowId_ &&
         event.motion.x >= 150 && event.motion.x < 640 && event.motion.y >= 0 && event.motion.y < 480) {
         angle_ = EggFlight::aimAngle(250 + horizontalOffset(),event.motion.x-150,event.motion.y);
@@ -88,7 +100,7 @@ void StompedBoardPreview::handleEvent(const SDL_Event& event, bool focused)
         mouseY_ = event.motion.y;
         positionLoaded();
     }
-    if (arrival_.inputBlocked()) { return; }
+    if (progress_.clearing() || chargeSwap_.active() || arrival_.inputBlocked()) { return; }
     if (event.type == SDL_MOUSEBUTTONDOWN && event.button.windowID == windowId_ &&
         event.button.button == SDL_BUTTON_LEFT && event.button.x >= 150 && event.button.x < 640 &&
         event.button.y >= 0 && event.button.y < 480 && loaded_) {
@@ -189,6 +201,10 @@ void StompedBoardPreview::updateFeeder()
         loadedSpark_ = egg->spark;
     }
 }
+void StompedBoardPreview::updateTank()
+{
+    tank_.update([&] { return random_.nextVisual(); });
+}
 
 void StompedBoardPreview::positionLoaded()
 {
@@ -230,6 +246,7 @@ void StompedBoardPreview::update()
     if (progress_.clearing()) {
         aimGuide_.update((bonuses_.mask()&1) != 0);
         updateFeeder();
+        updateTank();
         pressure_.updateMeter();
         const auto previousTicks = progress_.settlementTicks();
         const bool ready = !transitionFailed_ && progress_.updateClear(grid_);
@@ -250,6 +267,7 @@ void StompedBoardPreview::update()
     if (arrival_.active()) {
         aimGuide_.update((bonuses_.mask()&1) != 0);
         updateFeeder();
+        updateTank();
         pressure_.beginArrivalTick(grid_,boardWidth());
         // 0x411740 calls the scene/projectile update before geometry/reload
         // and descent. Title hold does not suspend an already accepted shot.
@@ -269,6 +287,7 @@ void StompedBoardPreview::update()
     }
     aimGuide_.update((bonuses_.mask()&1) != 0);
     updateFeeder();
+    updateTank();
     pressure_.beginTick(grid_,boardWidth(),bonuses_.mask());
     // 0x406AA0 counts the grid before its projectile list updates; 0x411740 then
     // tests that cached count. A match from this tick is observed on the next tick.
@@ -303,6 +322,7 @@ void StompedBoardPreview::updateFlights()
             std::cerr << "Stomped shot stopped outside supported flight geometry\n";
         } else {
             if (flight.egg.type() == 0) {
+                tank_.react(100,pressure_.dangerTicks() != 0,[&] { return random_.nextVisual(); });
                 resolution_ = resolveBombBlast(grid_,flight.egg.landing());
                 scoring_.resolveBomb(resolution_,bonuses_.mask());
             } else {
@@ -311,6 +331,9 @@ void StompedBoardPreview::updateFlights()
             }
             addScorePopups(true);
             addDestructionEffects(flight.egg.type() == 0 ? std::optional<EggCellPosition>(flight.egg.landing()) : std::nullopt);
+            if (flight.egg.type() && !resolution_.matched.empty()) {
+                tank_.react(unsigned(resolution_.matched.size()),pressure_.dangerTicks() != 0,[&] { return random_.nextVisual(); });
+            }
             for (const auto& egg : resolution_.matched) { bonuses_.collect(egg,grid_,boardWidth()); }
             for (const auto& egg : resolution_.detached) { falling_.emplace_back(egg,grid_,boardWidth()); }
             pressure_.completedShot(grid_);
@@ -429,6 +452,21 @@ void StompedBoardPreview::draw()
                 }
             }
         }
+        // 0x417760: the foot stretches to the current field width; the ceiling
+        // is tiled at the moving top of the grid when its serialized flag is set.
+        if (grid.originY > 0) {
+            const int edge = int(double(grid.originY)-16.0);
+            const bool hasCeiling = grid.serializedTail[28] != 0;
+            const int footBottom = edge-(hasCeiling ? 20 : 0);
+            if (footBottom >= 0) {
+                field.drawImageStretched(foot_.texture(),foot_.bounds(),250-boardWidth()/2,footBottom-480,boardWidth(),480);
+            }
+            if (hasCeiling) {
+                for (int x = 250-boardWidth()/2; x < 250+boardWidth()/2; x += 49) { ceiling_.draw(field,x,edge-22); }
+            }
+        }
+        // Game+116 is the warning line (352), not the grid's Y.
+        for (int x = 250-boardWidth()/2; x < 250+boardWidth()/2; x += 26) { rope_.draw(field,x,385); }
         // 0x4044A0: aiming polygons and AimX precede falling eggs and the sling.
         if (!progress_.clearing() && !chargeSwap_.active() && !pressure_.lost()) {
             auto polygon = AimGuide::shortArrow(250+horizontalOffset(),angle_,mouseX_,mouseY_);
@@ -557,6 +595,26 @@ void StompedBoardPreview::draw()
         if (pressure_.dangerTicks() && feeder_.alertVisible() && !pressure_.lost()) {
             alert_.draw(field,slingCenter-99,int(float(feeder_.bodyOffset()+360.0)));
         }
+        // Tank (0x438690), then the four foreground egg-pile frames (0x40FFC0).
+        const int tankY = Tank::centerY(grid.originY);
+        if (pressure_.dangerTicks()) {
+            tankTerror_.draw(field,slingCenter+66,tankY-61);
+            if (feeder_.alertVisible()) { tankSweat_.draw(field,slingCenter+91,tankY-77); }
+        } else {
+            const int pose = int(tank_.pose());
+            field.DrawImage(tankSheet_.texture(),{pose*108,0,108,122},slingCenter+66,tankY-61);
+            if (tank_.pose() == Tank::Pose::Idle) {
+                field.DrawImage(tankEyes_.texture(),{int(tank_.eyes())*14,0,14,13},slingCenter+92,tankY-21);
+            } else if (tank_.pose() == Tank::Pose::Speaking) {
+                field.DrawImage(tankMouth_.texture(),{int(tank_.mouth())*17,0,17,19},slingCenter+83,tankY-12);
+                field.DrawImage(textBalloons_.texture(),{120,0,120,71},slingCenter+120,tankY-75);
+                field.DrawImage(textWords_.texture(),{int(tank_.wordFrame())*83,0,83,32},slingCenter+138,tankY-62);
+            }
+        }
+        field.DrawImage(eggPiles_.texture(),{217,0,217,95},slingCenter-272,389);
+        field.DrawImage(eggPiles_.texture(),{217,0,217,95},slingCenter-422,389);
+        field.DrawImage(eggPiles_.texture(),{0,0,217,95},slingCenter+80,400);
+        field.DrawImage(eggPiles_.texture(),{0,0,217,95},slingCenter+230,400);
         overlap_.draw(field, 0, 0);
         for (const auto& icon : bonuses_.collections()) {
             field.DrawImage(bonusViews_.texture(),{int(icon.type-1)*33,0,33,34},int(icon.x)-16,int(icon.y)-17);

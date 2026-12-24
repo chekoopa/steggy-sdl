@@ -8,6 +8,7 @@
 #include "aim_guide.h"
 #include "egg_queue.h"
 #include "egg_feeder.h"
+#include "tank.h"
 #include "stomped_progress.h"
 #include "round_arrival.h"
 #include "timed_bonuses.h"
@@ -43,6 +44,7 @@ public:
     bool shotInFlight() const { return !flights_.empty(); }
     std::size_t flyingEggs() const { return flights_.size(); }
     const EggFeeder& feeder() const { return feeder_; }
+    const Tank& tank() const { return tank_; }
     bool hasLoadedEgg() const { return loaded_.has_value(); } // Type 0 is a loaded bomb, too.
     unsigned loadedType() const { return loaded_ ? loaded_->type() : 0; }
     unsigned loadedBonus() const { return loaded_ ? loaded_->bonus() : 0; }
@@ -62,6 +64,7 @@ private:
     void loadNextEgg();
     std::optional<QueuedEgg> nextQueuedEgg();
     void updateFeeder();
+    void updateTank();
     void updateFlights();
     void positionLoaded();
     void advanceRound();
@@ -84,6 +87,7 @@ private:
     UiImage bonusEggs_, bonusViews_, aimX_, pauseButtons_;
     UiImage gameOver_, mamaMeter_, mamaPortrait_;
     UiImage booms_, yolkSheet_, eggWhite_, wowStars_, babySheet_, rubberBand_, handSheet_, steggy_, steggyTerror_, alert_;
+    UiImage eggPiles_, rope_, ceiling_, foot_, tankSheet_, tankEyes_, tankMouth_, tankTerror_, tankSweat_, textBalloons_, textWords_;
     std::vector<UiImage> shellAtlases_;
     BitmapFont popupFont_;
     TextRenderer popupText_;
@@ -99,6 +103,7 @@ private:
     std::uint64_t nextFlightId_ = 0;
     std::optional<std::uint64_t> bandFlight_;
     EggFeeder feeder_;
+    Tank tank_;
     EggResolution resolution_;
     std::vector<FallingEgg> falling_;
     std::vector<EggExplosion> explosions_;

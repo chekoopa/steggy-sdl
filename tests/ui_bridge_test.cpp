@@ -457,6 +457,7 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
     title.handleEvent(pointer(SDL_MOUSEBUTTONUP,60,170),true);
     const auto pausedGrid = title.board()->grid();
     const auto pausedBody = title.board()->feeder().bodyOffset();
+    const auto pausedTankClock = title.board()->tank().idleTicks();
     for (unsigned i = 0; i < 500; ++i) { title.update(); }
     title.handleEvent(pointer(SDL_MOUSEMOTION,639,400),true);
     title.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,400,0),true);
@@ -466,7 +467,8 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
     title.handleEvent(key(SDLK_p),false);
     expect(title.showingBoard() && title.paused() && !title.board()->shotInFlight() &&
         title.board()->grid().cells == pausedGrid.cells && title.board()->grid().originY == pausedGrid.originY &&
-        title.board()->feeder().bodyOffset() == pausedBody,"Paused board advanced, accepted a shot/invalid key or retained a stale button capture");
+        title.board()->feeder().bodyOffset() == pausedBody && title.board()->tank().idleTicks() == pausedTankClock,
+        "Paused board advanced, accepted a shot/invalid key or retained a stale button capture");
     capture("stomped-paused.bmp");
     const auto pauseFont = BitmapFont::load(resources,"data/AnnounceFont.txt");
     const auto pauseLayout = pauseFont.layout("Paused");
@@ -619,6 +621,7 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
         easy.lastResolution().matched.size() == 3 && easy.lastResolution().detached.empty(),
         "Original Easy shot did not remove the bottom red triple and advance the serialized queue");
     expect(easy.score() == 10,"Original straight Easy triple did not score ten points");
+    expect(easy.tank().pose() == Tank::Pose::Blink,"Ordinary triple did not trigger Tank's short reaction");
     expect(easy.scorePopups().size() == 1 && easy.scorePopups()[0].text == "+10" && easy.scorePopups()[0].remaining == 149,
         "Original triple did not create its first-tick score popup");
     expect(easy.shellFragments() == 12 && easy.explosions() == 0,"Ordinary triple did not create exactly four shell pieces per egg");
@@ -739,6 +742,8 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
         cleared.lastResolution().matched.size() == 3 && cleared.lastResolution().detached.size() == 8,
         "Original Easy bank shot did not clear the round");
     expect(cleared.score() == 120,"Easy bank shot did not award 120 points for three matches and eight detached eggs");
+    cleared.handleEvent(pointer(SDL_MOUSEMOTION,400,0),true);
+    expect(cleared.slingshotMotion().handFrame() == 4,"Cleared discarded cursor movement and retained the previous diagonal aim");
     const auto clearYAtPause = cleared.grid().originY;
     cleared.handleEvent(key(SDLK_ESCAPE),true);
     for (unsigned i = 0; i < 700; ++i) { cleared.update(); }
@@ -791,11 +796,17 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
     expect(cleared.changingCharge() && cleared.loadedBonus() == 0 && cleared.grid().originY == swapYAtPause,
         "Pause advanced the incoming field or replaced its charge before resuming");
     cleared.handleEvent(key(SDLK_SPACE),true);
+    cleared.handleEvent(pointer(SDL_MOUSEMOTION,639,190),true);
+    const auto changingHand = cleared.slingshotMotion().handFrame();
+    expect(changingHand <= 2,"Charge replacement discarded cursor movement");
+    cleared.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,639,190),true);
+    expect(!cleared.shotInFlight(),"Allowing aim during replacement also allowed a premature shot");
     cleared.update();
     expect(cleared.loadedBonus() == 1 && cleared.changingCharge(),"New charge did not replace the old one at tick 56");
     cleared.draw();
     expect(SDL_SaveBMP(surface.get(),(parent / "stomped-round-arrival-middle.bmp").u8string().c_str()) == 0,SDL_GetError());
     settleRound(cleared);
+    expect(cleared.slingshotMotion().handFrame() == changingHand,"New charge required a fresh mouse event to recover its aim");
     expect(cleared.loadedType() == 4 && cleared.loadedBonus() == 1,"Settled Zig Zag lost its first bonus charge");
     expect(cleared.score() == 620,"Round transition changed the accumulated score");
     cleared.draw();
@@ -1000,6 +1011,8 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
         "Bomb collected its own bonus or the falling egg's bonus instead of only the destroyed egg's pickup");
     expect(bombBoard.explosions() == 4 && bombBoard.shellFragments() == 12,
         "Bomb did not create its central explosion, three cell explosions and twelve shell fragments");
+    expect(bombBoard.tank().pose() == Tank::Pose::Speaking && bombBoard.tank().wordFrame() == 3,
+        "Bomb did not trigger Tank's forced speech sequence");
     expect(bombBoard.debris().yolks.size() == 3 && bombBoard.debris().whites.size() >= 6 && bombBoard.debris().whites.size() <= 33,
         "Bomb did not create yolks/splashes for its three destroyed cells");
     bombBoard.draw();
