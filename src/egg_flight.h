@@ -2,6 +2,14 @@
 
 #include "stomped_levels.h"
 #include <optional>
+#include <vector>
+
+struct AimPoint { float x, y; };
+struct EggAimTrace {
+    std::vector<AimPoint> points; // Paired line endpoints around each reflection.
+    std::optional<EggCellPosition> landing;
+    float endY = 432;
+};
 
 // Egg/bomb flight and impact mapping, before match/bonus callbacks.
 // Coordinates are local to the 490x480 game field. One update is 10 ms.
@@ -21,6 +29,7 @@ public:
     unsigned bonus() const { return bonus_; }
     EggCellPosition landing() const { return landing_; }
     std::optional<EggCellPosition> predictLanding(const StompedGrid& grid, int boardWidth) const;
+    EggAimTrace traceAim(const StompedGrid& grid, int boardWidth, int centerX, int cutoffY) const;
 private:
     void advance(StompedGrid& grid, int boardWidth, bool preview);
     void attach(StompedGrid& grid, int boardWidth);

@@ -4,6 +4,7 @@
 #include <utility>
 #include <limits>
 #include <algorithm>
+#include <cmath>
 
 SdlUiGraphics::SdlUiGraphics(SDL_Renderer* renderer, int x, int y)
     : renderer_(renderer), x_(x), y_(y), hadClip_(SDL_RenderIsClipEnabled(renderer) == SDL_TRUE)
@@ -96,6 +97,42 @@ void SdlUiGraphics::FillRect(int x, int y, int width, int height)
         SDL_SetRenderDrawBlendMode(renderer_, SDL_BLENDMODE_BLEND) != 0 ||
         SDL_RenderFillRect(renderer_, &rectangle) != 0) {
         throw std::runtime_error(std::string("UI FillRect: ") + SDL_GetError());
+    }
+}
+void SdlUiGraphics::fillPolygon(const std::vector<SDL_Point>& points, SDL_Color color)
+{
+    if (points.size() < 3) { return; }
+    int width = 0, height = 0;
+    if (SDL_GetRendererOutputSize(renderer_,&width,&height) != 0) { throw std::runtime_error(SDL_GetError()); }
+    int logicalWidth = 0, logicalHeight = 0;
+    SDL_RenderGetLogicalSize(renderer_,&logicalWidth,&logicalHeight);
+    if (logicalWidth && logicalHeight) { width = logicalWidth; height = logicalHeight; }
+    SDL_Rect clip{0,0,width,height};
+    if (SDL_RenderIsClipEnabled(renderer_)) {
+        SDL_Rect current{}; SDL_RenderGetClipRect(renderer_,&current);
+        SDL_IntersectRect(&clip,&current,&clip);
+    }
+    if (SDL_SetRenderDrawColor(renderer_,color.r,color.g,color.b,color.a) != 0 ||
+        SDL_SetRenderDrawBlendMode(renderer_,SDL_BLENDMODE_BLEND) != 0) { throw std::runtime_error(SDL_GetError()); }
+    // Even/odd scan conversion handles concave and reflected outlines without
+    // overlapping alpha at the internal edges of a triangulated strip.
+    std::vector<double> crossings;
+    crossings.reserve(points.size());
+    for (int y = clip.y; y < clip.y+clip.h; ++y) {
+        crossings.clear();
+        const double scan = y+0.5-y_;
+        for (std::size_t i = 0, j = points.size()-1; i < points.size(); j = i++) {
+            const auto a = points[j], b = points[i];
+            if ((a.y <= scan && b.y > scan) || (b.y <= scan && a.y > scan)) {
+                crossings.push_back(a.x+(scan-a.y)*(double(b.x)-a.x)/(double(b.y)-a.y)+x_);
+            }
+        }
+        std::sort(crossings.begin(),crossings.end());
+        for (std::size_t i = 0; i+1 < crossings.size(); i += 2) {
+            const int left = int(std::ceil(std::max(double(clip.x),crossings[i])-0.5));
+            const int right = int(std::ceil(std::min(double(clip.x+clip.w),crossings[i+1])-0.5))-1;
+            if (right >= left && SDL_RenderDrawLine(renderer_,left,y,right,y) != 0) { throw std::runtime_error(SDL_GetError()); }
+        }
     }
 }
 

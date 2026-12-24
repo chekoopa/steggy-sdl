@@ -98,6 +98,30 @@ std::optional<EggCellPosition> EggFlight::predictLanding(const StompedGrid& grid
     if (simulated.state() == State::Attached || simulated.state() == State::Detonated) { return simulated.landing(); }
     return std::nullopt;
 }
+EggAimTrace EggFlight::traceAim(const StompedGrid& grid, int boardWidth, int centerX, int cutoffY) const
+{
+    // 0x402D90: one-pixel preview steps, two points at each change of vx,
+    // then a point 25 pixels behind the terminal position. No live grid/RNG.
+    auto simulated = *this;
+    auto copy = grid;
+    EggAimTrace trace;
+    simulated.advance(copy,boardWidth,true);
+    trace.points.push_back({float(centerX),432});
+    float previousVx = simulated.vx_;
+    while (simulated.state_ == State::Flying) {
+        simulated.advance(copy,boardWidth,true);
+        if (simulated.state_ != State::Flying || float(cutoffY) > simulated.y_) { break; }
+        if (previousVx != simulated.vx_) {
+            previousVx = simulated.vx_;
+            trace.points.push_back({float(double(simulated.vx_)*25.0+simulated.x_),float(double(simulated.y_)-double(simulated.vy_)*25.0)});
+            trace.points.push_back({simulated.x_+simulated.vx_,simulated.y_-simulated.vy_});
+        }
+    }
+    trace.endY = simulated.y_;
+    trace.points.push_back({float(double(simulated.x_)-double(simulated.vx_)*25.0),float(double(simulated.y_)-double(simulated.vy_)*25.0)});
+    if (simulated.state_ == State::Attached || simulated.state_ == State::Detonated) { trace.landing = simulated.landing_; }
+    return trace;
+}
 void EggFlight::advance(StompedGrid& grid, int boardWidth, bool preview)
 {
     if (state_ != State::Flying) { return; }

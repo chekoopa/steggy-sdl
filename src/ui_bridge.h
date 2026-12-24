@@ -2,6 +2,7 @@
 
 #include "UiWidgets.h"
 #include "text_renderer.h"
+#include <vector>
 
 class SdlUiFont : public Sexy::Font {
 public:
@@ -28,6 +29,7 @@ public:
     void FillRect(int x, int y, int width, int height) override;
     void DrawImage(SDL_Texture* texture, const SDL_Rect& source, int x, int y) override;
     void drawImageStretched(SDL_Texture* texture, const SDL_Rect& source, int x, int y, int width, int height);
+    void fillPolygon(const std::vector<SDL_Point>& points, SDL_Color color);
     void ClipRect(int x, int y, int width, int height) override;
 private:
     SDL_Renderer* renderer_;

@@ -214,6 +214,17 @@ void testDrawing(const std::filesystem::path& fixtures, const std::filesystem::p
         pixels.data(), 20 * sizeof(std::uint32_t)) == 0, SDL_GetError());
     expect(pixels[3 * 20 + 3] == 0xffffffffu && pixels[5 * 20 + 5] == 0xff000000u,
         "Local widget clip rectangle differs");
+    SDL_SetRenderDrawColor(renderer.get(),0,0,0,255); SDL_RenderClear(renderer.get());
+    {
+        SdlUiGraphics polygon(renderer.get(),2,3);
+        polygon.ClipRect(0,0,12,12);
+        // A concave outline: the upper-right notch must remain unpainted.
+        polygon.fillPolygon({{-5,-5},{10,-5},{10,4},{4,4},{4,10},{-5,10}},{255,0,0,120});
+    }
+    expect(SDL_RenderReadPixels(renderer.get(),nullptr,SDL_PIXELFORMAT_ARGB8888,
+        pixels.data(),20*sizeof(std::uint32_t)) == 0,SDL_GetError());
+    expect((pixels[5*20+5]&0xffffff) == 0x780000 && (pixels[10*20+10]&0xffffff) == 0 &&
+        (pixels[2*20+5]&0xffffff) == 0,"Concave polygon alpha, local translation or clipping differs");
     SdlUiFont legacy(renderer.get(), BitmapFont::load(resources, "font.txt"), -1);
     expect(legacy.StringWidth("AA") == 2, "Legacy glyph advance adjustment differs");
     SDL_SetRenderDrawColor(renderer.get(), 0,0,0,255);
@@ -697,14 +708,32 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
     const auto hint = cleared.aimHint();
     expect(cleared.bonuses().active() && hint && cleared.loadedType() == 3,
         "Collected lightbulb did not enable the next egg's landing marker");
+    expect(cleared.aimGuide().extension() == -1 && cleared.aimGuide().red() == 254 && cleared.aimGuide().cyan() == 1,
+        "Guide did not start its length and color transition on the first active-bonus update");
     const auto beforeHint = cleared.grid().cells;
     cleared.draw();
     expect(cleared.grid().cells == beforeHint,"Drawing the lightbulb hint changed the game grid");
+    expect(SDL_RenderFlush(renderer.get()) == 0,SDL_GetError());
     expect(SDL_SaveBMP(surface.get(),(parent / "stomped-lightbulb-hint.bmp").u8string().c_str()) == 0,SDL_GetError());
+    for (unsigned i = 1; i < 600; ++i) { cleared.update(); }
+    expect(cleared.aimGuide().extension() == -600 && !cleared.aimGuide().red() && cleared.aimGuide().cyan() == 255 &&
+        cleared.grid().cells == beforeHint,"Guide did not reach its full cyan state without changing the board");
+    cleared.draw();
+    expect(SDL_RenderFlush(renderer.get()) == 0,SDL_GetError());
+    expect(SDL_SaveBMP(surface.get(),(parent / "stomped-lightbulb-full.bmp").u8string().c_str()) == 0,SDL_GetError());
+    cleared.handleEvent(pointer(SDL_MOUSEMOTION,639,400),true);
+    expect(cleared.aimHint().has_value(),"Reflected cyan guide lost its landing marker");
+    cleared.draw();
+    expect(cleared.grid().cells == beforeHint,"Rendering a reflected strip changed the live grid");
+    expect(SDL_RenderFlush(renderer.get()) == 0,SDL_GetError());
+    expect(SDL_SaveBMP(surface.get(),(parent / "stomped-lightbulb-ricochet.bmp").u8string().c_str()) == 0,SDL_GetError());
+    cleared.handleEvent(pointer(SDL_MOUSEMOTION,400,421),true);
+    expect(!cleared.aimHint(),"Guide did not switch back to the short arrow above the separate 422 boundary");
     cleared.handleEvent(pointer(SDL_MOUSEMOTION,400,450),true);
     expect(!cleared.aimHint(),"Landing marker ignored the original pointer-Y gate");
     cleared.handleEvent(pointer(SDL_MOUSEMOTION,400,0),true);
     cleared.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,400,0),true);
+    expect(!cleared.hasLoadedEgg() && cleared.aimHint().has_value(),"Guide incorrectly waited for a loaded egg during the carrier throw");
     for (unsigned i = 0; i < 200 && cleared.shotInFlight(); ++i) { cleared.update(); }
     if (cleared.lastResolution().matched.empty()) {
         expect((cleared.grid().cell(hint->column,hint->row)&255) == 3,"Actual green shot missed the predicted cell");

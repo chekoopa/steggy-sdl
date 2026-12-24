@@ -5,6 +5,7 @@
 #include "egg_resolution.h"
 #include "egg_effects.h"
 #include "slingshot.h"
+#include "aim_guide.h"
 #include "egg_queue.h"
 #include "egg_feeder.h"
 #include "stomped_progress.h"
@@ -53,6 +54,7 @@ public:
     const EggDebris& debris() const { return debris_; }
     const std::vector<ScorePopup>& scorePopups() const { return popups_; }
     const SlingshotMotion& slingshotMotion() const { return launcher_; }
+    const AimGuide& aimGuide() const { return aimGuide_; }
     std::uint64_t score() const { return scoring_.total(); }
     const StompedPressure& pressure() const { return pressure_; }
 private:
@@ -101,8 +103,10 @@ private:
     std::vector<ScorePopup> popups_;
     TimedBonuses bonuses_;
     SlingshotMotion launcher_;
+    AimGuide aimGuide_;
     float loadedSpark_ = 0;
     int angle_ = 0;
+    int mouseX_ = 250;
     int mouseY_ = 382;
     bool returnRequested_ = false;
     bool transitionFailed_ = false;

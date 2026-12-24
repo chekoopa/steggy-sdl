@@ -57,6 +57,7 @@ StompedBoardPreview::StompedBoardPreview(SDL_Renderer* renderer, Uint32 windowId
     host_.add(newGame_);
     loadNextEgg();
     feeder_.reset(250+horizontalOffset(),nextQueuedEgg());
+    mouseX_ = 250+horizontalOffset();
     if (start == Start::Arrival) {
         arrival_.beginInitial(grid_);
         pressure_.reset(roundInterval(),grid_);
@@ -72,6 +73,7 @@ void StompedBoardPreview::handleEvent(const SDL_Event& event, bool focused)
         event.motion.x >= 150 && event.motion.x < 640 && event.motion.y >= 0 && event.motion.y < 480) {
         angle_ = EggFlight::aimAngle(250 + horizontalOffset(),event.motion.x-150,event.motion.y);
         launcher_.aim(angle_);
+        mouseX_ = event.motion.x-150;
         mouseY_ = event.motion.y;
         positionLoaded();
     }
@@ -175,8 +177,11 @@ void StompedBoardPreview::positionLoaded()
 
 std::optional<EggCellPosition> StompedBoardPreview::aimHint() const
 {
-    if (!bonuses_.active() || !loaded_ || progress_.clearing() || arrival_.active() || chargeSwap_.active() || pressure_.lost() || mouseY_ > 420) { return std::nullopt; }
-    return loaded_->predictLanding(grid_,boardWidth());
+    if (!aimGuide_.extended(mouseY_) || progress_.clearing() || arrival_.active() || chargeSwap_.active() || pressure_.lost()) { return std::nullopt; }
+    // 0x402D90 makes its own preview projectile, even during the carrier throw.
+    auto preview = EggFlight::launch(250+horizontalOffset(),angle_,1);
+    preview.placeLoaded(preview.x(),preview.y()+float(chargeSwap_.offset()));
+    return preview.traceAim(grid_,boardWidth(),250+horizontalOffset(),aimGuide_.cutoff(mouseY_)).landing;
 }
 
 void StompedBoardPreview::update()
@@ -200,6 +205,7 @@ void StompedBoardPreview::update()
     falling_.erase(std::remove_if(falling_.begin(),falling_.end(),
         [](FallingEgg& egg) { return !egg.update(); }),falling_.end());
     if (progress_.clearing()) {
+        aimGuide_.update((bonuses_.mask()&1) != 0);
         updateFeeder();
         pressure_.updateMeter();
         const auto previousTicks = progress_.settlementTicks();
@@ -219,6 +225,7 @@ void StompedBoardPreview::update()
         return;
     }
     if (arrival_.active()) {
+        aimGuide_.update((bonuses_.mask()&1) != 0);
         updateFeeder();
         pressure_.beginTick(grid_,boardWidth());
         if (arrival_.update(grid_,round().grid)) {
@@ -234,6 +241,7 @@ void StompedBoardPreview::update()
         scoring_.awardPointBonus(award.type,award.multiplierMask);
         addScorePopups(true);
     }
+    aimGuide_.update((bonuses_.mask()&1) != 0);
     updateFeeder();
     pressure_.beginTick(grid_,boardWidth(),bonuses_.mask());
     // 0x406AA0 counts the grid before its projectile list updates; 0x411740 then
@@ -390,6 +398,35 @@ void StompedBoardPreview::draw()
                 }
             }
         }
+        // 0x4044A0: aiming polygons and AimX precede falling eggs and the sling.
+        if (!progress_.clearing() && !arrival_.active() && !chargeSwap_.active() && !pressure_.lost()) {
+            auto polygon = AimGuide::shortArrow(250+horizontalOffset(),angle_,mouseX_,mouseY_);
+            std::optional<EggCellPosition> hint;
+            const bool extended = aimGuide_.extended(mouseY_);
+            if (extended) {
+                auto preview = EggFlight::launch(250+horizontalOffset(),angle_,1);
+                preview.placeLoaded(preview.x(),preview.y()+float(chargeSwap_.offset()));
+                const auto trace = preview.traceAim(grid,boardWidth(),250+horizontalOffset(),aimGuide_.cutoff(mouseY_));
+                aimGuide_.recordEnd(trace.endY,mouseY_);
+                polygon = AimGuide::reflectedStrip(trace);
+                hint = trace.landing;
+            }
+            const auto paint = [&](SdlUiGraphics& graphics) {
+                std::vector<SDL_Point> points;
+                for (const auto p : polygon) { points.push_back({p.x,p.y}); }
+                graphics.fillPolygon(points,{Uint8(aimGuide_.red()),Uint8(aimGuide_.cyan()),Uint8(aimGuide_.cyan()),120});
+                if (hint) {
+                    const int x = 250-boardWidth()/2+hint->column*33+(hint->row%2 ? 16 : 0)+16;
+                    const int y = int(double(grid.originY)+hint->row*33);
+                    aimX_.draw(graphics,x-aimX_.bounds().w/2,y-aimX_.bounds().h/2);
+                }
+            };
+            if (extended) {
+                SdlUiGraphics clipped(renderer_,150,0);
+                clipped.ClipRect(250-boardWidth()/2,0,boardWidth(),480);
+                paint(clipped);
+            } else { paint(field); }
+        }
         const auto drawSprite = [&](SdlUiGraphics& graphics, unsigned type, unsigned bonus, float x, float y, float& spark) {
             if (type == 0) { bomb_.draw(graphics,int(x)-39,int(y)-50); }
             else { graphics.DrawImage(eggs_.texture(),{int(type-1)*35,0,35,39},int(x)-17,int(y)-19); }
@@ -463,11 +500,6 @@ void StompedBoardPreview::draw()
         for (const auto& white : debris_.whites) { eggWhite_.draw(field,int(white.x)-5,int(white.y)-5); }
         for (const auto& shell : shells_) {
             field.DrawImage(shellAtlases_[shell.quadrant].texture(),{int(shell.type-1)*35,0,35,39},int(shell.x)-17,int(shell.y)-19);
-        }
-        if (const auto hint = aimHint()) {
-            const int x = 250-boardWidth()/2+hint->column*33+(hint->row%2 ? 16 : 0)+16;
-            const int y = int(double(grid.originY)+hint->row*33);
-            aimX_.draw(field,x-aimX_.bounds().w/2,y-aimX_.bounds().h/2);
         }
         // Stomped Draw 0x40FFC0, after the base grid drawing.
         leftWall_.draw(field, 250 - boardWidth() / 2 - 56, 0);
