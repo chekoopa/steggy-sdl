@@ -79,6 +79,13 @@ EggFlight EggFlight::launch(int centerX, int angle, unsigned type, unsigned bonu
     return result;
 }
 
+void EggFlight::placeLoaded(float x, float y)
+{
+    if (ticks_ || state_ != State::Flying || !std::isfinite(x) || !std::isfinite(y) || std::abs(x) > 10000 || std::abs(y) > 10000) {
+        throw std::invalid_argument("Unsupported loaded egg position");
+    }
+    x_ = x; y_ = y;
+}
 void EggFlight::update(StompedGrid& grid, int boardWidth)
 {
     advance(grid,boardWidth,false);

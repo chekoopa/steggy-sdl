@@ -27,7 +27,7 @@ StompedBoardPreview::StompedBoardPreview(SDL_Renderer* renderer, Uint32 windowId
       yolkSheet_(renderer, resources.load("images/yolksheet")), eggWhite_(renderer, resources.load("images/eggwhite")),
       wowStars_(renderer, resources.load("images/wowstarsheet")),
       babySheet_(renderer, resources.load("images/babysheet")),
-      rubberBand_(renderer, resources.load("images/rubberband")), handSheet_(renderer, resources.load("images/handsheet")),
+      rubberBand_(renderer, resources.load("images/rubberband")), handSheet_(renderer, resources.load("images/handsheet")), steggy_(renderer, resources.load("images/steggy")),
       popupFont_(BitmapFont::load(resources,"data/AnnounceFont.txt")), popupText_(renderer,popupFont_),
       newGame_(0, *this, buttons_, {0,0,102,52}, {103,0,102,52}),
       host_(windowId)
@@ -40,7 +40,7 @@ StompedBoardPreview::StompedBoardPreview(SDL_Renderer* renderer, Uint32 windowId
         booms_.bounds().w != 704 || booms_.bounds().h != 246 || yolkSheet_.bounds().w != 74 || yolkSheet_.bounds().h != 60 ||
         eggWhite_.bounds().w != 10 || eggWhite_.bounds().h != 10 || wowStars_.bounds().w != 60 || wowStars_.bounds().h != 11 ||
         babySheet_.bounds().w != 192 || babySheet_.bounds().h != 64 || rubberBand_.bounds().w != 1 ||
-        rubberBand_.bounds().h != 12 || handSheet_.bounds().w != 729 || handSheet_.bounds().h != 118) {
+        rubberBand_.bounds().h != 12 || handSheet_.bounds().w != 729 || handSheet_.bounds().h != 118 || steggy_.bounds().w != 99 || steggy_.bounds().h != 114) {
         throw std::runtime_error("Unsupported Stomped snapshot geometry or egg atlas");
     }
     validateRound(round());
@@ -51,6 +51,7 @@ StompedBoardPreview::StompedBoardPreview(SDL_Renderer* renderer, Uint32 windowId
     newGame_.Resize(24, 148, 104, 54);
     host_.add(newGame_);
     loadNextEgg();
+    feeder_.reset(250+round().horizontalOffset,nextQueuedEgg());
 }
 
 void StompedBoardPreview::handleEvent(const SDL_Event& event, bool focused)
@@ -67,11 +68,13 @@ void StompedBoardPreview::handleEvent(const SDL_Event& event, bool focused)
     }
     if (event.type == SDL_MOUSEBUTTONDOWN && event.button.windowID == windowId_ &&
         event.button.button == SDL_BUTTON_LEFT && event.button.x >= 150 && event.button.x < 640 &&
-        event.button.y >= 0 && event.button.y < 480 && loaded_ && !flight_) {
-        flight_ = loaded_;
+        event.button.y >= 0 && event.button.y < 480 && loaded_) {
+        const auto id = nextFlightId_++;
+        flights_.push_back({*loaded_,0,id});
+        bandFlight_ = id;
+        feeder_.shoot();
         launcher_.hand(SlingshotMotion::EggPosition{loaded_->x(),loaded_->y()});
         launcher_.fire(loaded_->velocityX(),loaded_->velocityY());
-        flightSpark_ = 0;
         queue_.fired(loaded_->type());
         progress_.fired();
         loaded_.reset();
@@ -106,6 +109,10 @@ void StompedBoardPreview::advanceRound()
     } else {
         std::cerr << "Stomped next round requires unsupported egg type " << egg.type << " or bonus " << egg.bonus << '\n';
     }
+    const auto held = nextQueue.next(nextGrid,nextRandom);
+    std::optional<QueuedEgg> nextHeld;
+    if (held.type <= 19 && TimedBonuses::supports(held.bonus)) { nextHeld = held; }
+    else { std::cerr << "Stomped next held egg requires an unsupported type or bonus\n"; }
     progress_ = std::move(nextProgress);
     pressure_ = std::move(nextPressure);
     scoring_.startRound();
@@ -113,8 +120,10 @@ void StompedBoardPreview::advanceRound()
     queue_ = std::move(nextQueue);
     random_ = std::move(nextRandom);
     loaded_ = std::move(nextLoaded);
-    loadedSpark_ = flightSpark_ = 0;
-    flight_.reset();
+    loadedSpark_ = 0;
+    flights_.clear();
+    bandFlight_.reset();
+    feeder_.reset(250+next.horizontalOffset,nextHeld);
     launcher_ = SlingshotMotion{};
     launcher_.aim(angle_);
     resolution_ = {};
@@ -123,16 +132,32 @@ void StompedBoardPreview::advanceRound()
         << ", " << round().title << ", cycle " << progress_.cycles() << '\n';
 }
 
-void StompedBoardPreview::loadNextEgg()
+std::optional<QueuedEgg> StompedBoardPreview::nextQueuedEgg()
 {
     const auto egg = queue_.next(grid_,random_);
     if (egg.type > 19 || !TimedBonuses::supports(egg.bonus)) {
-        std::cerr << "Stomped shot preview stopped at queue position " << queue_.position()
+        std::cerr << "Stomped queue stopped at position " << queue_.position()
             << ": unsupported egg type " << egg.type << " or bonus " << egg.bonus << '\n';
-        return;
+        return std::nullopt;
     }
-    loaded_ = EggFlight::launch(250 + round().horizontalOffset,angle_,egg.type,egg.bonus);
+    return egg;
+}
+void StompedBoardPreview::loadNextEgg()
+{
+    const auto egg = nextQueuedEgg();
+    if (egg) { loaded_ = EggFlight::launch(250+round().horizontalOffset,angle_,egg->type,egg->bonus); }
     loadedSpark_ = 0;
+}
+void StompedBoardPreview::updateFeeder()
+{
+    const auto egg = feeder_.update(250+round().horizontalOffset,
+        pressure_.phase() == StompedPressure::Phase::GameOver,[&] { return nextQueuedEgg(); });
+    if (egg && !loaded_ && !progress_.clearing() && !pressure_.lost()) {
+        // 0x4011F0 transfers ownership. The sling recomputes its aimed position next update.
+        loaded_ = EggFlight::launch(250+round().horizontalOffset,angle_,egg->egg.type,egg->egg.bonus);
+        loaded_->placeLoaded(egg->x,egg->y);
+        loadedSpark_ = egg->spark;
+    }
 }
 
 std::optional<EggCellPosition> StompedBoardPreview::aimHint() const
@@ -146,6 +171,7 @@ void StompedBoardPreview::update()
     host_.update();
     if (returnRequested_) { return; }
     launcher_.update();
+    if (loaded_) { loaded_ = EggFlight::launch(250+round().horizontalOffset,angle_,loaded_->type(),loaded_->bonus()); }
     debris_.update();
     popups_.erase(std::remove_if(popups_.begin(),popups_.end(),[](ScorePopup& popup) { return !popup.update(); }),popups_.end());
     explosions_.erase(std::remove_if(explosions_.begin(),explosions_.end(),
@@ -155,6 +181,7 @@ void StompedBoardPreview::update()
     falling_.erase(std::remove_if(falling_.begin(),falling_.end(),
         [](FallingEgg& egg) { return !egg.update(); }),falling_.end());
     if (progress_.clearing()) {
+        updateFeeder();
         pressure_.updateMeter();
         const auto previousTicks = progress_.settlementTicks();
         const bool ready = !transitionFailed_ && progress_.updateClear(grid_);
@@ -177,6 +204,7 @@ void StompedBoardPreview::update()
         scoring_.awardPointBonus(award.type,award.multiplierMask);
         addScorePopups(true);
     }
+    updateFeeder();
     pressure_.beginTick(grid_,round().targetWidth,bonuses_.mask());
     // 0x406AA0 counts the grid before its projectile list updates; 0x411740 then
     // tests that cached count. A match from this tick is observed on the next tick.
@@ -186,45 +214,39 @@ void StompedBoardPreview::update()
         scoring_.beginClear();
         bonuses_.clearEffects();
         loaded_.reset();
-        flight_.reset();
+        flights_.clear();
+        bandFlight_.reset();
         launcher_.endFlight();
         bonuses_.updateScene();
         return;
     }
-    bool reload = false;
-    if (flight_) { flight_->update(grid_,round().targetWidth); }
-    if (flight_ && flight_->state() != EggFlight::State::Flying) {
-        if (flight_->state() == EggFlight::State::Stopped) {
+    for (std::size_t i = 0; i < flights_.size();) {
+        auto& flight = flights_[i];
+        flight.egg.update(grid_,round().targetWidth);
+        if (flight.egg.state() == EggFlight::State::Flying) { ++i; continue; }
+        if (flight.egg.state() == EggFlight::State::Stopped) {
             std::cerr << "Stomped shot stopped outside supported flight geometry\n";
-            flight_.reset();
-            launcher_.endFlight();
-            pressure_.applyRaise(grid_,bonuses_.mask());
-            pressure_.finishTick(grid_);
-            bonuses_.updateScene();
-            return;
-        }
-        if (flight_->type() == 0) {
-            resolution_ = resolveBombBlast(grid_,flight_->landing());
-            scoring_.resolveBomb(resolution_,bonuses_.mask());
         } else {
-            resolution_ = resolveEggMatch(grid_,flight_->landing(),flight_->type());
-            scoring_.resolveShot(resolution_,flight_->type(),bonuses_.mask());
+            if (flight.egg.type() == 0) {
+                resolution_ = resolveBombBlast(grid_,flight.egg.landing());
+                scoring_.resolveBomb(resolution_,bonuses_.mask());
+            } else {
+                resolution_ = resolveEggMatch(grid_,flight.egg.landing(),flight.egg.type());
+                scoring_.resolveShot(resolution_,flight.egg.type(),bonuses_.mask());
+            }
+            addScorePopups(true);
+            addDestructionEffects(flight.egg.type() == 0 ? std::optional<EggCellPosition>(flight.egg.landing()) : std::nullopt);
+            for (const auto& egg : resolution_.matched) { bonuses_.collect(egg,grid_,round().targetWidth); }
+            for (const auto& egg : resolution_.detached) { falling_.emplace_back(egg,grid_,round().targetWidth); }
+            pressure_.completedShot(grid_);
         }
-        addScorePopups(true);
-        addDestructionEffects(flight_->type() == 0 ? std::optional<EggCellPosition>(flight_->landing()) : std::nullopt);
-        for (const auto& egg : resolution_.matched) { bonuses_.collect(egg,grid_,round().targetWidth); }
-        for (const auto& egg : resolution_.detached) { falling_.emplace_back(egg,grid_,round().targetWidth); }
-        pressure_.completedShot(grid_);
-        launcher_.endFlight();
-        flight_.reset();
-        reload = true;
+        if (bandFlight_ == flight.id) { bandFlight_.reset(); launcher_.endFlight(); }
+        flights_.erase(flights_.begin()+std::ptrdiff_t(i));
     }
     pressure_.applyRaise(grid_,bonuses_.mask());
     pressure_.finishTick(grid_);
     if (pressure_.lost()) { loaded_.reset(); }
-    if (pressure_.phase() == StompedPressure::Phase::GameOver) { flight_.reset(); launcher_.endFlight(); }
-    // Diagnostic re-arm; original character/refill animation is still pending.
-    if (reload && !pressure_.lost()) { loadNextEgg(); }
+    if (pressure_.phase() == StompedPressure::Phase::GameOver) { flights_.clear(); bandFlight_.reset(); launcher_.endFlight(); }
     bonuses_.updateScene();
 }
 
@@ -337,16 +359,18 @@ void StompedBoardPreview::draw()
                 }
             }
         }
-        const auto drawEgg = [&](SdlUiGraphics& graphics, const EggFlight& egg, float& spark) {
-            if (egg.type() == 0) { bomb_.draw(graphics,int(egg.x())-39,int(egg.y())-50); }
-            else { graphics.DrawImage(eggs_.texture(), {int(egg.type()-1)*35,0,35,39},int(egg.x())-17,int(egg.y())-19); }
-            drawBonus(egg.bonus(),int(egg.x()),int(egg.y()));
-            if (egg.type() == 0) {
-                // 0x415660 animates on drawing, +0.2 per draw, three 11x11 frames.
+        const auto drawSprite = [&](SdlUiGraphics& graphics, unsigned type, unsigned bonus, float x, float y, float& spark) {
+            if (type == 0) { bomb_.draw(graphics,int(x)-39,int(y)-50); }
+            else { graphics.DrawImage(eggs_.texture(),{int(type-1)*35,0,35,39},int(x)-17,int(y)-19); }
+            drawBonus(bonus,int(x),int(y));
+            if (type == 0) {
                 spark = float(double(spark)+0.2);
                 if (spark >= 3.f) { spark = 0; }
-                graphics.DrawImage(sparks_.texture(),{int(spark)*11,0,11,11},int(egg.x()-23.f)-5,int(egg.y()-30.f)-5);
+                graphics.DrawImage(sparks_.texture(),{int(spark)*11,0,11,11},int(x-23.f)-5,int(y-30.f)-5);
             }
+        };
+        const auto drawEgg = [&](SdlUiGraphics& graphics, const EggFlight& egg, float& spark) {
+            drawSprite(graphics,egg.type(),egg.bonus(),egg.x(),egg.y(),spark);
         };
         for (const auto& egg : falling_) {
             if (egg.type() >= 1 && egg.type() <= 19) {
@@ -364,7 +388,7 @@ void StompedBoardPreview::draw()
             if (loaded_) { drawEgg(slingGraphics,*loaded_,loadedSpark_); }
         }
         // 0x4044A0: the released front projectile is above the sling body/loaded egg.
-        if (flight_) { drawEgg(field,*flight_,flightSpark_); }
+        for (auto& flight : flights_) { drawEgg(field,flight.egg,flight.spark); }
         if (slingClip < 480) {
             SdlUiGraphics slingGraphics(renderer_,150,0);
             slingGraphics.ClipRect(0,slingClip,490,480-slingClip);
@@ -374,11 +398,15 @@ void StompedBoardPreview::draw()
                 }
             };
             const auto loaded = loaded_ ? std::optional<SlingshotMotion::EggPosition>{{loaded_->x(),loaded_->y()}} : std::nullopt;
-            const auto flying = flight_ ? std::optional<SlingshotMotion::EggPosition>{{flight_->x(),flight_->y()}} : std::nullopt;
+            std::optional<SlingshotMotion::EggPosition> flying;
+            for (const auto& flight : flights_) {
+                if (bandFlight_ == flight.id) { flying = {{flight.egg.x(),flight.egg.y()}}; break; }
+            }
             drawBands(launcher_.loadedBands(slingCenter,loaded));
             const auto hand = launcher_.hand(loaded);
             slingGraphics.DrawImage(handSheet_.texture(),{int(hand.frame)*81,0,81,118},hand.x-40,hand.y-59);
             drawBands(launcher_.releasedBands(slingCenter,flying));
+            if (!launcher_.following()) { bandFlight_.reset(); }
         }
         for (const auto& boom : explosions_) {
             const auto frame = int(boom.frame());
@@ -418,6 +446,17 @@ void StompedBoardPreview::draw()
         field.DrawImage(mamaMeter_.texture(),{39,0,39,185},meterX,263);
         field.DrawImage(mamaMeter_.texture(),{0,0,39,138-pressure_.meter()},meterX,263);
         mamaPortrait_.draw(field,250+round().targetWidth/2+20-mamaPortrait_.bounds().w/2,210-mamaPortrait_.bounds().h/2);
+        // 0x437EA0: carried/throwing eggs precede Steggy's body, with its own grid clipping.
+        const int actorClip = grid.originY > 372.f ? int(grid.originY) : 0;
+        if (actorClip < 480) {
+            SdlUiGraphics actorGraphics(renderer_,150,0);
+            actorGraphics.ClipRect(0,actorClip,490,480-actorClip);
+            const auto drawCarried = [&](std::optional<CarriedEgg>& egg) {
+                if (egg) { drawSprite(actorGraphics,egg->egg.type,egg->egg.bonus,egg->x,egg->y,egg->spark); }
+            };
+            drawCarried(feeder_.held()); drawCarried(feeder_.thrown());
+            steggy_.draw(actorGraphics,slingCenter-176,int(feeder_.bodyOffset()+372.0));
+        }
         overlap_.draw(field, 0, 0);
         for (const auto& icon : bonuses_.collections()) {
             field.DrawImage(bonusViews_.texture(),{int(icon.type-1)*33,0,33,34},int(icon.x)-16,int(icon.y)-17);

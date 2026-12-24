@@ -422,7 +422,7 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
     expect(!easy.slingshotMotion().following(),"First below-388 drawing did not release the stretched bands");
     expect(SDL_SaveBMP(surface.get(),(parent / "stomped-shot-flight.bmp").u8string().c_str()) == 0,SDL_GetError());
     for (unsigned i = 0; i < 200 && easy.shotInFlight(); ++i) { easy.update(); }
-    expect(!easy.shotInFlight() && easy.loadedType() == 4 && easy.visibleEggs() == initialEggs - 2 &&
+    expect(!easy.shotInFlight() && easy.visibleEggs() == initialEggs - 2 &&
         easy.lastResolution().matched.size() == 3 && easy.lastResolution().detached.empty(),
         "Original Easy shot did not remove the bottom red triple and advance the serialized queue");
     expect(easy.score() == 10,"Original straight Easy triple did not score ten points");
@@ -451,6 +451,48 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
     slingBoard.draw();
     expect(!slingBoard.slingshotMotion().following(),"Diagonal release link survived its below-388 drawing");
 
+    // Two shallow shots coexist: charging is driven by the carrier, not the first impact.
+    auto concurrentLevels = originalLevels;
+    auto& concurrentRound = concurrentLevels.rounds[0];
+    concurrentRound.intervalParameter = 100;
+    concurrentRound.grid = {};
+    concurrentRound.grid.originY = 25;
+    concurrentRound.grid.setEggTypeLimit(5);
+    concurrentRound.grid.cells[0] = 5;
+    concurrentRound.eggSequence.fill(20);
+    for (unsigned i = 0; i < 4; ++i) { concurrentRound.eggSequence[i] = std::uint8_t(i+1); }
+    concurrentRound.extraSequence.fill(0);
+    StompedBoardPreview concurrent(renderer.get(),7,resources,std::move(concurrentLevels),1,24690);
+    expect(concurrent.loadedType() == 1 && concurrent.feeder().held()->egg.type == 2,
+        "Initial settled field did not contain both its first charge and prefetched second egg");
+    concurrent.handleEvent(pointer(SDL_MOUSEMOTION,639,422),true);
+    concurrent.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,639,422),true);
+    for (unsigned i = 0; i < 8; ++i) { concurrent.update(); }
+    expect(concurrent.flyingEggs() == 1 && concurrent.feeder().thrown() && !concurrent.hasLoadedEgg(),
+        "Shot did not begin an independent carrier throw");
+    concurrent.draw();
+    expect(SDL_SaveBMP(surface.get(),(parent / "stomped-carrier-throw.bmp").u8string().c_str()) == 0,SDL_GetError());
+    for (unsigned i = 8; i < 28; ++i) { concurrent.update(); }
+    expect(!concurrent.hasLoadedEgg() && concurrent.feeder().held()->egg.type == 3,
+        "Carrier handed off before crossing the threshold or missed its new prefetched egg");
+    concurrent.update();
+    expect(concurrent.hasLoadedEgg() && concurrent.loadedType() == 2 && concurrent.flyingEggs() == 1,
+        "29th-tick charging waited for the older projectile to finish");
+    concurrent.handleEvent(pointer(SDL_MOUSEMOTION,151,422),true);
+    concurrent.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,151,422),true);
+    expect(concurrent.flyingEggs() == 2 && !concurrent.hasLoadedEgg(),"Second SDL shot replaced or blocked the older flight");
+    concurrent.update(); concurrent.update();
+    expect(concurrent.flyingEggs() == 2 && concurrent.pressure().remaining() == 100 && concurrent.score() == 0,
+        "Concurrent flight prematurely completed a shot or affected score/pressure");
+    concurrent.draw();
+    expect(SDL_SaveBMP(surface.get(),(parent / "stomped-concurrent-flights.bmp").u8string().c_str()) == 0,SDL_GetError());
+    for (unsigned i = 0; i < 1300 && concurrent.flyingEggs() == 2; ++i) { concurrent.update(); }
+    expect(concurrent.flyingEggs() == 1 && concurrent.pressure().remaining() == 99 && concurrent.slingshotMotion().following(),
+        "Older impact deleted the newer projectile/release link or skipped its pressure callback");
+    for (unsigned i = 0; i < 3000 && concurrent.shotInFlight(); ++i) { concurrent.update(); }
+    expect(!concurrent.shotInFlight() && concurrent.pressure().remaining() == 98 && concurrent.visibleEggs() == 3 &&
+        concurrent.score() == 0,"Two concurrent attachments did not resolve independently against the evolving grid");
+
     // Controlled layout, original textures: matching a bridge detaches two unlike eggs.
     auto bridgeLevels = originalLevels;
     auto& bridgeGrid = bridgeLevels.rounds[0].grid;
@@ -475,11 +517,14 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
     expect(bridge.fallingEggs() == 0,"Detached eggs remained alive after falling offscreen");
     StompedBoardPreview hard(renderer.get(),7,resources,originalLevels,3,24690);
     expect(hard.loadedType() == 3,"Hard did not resolve its first random egg from the fixed game seed");
+    expect(hard.feeder().held().has_value(),"Hard did not prefetch the carrier's next egg");
+    const unsigned hardNext = hard.feeder().held()->egg.type;
     hard.handleEvent(pointer(SDL_MOUSEMOTION,400,60),true);
     hard.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,400,60),true);
     for (unsigned i = 0; i < 200 && hard.shotInFlight(); ++i) { hard.update(); }
-    expect(!hard.shotInFlight() && hard.loadedType() >= 1 && hard.loadedType() <= 7 && hard.loadedType() != 3,
-        "Hard did not reload a random eligible color excluding the previous shot");
+    for (unsigned i = 0; i < 100 && !hard.hasLoadedEgg(); ++i) { hard.update(); }
+    expect(!hard.shotInFlight() && hard.hasLoadedEgg() && hard.loadedType() == hardNext,
+        "Hard did not receive the color prefetched before the first shot");
     hard.draw();
     expect(SDL_SaveBMP(surface.get(),(parent / "stomped-hard-random.bmp").u8string().c_str()) == 0,SDL_GetError());
 
@@ -544,9 +589,12 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
     for (unsigned i = 0; i < 200 && cleared.shotInFlight(); ++i) { cleared.update(); }
     bool storedLightbulb = false;
     for (const auto cell : cleared.grid().cells) { storedLightbulb |= (cell & 0x1effu) == 0x204; }
-    expect(storedLightbulb && !cleared.bonuses().active() && cleared.loadedType() == 4,
+    expect(storedLightbulb && !cleared.bonuses().active(),
         "First yellow shot lost its bonus on insertion or activated it without a match");
     expect(cleared.score() == 620,"Non-matching first yellow shot awarded points");
+    for (unsigned i = 0; i < 100 && !cleared.hasLoadedEgg(); ++i) { cleared.update(); }
+    expect(cleared.loadedType() == 4,"Carrier did not deliver the second scripted yellow egg");
+    cleared.handleEvent(pointer(SDL_MOUSEMOTION,400,0),true);
     cleared.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,400,0),true);
     for (unsigned i = 0; i < 200 && cleared.shotInFlight(); ++i) { cleared.update(); }
     expect(cleared.lastResolution().matched.size() == 3 && cleared.bonuses().collections().size() == 1 &&

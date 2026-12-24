@@ -1,0 +1,50 @@
+#include "egg_feeder.h"
+
+#include <algorithm>
+#include <cmath>
+
+void EggFeeder::positionHeld(int centerX)
+{
+    if (held_) { held_->x = float(centerX-97); held_->y = float(double(bob_)+hidden_+424.0); }
+}
+void EggFeeder::reset(int centerX, std::optional<QueuedEgg> held)
+{
+    held_.reset(); thrown_.reset(); hidden_ = 0; bob_ = -5; phase_ = 0; throwVy_ = -8;
+    blocked_ = !held.has_value();
+    if (held) { held_ = CarriedEgg{*held}; }
+    positionHeld(centerX);
+}
+void EggFeeder::shoot()
+{
+    if (!held_) { return; }
+    thrown_ = held_;
+    held_.reset();
+    throwVy_ = -8;
+}
+std::optional<CarriedEgg> EggFeeder::update(int centerX, bool gameOver, const NextEgg& next)
+{
+    if (gameOver) { return std::nullopt; }
+    if (!held_) {
+        hidden_ += 8;
+        if (hidden_ > 160 && !blocked_) {
+            const auto egg = next();
+            if (egg) { held_ = CarriedEgg{*egg}; }
+            else { blocked_ = true; }
+        }
+    } else { hidden_ = std::max(0.f,hidden_-8.f); }
+    phase_ = (phase_+5)%360;
+    const double radians = double(3.1415925f)*phase_/180.0;
+    bob_ = float(double(float(-std::cos(radians)))*5.0);
+    positionHeld(centerX);
+    if (thrown_) {
+        thrown_->x += 4;
+        thrown_->y += throwVy_;
+        throwVy_ += 0.75f;
+        if (thrown_->x >= float(centerX+16)) {
+            const auto delivered = *thrown_;
+            thrown_.reset();
+            return delivered;
+        }
+    }
+    return std::nullopt;
+}

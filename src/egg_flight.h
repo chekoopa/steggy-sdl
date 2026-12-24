@@ -10,6 +10,7 @@ public:
     enum class State { Flying, Attached, Detonated, Stopped };
     static int aimAngle(int centerX, int pointerX, int pointerY);
     static EggFlight launch(int centerX, int angle, unsigned type, unsigned bonus = 0);
+    void placeLoaded(float x, float y); // Character handoff retains its catch position until the next sling update.
     void update(StompedGrid& grid, int boardWidth);
     State state() const { return state_; }
     float x() const { return x_; }

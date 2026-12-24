@@ -1,0 +1,31 @@
+#pragma once
+
+#include "egg_queue.h"
+#include <functional>
+#include <optional>
+
+struct CarriedEgg {
+    QueuedEgg egg;
+    float x = 0, y = 0, spark = 0;
+};
+
+// 0x437AA0/0x437B20/0x438010: held egg, throw, hide/select/rise cycle.
+class EggFeeder {
+public:
+    using NextEgg = std::function<std::optional<QueuedEgg>()>;
+    void reset(int centerX, std::optional<QueuedEgg> held);
+    void shoot();
+    std::optional<CarriedEgg> update(int centerX, bool gameOver, const NextEgg& next);
+    const std::optional<CarriedEgg>& held() const { return held_; }
+    const std::optional<CarriedEgg>& thrown() const { return thrown_; }
+    std::optional<CarriedEgg>& held() { return held_; }
+    std::optional<CarriedEgg>& thrown() { return thrown_; }
+    double bodyOffset() const { return double(bob_)+hidden_; }
+    float hidden() const { return hidden_; }
+private:
+    void positionHeld(int centerX);
+    std::optional<CarriedEgg> held_, thrown_;
+    float hidden_ = 0, bob_ = -5, throwVy_ = -8;
+    unsigned phase_ = 0;
+    bool blocked_ = false;
+};

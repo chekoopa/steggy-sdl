@@ -33,6 +33,11 @@ void testAimAndSpeed()
     expect(egg.x() == 250 && egg.y() == 457,"Loaded position differs");
     egg.update(grid,306);
     expect(egg.x() == 250 && egg.y() == 447,"A 10 ms update must advance ten substeps");
+    auto caught = EggFlight::launch(250,0,2);
+    caught.placeLoaded(269,491.5f);
+    caught.update(grid,306);
+    expect(caught.x() == 269 && caught.y() == 481.5f,
+        "A shot fired before the next aim update lost the carrier's catch position");
     auto diagonal = EggFlight::launch(250,45,2);
     const float x = diagonal.x(), y = diagonal.y();
     diagonal.update(grid,306);

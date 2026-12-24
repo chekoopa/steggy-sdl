@@ -6,6 +6,7 @@
 #include "egg_effects.h"
 #include "slingshot.h"
 #include "egg_queue.h"
+#include "egg_feeder.h"
 #include "stomped_progress.h"
 #include "timed_bonuses.h"
 #include "stomped_score.h"
@@ -31,7 +32,9 @@ public:
     int roundInterval() const { return progress_.interval(round().intervalParameter); }
     std::size_t visibleEggs() const;
     const StompedGrid& grid() const { return grid_; }
-    bool shotInFlight() const { return flight_.has_value(); }
+    bool shotInFlight() const { return !flights_.empty(); }
+    std::size_t flyingEggs() const { return flights_.size(); }
+    const EggFeeder& feeder() const { return feeder_; }
     bool hasLoadedEgg() const { return loaded_.has_value(); } // Type 0 is a loaded bomb, too.
     unsigned loadedType() const { return loaded_ ? loaded_->type() : 0; }
     unsigned loadedBonus() const { return loaded_ ? loaded_->bonus() : 0; }
@@ -48,6 +51,8 @@ public:
     const StompedPressure& pressure() const { return pressure_; }
 private:
     void loadNextEgg();
+    std::optional<QueuedEgg> nextQueuedEgg();
+    void updateFeeder();
     void advanceRound();
     void addDestructionEffects(std::optional<EggCellPosition> bombImpact);
     void addScorePopups(bool updateImmediately);
@@ -65,13 +70,18 @@ private:
     UiImage sidebar_, background_, eggs_, bomb_, sparks_, buttons_, score_, leftWall_, rightWall_, overlap_, sling_, cleared_;
     UiImage bonusEggs_, bonusViews_, aimX_;
     UiImage gameOver_, mamaMeter_, mamaPortrait_;
-    UiImage booms_, yolkSheet_, eggWhite_, wowStars_, babySheet_, rubberBand_, handSheet_;
+    UiImage booms_, yolkSheet_, eggWhite_, wowStars_, babySheet_, rubberBand_, handSheet_, steggy_;
     std::vector<UiImage> shellAtlases_;
     BitmapFont popupFont_;
     TextRenderer popupText_;
     AtlasButton newGame_;
     WidgetHost host_;
-    std::optional<EggFlight> loaded_, flight_;
+    std::optional<EggFlight> loaded_;
+    struct FlyingEgg { EggFlight egg; float spark = 0; std::uint64_t id; };
+    std::vector<FlyingEgg> flights_;
+    std::uint64_t nextFlightId_ = 0;
+    std::optional<std::uint64_t> bandFlight_;
+    EggFeeder feeder_;
     EggResolution resolution_;
     std::vector<FallingEgg> falling_;
     std::vector<EggExplosion> explosions_;
@@ -80,7 +90,7 @@ private:
     std::vector<ScorePopup> popups_;
     TimedBonuses bonuses_;
     SlingshotMotion launcher_;
-    float loadedSpark_ = 0, flightSpark_ = 0;
+    float loadedSpark_ = 0;
     int angle_ = 0;
     int mouseY_ = 382;
     bool returnRequested_ = false;
