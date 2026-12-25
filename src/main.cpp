@@ -336,9 +336,12 @@ int runPlatform(const Options& options)
                 const bool wasPaused = titlePreview->paused();
                 titlePreview->update();
                 if (wasPaused != titlePreview->paused()) { updateClock.beginFrame(SDL_GetTicks64(),true); }
+                if (titlePreview->quitRequested()) { platform.requestQuit(); }
             }
             ++updateCount;
+            if (!platform.running()) { break; }
         }
+        if (!platform.running()) { break; }
 
         if (SDL_SetRenderDrawColor(renderer.get(), 24, 28, 32, 255) != 0) {
             return reportSdlError("SDL_SetRenderDrawColor");
@@ -380,10 +383,22 @@ int runPlatform(const Options& options)
                     if (!queueClick(370, 430)) { return reportSdlError("SDL_PushEvent"); }
                     smokeRouteStep = 4;
                 } else if (smokeRouteStep == 4 && page == IntroPage::Main) {
+                    if (!queueClick(75,430)) { return reportSdlError("SDL_PushEvent"); }
                     smokeRouteStep = 5;
+                } else if (smokeRouteStep == 5 && titlePreview->exitConfirmation()) {
+                    const auto button = titlePreview->exitConfirmation()->noBounds();
+                    if (!queueClick(button.x+button.w/2,button.y+button.h/2)) { return reportSdlError("SDL_PushEvent"); }
+                    smokeRouteStep = 6;
+                } else if (smokeRouteStep == 6 && !titlePreview->showingExitConfirmation()) {
+                    if (!queueClick(75,430)) { return reportSdlError("SDL_PushEvent"); }
+                    smokeRouteStep = 7;
+                } else if (smokeRouteStep == 7 && titlePreview->exitConfirmation()) {
+                    const auto button = titlePreview->exitConfirmation()->yesBounds();
+                    if (!queueClick(button.x+button.w/2,button.y+button.h/2)) { return reportSdlError("SDL_PushEvent"); }
+                    smokeRouteStep = 8;
                 }
             }
-            if ((!titlePreview && smokeFrames == 3) || (titlePreview && smokeRouteStep == 5)) {
+            if (!titlePreview && smokeFrames == 3) {
                 SDL_Event quitEvent{};
                 quitEvent.type = SDL_QUIT;
                 if (SDL_PushEvent(&quitEvent) != 1) {
@@ -396,14 +411,14 @@ int runPlatform(const Options& options)
 
     if (smokeTest) {
         if ((!titlePreview && smokeFrames != 3) || updateCount == 0 ||
-            (titlePreview && (!smokePlaySent || !titlePreview->showingMenu() || smokeRouteStep != 5)) ||
+            (titlePreview && (!smokePlaySent || !titlePreview->showingMenu() || smokeRouteStep != 8 || !titlePreview->quitRequested())) ||
             SDL_GetPerformanceFrequency() == 0 ||
             SDL_GetPerformanceCounter() <= startCounter) {
             std::cerr << "Platform smoke test failed\n";
             return 1;
         }
         std::cout << "Platform smoke test passed (" << smokeFrames << " frames, " << updateCount
-                  << " fixed updates, timer, " << (titlePreview ? "Play -> modes -> difficulty -> Back -> quit event" : "quit event") << ")\n";
+                  << " fixed updates, timer, " << (titlePreview ? "Play -> modes -> difficulty -> Back -> Exit No -> Exit Yes" : "quit event") << ")\n";
     }
     return 0;
 }

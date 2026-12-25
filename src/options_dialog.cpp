@@ -2,25 +2,6 @@
 #include <algorithm>
 #include <stdexcept>
 
-namespace {
-class DialogButton : public Sexy::ButtonWidget {
-public:
-    DialogButton(int id, Sexy::ButtonListener& listener, const UiImage& image, const SdlUiFont& font,
-        std::string label) : Sexy::ButtonWidget(id,listener), image_(image), font_(font) { mLabel = std::move(label); }
-    void Draw(Sexy::Graphics* graphics) override {
-        auto& g = dynamic_cast<SdlUiGraphics&>(*graphics);
-        const int offset = IsButtonDown() ? 1 : 0;
-        g.drawImageBox(image_.texture(),image_.bounds(),{offset,offset,mWidth,mHeight});
-        g.SetFont(&font_);
-        g.SetColor(mDisabled ? SDL_Color{132,132,132,255} : SDL_Color{255,255,255,255});
-        g.DrawString(mLabel,(mWidth-font_.StringWidth(mLabel))/2+offset,
-            (mHeight+font_.GetAscent()-font_.GetAscent()/6-1)/2+offset);
-    }
-private:
-    const UiImage& image_;
-    const SdlUiFont& font_;
-};
-}
 OptionsDialog::OptionsDialog(SDL_Renderer* renderer, Uint32 windowId, const ImageLoader& resources,
     const Properties& properties, GameSettings settings)
     : renderer_(renderer), windowId_(windowId), properties_(properties), settings_(settings),

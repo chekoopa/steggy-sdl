@@ -3,6 +3,7 @@
 #include "menu_preview.h"
 #include "stomped_board_preview.h"
 #include "options_dialog.h"
+#include "confirmation_dialog.h"
 #include <functional>
 
 // Title -> IntroScreen -> Stomped, using the original resources.
@@ -28,8 +29,11 @@ public:
     std::size_t stompedSet() const { return menu_->stompedSet(); }
     std::string stompedResource() const { return menu_->stompedResource(); }
     bool showingBoard() const { return bool(board_); }
-    bool paused() const { return optionsPending_ || options_ || (board_ && board_->paused()); }
+    bool paused() const { return optionsPending_ || options_ || exitPending_ || exit_ || (board_ && board_->paused()); }
     bool showingOptions() const { return optionsPending_ || bool(options_); }
+    bool showingExitConfirmation() const { return exitPending_ || bool(exit_); }
+    const ConfirmationDialog* exitConfirmation() const { return exit_.get(); }
+    bool quitRequested() const { return quitRequested_; }
     const OptionsDialog* options() const { return options_.get(); }
     const GameSettings& settings() const { return settings_; }
     const StompedBoardPreview* board() const { return board_.get(); }
@@ -52,7 +56,9 @@ private:
     std::unique_ptr<MenuPreview> menu_;
     std::unique_ptr<StompedBoardPreview> board_;
     std::unique_ptr<OptionsDialog> options_;
+    std::unique_ptr<ConfirmationDialog> exit_;
     std::array<std::unique_ptr<UiImage>,3> cursors_;
+    bool exitPending_ = false, quitRequested_ = false;
     bool optionsPending_ = false, focused_ = false, pointerInside_ = false;
     SDL_Point pointer_{};
     bool playRequested_ = false, showingMenu_ = false;

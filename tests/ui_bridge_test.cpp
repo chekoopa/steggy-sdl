@@ -460,6 +460,53 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
     expect(!title.showingOptions() && settingsApplyCalls == 4 && !title.paused(),
         "Escape after an application error did not discard the draft and release the modal pause");
 
+    title.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,75,430),true);
+    expect(!title.showingExitConfirmation(),"Exit dialog opened on press instead of release");
+    title.handleEvent(pointer(SDL_MOUSEBUTTONUP,75,430),true);
+    expect(title.showingExitConfirmation() && !title.exitConfirmation() && !title.quitRequested(),
+        "Exit dialog was created inside a widget callback or exited without confirmation");
+    title.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,480,430),true);
+    title.handleEvent(pointer(SDL_MOUSEBUTTONUP,480,430),true);
+    title.update();
+    expect(title.exitConfirmation() && title.menuPage() == IntroPage::Main && title.paused(),
+        "Pending confirmation did not block events from the old menu");
+    const auto exitBounds = title.exitConfirmation()->bounds();
+    expect(exitBounds.x == 220 && exitBounds.y == 150 && exitBounds.w == 368 && exitBounds.h == 196,
+        "Exit dialog geometry or measured two-line height differs from the original");
+    const auto yes = title.exitConfirmation()->yesBounds(), no = title.exitConfirmation()->noBounds();
+    expect(yes.x == 258 && yes.y == 276 && yes.w == 142 && no.x == 408 && no.y == 276,
+        "Exit Yes/No inset, spacing or button height differs");
+    capture("exit-confirmation-menu.bmp");
+    title.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,yes.x+20,yes.y+16),true);
+    title.handleEvent(SDL_Event{},false);
+    title.handleEvent(pointer(SDL_MOUSEBUTTONUP,yes.x+20,yes.y+16),true);
+    title.update();
+    expect(title.showingExitConfirmation() && !title.quitRequested(),"Focus recovery confirmed a cancelled Yes press");
+    title.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,yes.x+20,yes.y+16),true);
+    title.handleEvent(pointer(SDL_MOUSEBUTTONUP,no.x+20,no.y+16),true);
+    title.update();
+    expect(title.showingExitConfirmation() && !title.quitRequested(),"Release over No activated the captured Yes button");
+    title.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,yes.x+20,yes.y+16),false);
+    title.handleEvent(pointer(SDL_MOUSEBUTTONUP,yes.x+20,yes.y+16),false);
+    title.update();
+    expect(title.showingExitConfirmation() && !title.quitRequested(),"Unfocused confirmation accepted input");
+    click(no.x+20,no.y+16);
+    expect(!title.showingExitConfirmation() && !title.quitRequested() && !title.paused() && title.menuPage() == IntroPage::Main,
+        "No did not close the dialog and preserve the menu");
+    click(75,430);
+    title.handleEvent(key(SDLK_RETURN),true); title.handleEvent(key(SDLK_p),true); title.update();
+    expect(title.showingExitConfirmation() && !title.quitRequested(),"An unrelated key implicitly confirmed exit");
+    title.handleEvent(key(SDLK_ESCAPE,7,1),true); title.update();
+    expect(title.showingExitConfirmation(),"Repeated Escape cancelled the confirmation");
+    title.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,400,175),true);
+    title.handleEvent(pointer(SDL_MOUSEMOTION,410,185),true);
+    title.handleEvent(pointer(SDL_MOUSEBUTTONUP,410,185),true);
+    expect(title.exitConfirmation()->bounds().x == 230 && title.exitConfirmation()->bounds().y == 160 &&
+        title.exitConfirmation()->noBounds().x == 418,"Confirmation drag did not move its child controls");
+    capture("exit-confirmation-dragged.bmp");
+    title.handleEvent(key(SDLK_ESCAPE),true); title.update();
+    expect(!title.showingExitConfirmation() && !title.quitRequested(),"Escape did not cancel Exit Game");
+
     title.handleEvent(pointer(SDL_MOUSEBUTTONDOWN, 480, 430), true);
     expect(title.menuPage() == IntroPage::Main, "Next activates before release");
     title.handleEvent(pointer(SDL_MOUSEBUTTONUP, 480, 430), true);
@@ -627,6 +674,27 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
     expect(title.board()->tank().idleTicks() == runningTank,"Modal pause did not stop the simulation");
     title.handleEvent(key(SDLK_ESCAPE),true); title.update();
     expect(!title.showingOptions() && !title.paused(),"Closing Options did not resume an originally running game");
+    click(110,297);
+    click(75,430);
+    expect(title.showingExitConfirmation() && title.paused(),"Paused Stomped did not open Exit Game");
+    const auto exitGrid = title.board()->grid();
+    const auto exitTank = title.board()->tank().idleTicks();
+    for (unsigned i = 0; i < 500; ++i) { title.update(); }
+    click(90,260); click(60,170);
+    title.handleEvent(key(SDLK_SPACE),true); title.handleEvent(key(SDLK_p),true);
+    expect(title.showingExitConfirmation() && !title.showingOptions() && title.showingBoard() &&
+        title.board()->tank().idleTicks() == exitTank && title.board()->grid().cells == exitGrid.cells &&
+        title.board()->grid().originY == exitGrid.originY,"Exit confirmation updated the game or passed input through");
+    capture("exit-confirmation-paused-board.bmp");
+    const auto pausedNo = title.exitConfirmation()->noBounds();
+    click(pausedNo.x+20,pausedNo.y+16);
+    expect(!title.showingExitConfirmation() && title.paused() && !title.quitRequested(),
+        "Cancelling exit removed the player's manual pause");
+    click(110,297); click(75,430);
+    for (unsigned i = 0; i < 100; ++i) { title.update(); }
+    expect(title.paused() && title.showingExitConfirmation(),"Running game was not paused for exit confirmation");
+    title.handleEvent(key(SDLK_ESCAPE),true); title.update();
+    expect(!title.paused() && !title.quitRequested(),"Cancelling exit did not resume an originally running game");
     click(110,297);
     click(60, 170);
     expect(!title.showingBoard() && title.menuPage() == IntroPage::Main,
@@ -1836,6 +1904,17 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
         SDL_GetError());
     emptyClick(480,430);
     expect(empty.menuPage() == IntroPage::StompedSets, "Empty catalog's Next control is active");
+    click(75,430);
+    const auto finalYes = title.exitConfirmation()->yesBounds();
+    title.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,finalYes.x+20,finalYes.y+16),true);
+    title.update();
+    expect(!title.quitRequested(),"Yes quit before release");
+    title.handleEvent(pointer(SDL_MOUSEBUTTONUP,finalYes.x+20,finalYes.y+16),true);
+    expect(!title.quitRequested(),"Yes quit inside the button callback");
+    title.update();
+    expect(title.quitRequested(),"Yes did not request the application shutdown in Update");
+    title.handleEvent(key(SDLK_ESCAPE),true); title.update();
+    expect(title.quitRequested(),"Confirmed shutdown was not sticky");
     std::cout << "Original title drawing captured to " << imagePath.u8string() << '\n';
 }
 } // namespace

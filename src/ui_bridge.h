@@ -9,6 +9,7 @@ public:
     SdlUiFont(SDL_Renderer* renderer, BitmapFont font, int legacyAdvanceAdjustment = 0);
     int StringWidth(const std::string& text) const override;
     int GetAscent() const override { return font_.ascent(); }
+    int height() const { return font_.height(); }
     void draw(const std::string& text, int x, int baseline, SDL_Color color) const;
 private:
     TextLayout layout(const std::string& text) const;
@@ -64,6 +65,16 @@ public:
 private:
     const UiImage& image_;
     SDL_Rect normal_, over_;
+};
+
+// Image-box button shared by the port's original-resource dialogs.
+class DialogButton : public Sexy::ButtonWidget {
+public:
+    DialogButton(int id, Sexy::ButtonListener& listener, const UiImage& image, const SdlUiFont& font, std::string label);
+    void Draw(Sexy::Graphics* graphics) override;
+private:
+    const UiImage& image_;
+    const SdlUiFont& font_;
 };
 
 // Borrows a fixed widget list; widgets and listeners outlive the host.

@@ -415,14 +415,24 @@ TextLayout BitmapFont::layout(std::string_view text, int wrapWidth) const
                         checkedInt(std::int64_t(pen) + layer.offset.x + glyph.offset.x),
                         checkedInt(std::int64_t(baseline) - layer.ascent + layer.offset.y + glyph.offset.y),
                         glyph.source.w, glyph.source.h};
-                    result.glyphs.push_back({layerIndex, glyph.source, destination});
+                    result.glyphs.push_back({layerIndex, glyph.source, destination,lineIndex});
                 }
                 const int spacing = next == 0 ? 0 : pairSpacing(layer, current, next);
                 nextPen = std::max(nextPen, checkedInt(std::int64_t(pen) + glyph.advance + spacing));
             }
             pen = nextPen;
         }
+        result.lineWidths.push_back(pen);
         result.width = std::max(result.width, pen);
     }
+    return result;
+}
+
+TextLayout BitmapFont::layoutCentered(std::string_view text, int wrapWidth) const
+{
+    if (wrapWidth <= 0) { throw std::invalid_argument("Centered text requires a positive width"); }
+    auto result = layout(text,wrapWidth);
+    for (auto& glyph : result.glyphs) { glyph.destination.x += (wrapWidth-result.lineWidths[glyph.line])/2; }
+    result.width = wrapWidth;
     return result;
 }

@@ -31,6 +31,7 @@ public:
     bool takeStompedStart() { return state_.takeStompedStart(); }
     void returnToMain() { state_.newGame(); }
     bool takeOptionsRequest() { const bool value = optionsRequested_; optionsRequested_ = false; return value; }
+    bool takeExitRequest() { const bool value = exitRequested_; exitRequested_ = false; return value; }
     int cursorKind() const { return host_.cursorKind(); }
     void suspendInput() { focused_ = false; host_.setFocused(false); }
 private:
@@ -57,5 +58,5 @@ private:
     AtlasButton* next_ = nullptr;
     AtlasButton* back_ = nullptr;
     WidgetHost host_;
-    bool focused_ = false, optionsRequested_ = false;
+    bool focused_ = false, optionsRequested_ = false, exitRequested_ = false;
 };

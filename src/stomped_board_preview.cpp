@@ -45,6 +45,7 @@ StompedBoardPreview::StompedBoardPreview(SDL_Renderer* renderer, Uint32 windowId
       popupFont_(BitmapFont::load(resources,"data/AnnounceFont.txt")), popupText_(renderer,popupFont_),
       newGame_(0, *this, buttons_, {0,0,102,52}, {103,0,102,52}),
       optionsButton_(1, *this, buttons_, {207,0,89,32}, {207,34,89,33}),
+      exitButton_(2, *this, buttons_, {0,53,97,29}, {98,53,97,29}),
       pauseButton_(3, *this, pauseButtons_, {0,0,25,24}, {25,0,25,24}),
       host_(windowId)
 {
@@ -79,6 +80,7 @@ StompedBoardPreview::StompedBoardPreview(SDL_Renderer* renderer, Uint32 windowId
     newGame_.Resize(24, 148, 104, 54);
     host_.add(newGame_);
     optionsButton_.Resize(31,243,91,34); host_.add(optionsButton_);
+    exitButton_.Resize(26,414,97,31); host_.add(exitButton_);
     pauseButton_.Resize(98,285,26,25); // Sidebar Resize, 0x4351B2.
     host_.add(pauseButton_);
     auto prepared = prepareStompedGrid(round().grid,random_);
@@ -145,6 +147,7 @@ void StompedBoardPreview::ButtonDepress(int id)
 {
     if (id == 0) { returnRequested_ = true; }
     else if (id == 1) { optionsRequested_ = true; }
+    else if (id == 2) { exitRequested_ = true; }
     else if (id == 3) { setPaused(!paused_); }
 }
 
@@ -495,7 +498,6 @@ void StompedBoardPreview::draw()
         screen.DrawImage(score_.texture(), {(digit-'0')*17,0,17,39},digitX,62);
         digitX += 15;
     }
-    screen.DrawImage(buttons_.texture(), {0,53,97,29}, 26, 414);
     {
         SdlUiGraphics field(renderer_, 150, 0);
         field.ClipRect(0, 0, 490, 480);

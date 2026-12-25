@@ -342,3 +342,16 @@ void SdlUiGraphics::drawImageBox(SDL_Texture* texture, const SDL_Rect& src, cons
         top += heights[row];
     }
 }
+
+DialogButton::DialogButton(int id, Sexy::ButtonListener& listener, const UiImage& image, const SdlUiFont& font,
+    std::string label) : Sexy::ButtonWidget(id,listener), image_(image), font_(font) { mLabel = std::move(label); }
+void DialogButton::Draw(Sexy::Graphics* graphics)
+{
+    auto& g = dynamic_cast<SdlUiGraphics&>(*graphics);
+    const int offset = IsButtonDown() ? 1 : 0;
+    g.drawImageBox(image_.texture(),image_.bounds(),{offset,offset,mWidth,mHeight});
+    g.SetFont(&font_);
+    g.SetColor(mDisabled ? SDL_Color{132,132,132,255} : SDL_Color{255,255,255,255});
+    g.DrawString(mLabel,(mWidth-font_.StringWidth(mLabel))/2+offset,
+        (mHeight+font_.GetAscent()-font_.GetAscent()/6-1)/2+offset);
+}

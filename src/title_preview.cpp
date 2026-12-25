@@ -36,7 +36,8 @@ void TitlePreview::handleEvent(const SDL_Event& event, bool focused)
     } else if (event.type == SDL_WINDOWEVENT && event.window.windowID == windowId_ && event.window.event == SDL_WINDOWEVENT_LEAVE) {
         pointerInside_ = false;
     }
-    if (optionsPending_) { return; }
+    if (optionsPending_ || exitPending_ || quitRequested_) { return; }
+    if (exit_) { exit_->handleEvent(event,focused); return; }
     if (options_) { options_->handleEvent(event,focused); return; }
     if (board_) {
         board_->handleEvent(event, focused);
@@ -45,6 +46,11 @@ void TitlePreview::handleEvent(const SDL_Event& event, bool focused)
     } else {
         host_.setFocused(focused);
         host_.handleEvent(event);
+    }
+    if ((board_ && board_->takeExitRequest()) || (showingMenu_ && menu_->takeExitRequest())) {
+        exitPending_ = true; menu_->suspendInput();
+        if (board_) { board_->setModalPaused(true); }
+        return;
     }
     if ((board_ && board_->takeOptionsRequest()) || (showingMenu_ && menu_->takeOptionsRequest())) {
         optionsPending_ = true; menu_->suspendInput();
@@ -59,6 +65,27 @@ void TitlePreview::ButtonDepress(int id)
 
 void TitlePreview::update()
 {
+    if (quitRequested_) { return; }
+    if (exitPending_) {
+        try {
+            exit_ = std::make_unique<ConfirmationDialog>(renderer_,windowId_,resources_,properties_,
+                properties_.string("EXIT_GAME"),properties_.string("ARE_YOU_SURE_YOU_WANT_TO_EXIT_DYNOMITE"));
+        } catch (const std::exception& e) {
+            std::cerr << "Could not open Exit Game: " << e.what() << '\n';
+            if (board_) { board_->setModalPaused(false); }
+        }
+        exitPending_ = false;
+        return;
+    }
+    if (exit_) {
+        exit_->update();
+        if (exit_->result() == ConfirmationDialog::Result::Yes) { quitRequested_ = true; }
+        else if (exit_->result() == ConfirmationDialog::Result::No) {
+            exit_.reset(); menu_->suspendInput();
+            if (board_) { board_->setModalPaused(false); }
+        }
+        return;
+    }
     if (optionsPending_) {
         try { options_ = std::make_unique<OptionsDialog>(renderer_,windowId_,resources_,properties_,settings_); }
         catch (const std::exception& e) { std::cerr << "Could not open Options: " << e.what() << '\n'; if (board_) { board_->setModalPaused(false); } }
@@ -137,6 +164,7 @@ void TitlePreview::draw()
         host_.draw(renderer_);
     }
     if (options_) { options_->draw(); }
+    if (exit_) { exit_->draw(); }
     drawCursor();
 }
 
@@ -150,7 +178,7 @@ void TitlePreview::ensureCursors()
 void TitlePreview::drawCursor()
 {
     if (!settings_.customCursors || !focused_ || !pointerInside_) { return; }
-    const int kind = options_ ? options_->cursorKind() : board_ ? board_->cursorKind() : showingMenu_ ? menu_->cursorKind() : host_.cursorKind();
+    const int kind = exit_ ? exit_->cursorKind() : options_ ? options_->cursorKind() : board_ ? board_->cursorKind() : showingMenu_ ? menu_->cursorKind() : host_.cursorKind();
     const auto& cursor = *cursors_[std::size_t(std::clamp(kind,0,2))];
     SdlUiGraphics g(renderer_);
     cursor.draw(g,pointer_.x-cursor.bounds().w/2,pointer_.y-cursor.bounds().h/2);

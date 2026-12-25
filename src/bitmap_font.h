@@ -28,6 +28,7 @@ struct GlyphPlacement {
     std::size_t layer = 0;
     SDL_Rect source{};
     SDL_Rect destination{};
+    std::size_t line = 0;
 };
 
 struct TextLayout {
@@ -35,6 +36,7 @@ struct TextLayout {
     int width = 0;
     int height = 0;
     int lines = 0;
+    std::vector<int> lineWidths;
 };
 
 class BitmapFont {
@@ -47,6 +49,7 @@ public:
     int charAdvance(unsigned char character, unsigned char previous = 0) const;
     // Positions are relative to the text box top. Its first baseline is ascent().
     TextLayout layout(std::string_view text, int wrapWidth = 0) const;
+    TextLayout layoutCentered(std::string_view text, int wrapWidth) const;
     const std::vector<FontLayer>& layers() const { return layers_; }
 
 private:

@@ -293,6 +293,13 @@ void testFonts(const std::filesystem::path& fixtures, const std::filesystem::pat
     expect(wrapped.width == 4 && wrapped.lines == 2 && wrapped.height == 4,
         "Word wrap or interline spacing differs");
     expect(wrapped.glyphs[1].destination.y == 4, "Wrapped baseline differs");
+    const auto centered = font.layoutCentered("A\n\nAB",20);
+    expect(centered.width == 20 && centered.height == 7 && centered.lines == 3 &&
+        centered.lineWidths == std::vector<int>({3,0,7}),"Centered text lost its individual line widths or empty line");
+    expect(centered.glyphs[0].destination.x == 11 && centered.glyphs[1].destination.x == 9 &&
+        centered.glyphs[2].destination.x == 11 && centered.glyphs[1].line == 2,
+        "Centering did not preserve glyph offsets and kerning on each line");
+    expectFailure([&] { font.layoutCentered("A",0); }, "positive");
     expect(font.layout("AB", 1).lines == 2, "A wide glyph must consume input during wrapping");
     expect(font.layout("A\r\nB\n").lines == 3, "CRLF or trailing newline handling differs");
     expect(font.layout("\n\n").lines == 3, "Empty lines disappeared");
