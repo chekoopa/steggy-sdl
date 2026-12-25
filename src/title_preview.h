@@ -2,12 +2,15 @@
 
 #include "menu_preview.h"
 #include "stomped_board_preview.h"
+#include "options_dialog.h"
+#include <functional>
 
 // Title -> IntroScreen -> Stomped, using the original resources.
 class TitlePreview : private Sexy::ButtonListener {
 public:
+    using ApplySettings = std::function<bool(const GameSettings&)>;
     TitlePreview(SDL_Renderer* renderer, Uint32 windowId, const ImageLoader& resources,
-        const std::string& propertiesFile);
+        const std::string& propertiesFile, GameSettings settings = {}, ApplySettings applySettings = {});
     TitlePreview(TitlePreview&&) = delete;
     TitlePreview& operator=(TitlePreview&&) = delete;
     void handleEvent(const SDL_Event& event, bool focused);
@@ -25,21 +28,32 @@ public:
     std::size_t stompedSet() const { return menu_->stompedSet(); }
     std::string stompedResource() const { return menu_->stompedResource(); }
     bool showingBoard() const { return bool(board_); }
-    bool paused() const { return board_ && board_->paused(); }
+    bool paused() const { return optionsPending_ || options_ || (board_ && board_->paused()); }
+    bool showingOptions() const { return optionsPending_ || bool(options_); }
+    const OptionsDialog* options() const { return options_.get(); }
+    const GameSettings& settings() const { return settings_; }
     const StompedBoardPreview* board() const { return board_.get(); }
     std::string boardTitle() const { return board_ ? board_->round().title : ""; }
     std::size_t boardRound() const { return board_ ? board_->roundIndex() : 0; }
 private:
     void ButtonDepress(int id) override;
+    void ensureCursors();
+    void drawCursor();
     SDL_Renderer* renderer_;
     Uint32 windowId_;
     const ImageLoader& resources_;
     Properties properties_;
+    GameSettings settings_;
+    ApplySettings applySettings_;
     UiImage title_, greenbar_;
     SdlUiFont font_;
     Sexy::HyperlinkWidget play_;
     WidgetHost host_;
     std::unique_ptr<MenuPreview> menu_;
     std::unique_ptr<StompedBoardPreview> board_;
+    std::unique_ptr<OptionsDialog> options_;
+    std::array<std::unique_ptr<UiImage>,3> cursors_;
+    bool optionsPending_ = false, focused_ = false, pointerInside_ = false;
+    SDL_Point pointer_{};
     bool playRequested_ = false, showingMenu_ = false;
 };

@@ -309,7 +309,11 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
         SDL_CreateSoftwareRenderer(surface.get()), SDL_DestroyRenderer);
     expect(bool(renderer), SDL_GetError());
     const ImageLoader resources(data);
-    TitlePreview title(renderer.get(), 7, resources, "properties/default.xml");
+    unsigned settingsApplyCalls = 0;
+    bool rejectSettings = false;
+    TitlePreview title(renderer.get(), 7, resources, "properties/default.xml",{},[&](const GameSettings&) {
+        ++settingsApplyCalls; return !rejectSettings;
+    });
     expect(title.progress() == 0 && !title.ready(), "Menu resources loaded before update");
     title.handleEvent(pointer(SDL_MOUSEBUTTONDOWN, 320, 450), true);
     title.handleEvent(pointer(SDL_MOUSEBUTTONUP, 320, 450), true);
@@ -352,6 +356,110 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
         title.draw();
         expect(SDL_SaveBMP(surface.get(), (parent / name).u8string().c_str()) == 0, SDL_GetError());
     };
+    click(90,260);
+    expect(title.showingOptions() && title.options() && title.options()->bounds().x == 205 &&
+        title.options()->bounds().y == 50 && title.options()->bounds().h == 339,"Sidebar did not open the native Options geometry");
+    click(480,430);
+    expect(title.menuPage() == IntroPage::Main && title.showingOptions(),"Modal Options passed a click through to Next");
+    title.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,508,134),true);
+    title.handleEvent(pointer(SDL_MOUSEMOTION,600,134),true);
+    title.handleEvent(pointer(SDL_MOUSEBUTTONUP,600,134),true);
+    expect(title.options()->settings().musicVolume == 1,"Options thumb capture failed outside the slider");
+    click(451,134); click(404,166);
+    expect(title.options()->settings().musicVolume == 0.5 && title.options()->settings().soundVolume == 0.25,
+        "Volume track click or release notification differs");
+    title.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,263,198),true);
+    expect(title.options()->settings().fullscreen,"Fullscreen checkbox did not toggle on press");
+    title.handleEvent(pointer(SDL_MOUSEBUTTONUP,10,10),true);
+    click(391,198);
+    title.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,448,134),true);
+    title.handleEvent(SDL_Event{},false);
+    title.handleEvent(pointer(SDL_MOUSEMOTION,540,134),true);
+    title.handleEvent(pointer(SDL_MOUSEBUTTONUP,540,134),true);
+    expect(title.options()->settings().musicVolume == 0.5,"Focus loss did not cancel slider capture");
+    capture("options-preview.bmp");
+    const auto dialogPixels = resources.load("images/dialog");
+    std::vector<std::uint32_t> optionsPixels(640*480);
+    expect(SDL_RenderReadPixels(renderer.get(),nullptr,SDL_PIXELFORMAT_ARGB8888,
+        optionsPixels.data(),640*sizeof(std::uint32_t)) == 0,SDL_GetError());
+    unsigned skinPixels = 0;
+    for (unsigned corner = 0; corner < 4; ++corner) {
+        for (int y = 0; y < 30; ++y) {
+            for (int x = (corner&1 ? 16 : 0); x < 30; ++x) {
+                const int sourceX = (corner&1 ? 96 : 0)+x, sourceY = (corner&2 ? 96 : 0)+y;
+                const auto pixel = dialogPixels.pixels[std::size_t(sourceY*144+sourceX)];
+                if ((pixel>>24) != 255) { continue; }
+                const int targetX = 205+(corner&1 ? 332 : 0)+x, targetY = 50+(corner&2 ? 291 : 0)+y;
+                expect(optionsPixels[std::size_t(targetY*640+targetX)] == pixel,"Dialog tiling changed an opaque native corner pixel");
+                ++skinPixels;
+            }
+        }
+    }
+    expect(skinPixels > 0,"No opaque Options skin pixels checked");
+    rejectSettings = true;
+    click(400,335);
+    expect(title.showingOptions() && settingsApplyCalls == 1 && title.settings().musicVolume == 0.85 &&
+        !title.settings().fullscreen,"Failed application closed Options or replaced the applied state");
+    capture("options-apply-error.bmp");
+    rejectSettings = false;
+    title.handleEvent(key(SDLK_RETURN),true); title.update();
+    expect(!title.showingOptions() && settingsApplyCalls == 2 && title.settings().musicVolume == 0.5 &&
+        title.settings().soundVolume == 0.25 && title.settings().fullscreen && title.settings().customCursors,
+        "DONE did not apply settings after the event batch");
+    title.handleEvent(SDL_Event{},false); title.draw();
+    std::vector<std::uint32_t> cursorBase(640*480), cursorExpected(640*480);
+    expect(SDL_RenderReadPixels(renderer.get(),nullptr,SDL_PIXELFORMAT_ARGB8888,
+        cursorBase.data(),640*sizeof(std::uint32_t)) == 0,SDL_GetError());
+    title.handleEvent(pointer(SDL_MOUSEMOTION,610,100),true);
+    capture("options-custom-cursor.bmp");
+    expect(SDL_RenderReadPixels(renderer.get(),nullptr,SDL_PIXELFORMAT_ARGB8888,
+        optionsPixels.data(),640*sizeof(std::uint32_t)) == 0,SDL_GetError());
+    const auto cursorPixels = resources.load("images/cursor1");
+    {
+        auto cursorCanvas = cursorBase;
+        std::unique_ptr<SDL_Surface,decltype(&SDL_FreeSurface)> cursorSurface(
+            SDL_CreateRGBSurfaceWithFormatFrom(cursorCanvas.data(),640,480,32,640*4,SDL_PIXELFORMAT_ARGB8888),SDL_FreeSurface);
+        expect(bool(cursorSurface),SDL_GetError());
+        std::unique_ptr<SDL_Renderer,decltype(&SDL_DestroyRenderer)> cursorRenderer(
+            SDL_CreateSoftwareRenderer(cursorSurface.get()),SDL_DestroyRenderer);
+        expect(bool(cursorRenderer),SDL_GetError());
+        UiImage cursor(cursorRenderer.get(),cursorPixels);
+        SdlUiGraphics cursorGraphics(cursorRenderer.get());
+        cursor.draw(cursorGraphics,610-cursorPixels.width/2,100-cursorPixels.height/2);
+        expect(SDL_RenderReadPixels(cursorRenderer.get(),nullptr,SDL_PIXELFORMAT_ARGB8888,
+            cursorExpected.data(),640*sizeof(std::uint32_t)) == 0,SDL_GetError());
+    }
+    unsigned cursorChanged = 0;
+    for (int y = 0; y < cursorPixels.height; ++y) {
+        for (int x = 0; x < cursorPixels.width; ++x) {
+            const int px = 610-cursorPixels.width/2+x, py = 100-cursorPixels.height/2+y;
+            if (px < 0 || px >= 640 || py < 0 || py >= 480) { continue; }
+            const auto offset = std::size_t(py*640+px);
+            expect(optionsPixels[offset] == cursorExpected[offset],"Custom cursor mask or central hotspot differs");
+            // Cursor1 has no fully opaque pixels: verify the actual blended image.
+            if (cursorExpected[offset] != cursorBase[offset]) { ++cursorChanged; }
+        }
+    }
+    expect(cursorChanged > 0,"Custom cursor reference drew no visible pixels");
+    click(90,260);
+    expect(title.options()->settings().customCursors && title.options()->settings().fullscreen &&
+        title.options()->settings().soundVolume == 0.25,"Reopened Options lost its settings");
+    click(263,198); click(391,198);
+    title.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,400,90),true);
+    title.handleEvent(pointer(SDL_MOUSEMOTION,410,100),true);
+    title.handleEvent(pointer(SDL_MOUSEBUTTONUP,410,100),true);
+    expect(title.options()->bounds().x == 215 && title.options()->bounds().y == 60,"Dialog drag did not move its controls");
+    capture("options-dragged.bmp");
+    title.handleEvent(key(SDLK_ESCAPE),true); title.update();
+    expect(!title.showingOptions() && !title.settings().customCursors && !title.settings().fullscreen && settingsApplyCalls == 3,
+        "Escape did not finish Options or restore system-cursor settings");
+    click(90,260); rejectSettings = true;
+    click(400,335);
+    expect(title.showingOptions() && settingsApplyCalls == 4,"Application failure was not retained for retry");
+    title.handleEvent(key(SDLK_ESCAPE),true); title.update(); rejectSettings = false;
+    expect(!title.showingOptions() && settingsApplyCalls == 4 && !title.paused(),
+        "Escape after an application error did not discard the draft and release the modal pause");
+
     title.handleEvent(pointer(SDL_MOUSEBUTTONDOWN, 480, 430), true);
     expect(title.menuPage() == IntroPage::Main, "Next activates before release");
     title.handleEvent(pointer(SDL_MOUSEBUTTONUP, 480, 430), true);
@@ -498,6 +606,28 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
     expect(!title.paused(),"Sidebar play button did not resume the game");
     click(110,297);
     expect(title.paused(),"Sidebar pause button did not stop the game");
+    click(90,260);
+    expect(title.showingOptions() && title.paused(),"Paused game did not open Options");
+    const auto modalGrid = title.board()->grid();
+    const auto modalTank = title.board()->tank().idleTicks();
+    for (unsigned i = 0; i < 500; ++i) { title.update(); }
+    click(60,170);
+    expect(title.showingBoard() && title.showingOptions() && title.board()->grid().cells == modalGrid.cells &&
+        title.board()->grid().originY == modalGrid.originY && title.board()->tank().idleTicks() == modalTank,
+        "Options advanced the paused game or passed New Game through");
+    capture("options-paused-board.bmp");
+    title.handleEvent(key(SDLK_ESCAPE),true); title.update();
+    expect(!title.showingOptions() && title.paused(),"Closing Options removed the player's manual pause");
+    click(110,297);
+    expect(!title.paused(),"Manual pause did not resume after closing Options");
+    click(90,260);
+    expect(title.paused() && title.showingOptions(),"Options did not pause a running game");
+    const auto runningTank = title.board()->tank().idleTicks();
+    for (unsigned i = 0; i < 100; ++i) { title.update(); }
+    expect(title.board()->tank().idleTicks() == runningTank,"Modal pause did not stop the simulation");
+    title.handleEvent(key(SDLK_ESCAPE),true); title.update();
+    expect(!title.showingOptions() && !title.paused(),"Closing Options did not resume an originally running game");
+    click(110,297);
     click(60, 170);
     expect(!title.showingBoard() && title.menuPage() == IntroPage::Main,
         "Snapshot New Game did not return to the menu");

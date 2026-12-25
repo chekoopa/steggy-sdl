@@ -29,6 +29,7 @@ public:
     void FillRect(int x, int y, int width, int height) override;
     void DrawImage(SDL_Texture* texture, const SDL_Rect& source, int x, int y) override;
     void drawImageStretched(SDL_Texture* texture, const SDL_Rect& source, int x, int y, int width, int height);
+    void drawImageBox(SDL_Texture* texture, const SDL_Rect& source, const SDL_Rect& destination);
     void fillPolygon(const std::vector<SDL_Point>& points, SDL_Color color);
     void ClipRect(int x, int y, int width, int height) override;
 private:
@@ -75,6 +76,7 @@ public:
     void handleEvent(const SDL_Event& event);
     void update();
     void draw(SDL_Renderer* renderer);
+    int cursorKind() const { const auto* w = capture_ ? capture_ : over_; return w ? w->CursorKind() : 0; }
 private:
     void position(int x, int y);
     void hover(Sexy::Widget* widget);

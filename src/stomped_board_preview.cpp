@@ -44,6 +44,7 @@ StompedBoardPreview::StompedBoardPreview(SDL_Renderer* renderer, Uint32 windowId
       textWords_(renderer, resources.load("images/textwords")),
       popupFont_(BitmapFont::load(resources,"data/AnnounceFont.txt")), popupText_(renderer,popupFont_),
       newGame_(0, *this, buttons_, {0,0,102,52}, {103,0,102,52}),
+      optionsButton_(1, *this, buttons_, {207,0,89,32}, {207,34,89,33}),
       pauseButton_(3, *this, pauseButtons_, {0,0,25,24}, {25,0,25,24}),
       host_(windowId)
 {
@@ -77,6 +78,7 @@ StompedBoardPreview::StompedBoardPreview(SDL_Renderer* renderer, Uint32 windowId
     }
     newGame_.Resize(24, 148, 104, 54);
     host_.add(newGame_);
+    optionsButton_.Resize(31,243,91,34); host_.add(optionsButton_);
     pauseButton_.Resize(98,285,26,25); // Sidebar Resize, 0x4351B2.
     host_.add(pauseButton_);
     auto prepared = prepareStompedGrid(round().grid,random_);
@@ -95,6 +97,7 @@ StompedBoardPreview::StompedBoardPreview(SDL_Renderer* renderer, Uint32 windowId
 
 void StompedBoardPreview::handleEvent(const SDL_Event& event, bool focused)
 {
+    if (modalPaused_) { host_.setFocused(false); return; }
     host_.setFocused(focused);
     if (focused && !returnRequested_ && event.type == SDL_KEYDOWN && event.key.windowID == windowId_ &&
         !event.key.repeat && (event.key.keysym.sym == SDLK_ESCAPE || event.key.keysym.sym == SDLK_SPACE || event.key.keysym.sym == SDLK_p)) {
@@ -102,7 +105,7 @@ void StompedBoardPreview::handleEvent(const SDL_Event& event, bool focused)
         return;
     }
     if (!returnRequested_) { host_.handleEvent(event); }
-    if (!focused || returnRequested_ || paused_ || pressure_.lost()) { return; }
+    if (!focused || returnRequested_ || paused() || pressure_.lost()) { return; }
     if (event.type == SDL_MOUSEMOTION && event.motion.windowID == windowId_ &&
         event.motion.x >= 150 && event.motion.x < 640 && event.motion.y >= 0 && event.motion.y < 480) {
         angle_ = EggFlight::aimAngle(250 + horizontalOffset(),event.motion.x-150,event.motion.y);
@@ -129,12 +132,19 @@ void StompedBoardPreview::handleEvent(const SDL_Event& event, bool focused)
 void StompedBoardPreview::setPaused(bool paused)
 {
     paused_ = paused;
-    pauseButton_.setCrops({paused ? 50 : 0,0,25,24},{paused ? 75 : 25,0,25,24});
+    pauseButton_.setCrops({this->paused() ? 50 : 0,0,25,24},{this->paused() ? 75 : 25,0,25,24});
     host_.setFocused(false); // Cancel a captured press across the mode change.
+}
+void StompedBoardPreview::setModalPaused(bool value)
+{
+    modalPaused_ = value;
+    pauseButton_.setCrops({paused() ? 50 : 0,0,25,24},{paused() ? 75 : 25,0,25,24});
+    host_.setFocused(false);
 }
 void StompedBoardPreview::ButtonDepress(int id)
 {
     if (id == 0) { returnRequested_ = true; }
+    else if (id == 1) { optionsRequested_ = true; }
     else if (id == 3) { setPaused(!paused_); }
 }
 
@@ -241,7 +251,7 @@ std::optional<EggCellPosition> StompedBoardPreview::aimHint() const
 void StompedBoardPreview::update()
 {
     host_.update();
-    if (returnRequested_ || paused_) { return; }
+    if (returnRequested_ || paused()) { return; }
     launcher_.update();
     if (chargeSwap_.update() && pendingSwap_) {
         loaded_ = EggFlight::launch(250+horizontalOffset(),angle_,pendingSwap_->type,pendingSwap_->bonus);
@@ -485,7 +495,6 @@ void StompedBoardPreview::draw()
         screen.DrawImage(score_.texture(), {(digit-'0')*17,0,17,39},digitX,62);
         digitX += 15;
     }
-    screen.DrawImage(buttons_.texture(), {207,0,89,32}, 31, 243);
     screen.DrawImage(buttons_.texture(), {0,53,97,29}, 26, 414);
     {
         SdlUiGraphics field(renderer_, 150, 0);
@@ -709,7 +718,7 @@ void StompedBoardPreview::draw()
             const SDL_Color color = popup.yellow ? SDL_Color{255,255,0,255} : SDL_Color{150,150,255,255};
             popupText_.draw(layout,int(popup.x)+150,int(popup.y),color);
         }
-        if (paused_) {
+        if (paused()) {
             // 0x406D60: AnnounceFont, top 400, yellow, black shadow (+4,+4).
             // The EXE centers by literal "Paused" and localizes only its shadow.
             const auto label = popupFont_.layout("Paused");

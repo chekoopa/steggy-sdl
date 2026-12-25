@@ -2,11 +2,12 @@
 
 #include <stdexcept>
 #include <iostream>
+#include <algorithm>
 
 TitlePreview::TitlePreview(SDL_Renderer* renderer, Uint32 windowId, const ImageLoader& resources,
-    const std::string& propertiesFile)
+    const std::string& propertiesFile, GameSettings settings, ApplySettings applySettings)
     : renderer_(renderer), windowId_(windowId), resources_(resources),
-      properties_(Properties::parse(resources.readText(propertiesFile))),
+      properties_(Properties::parse(resources.readText(propertiesFile))), settings_(settings), applySettings_(std::move(applySettings)),
       title_(renderer, resources.load("images/title")), greenbar_(renderer, resources.load("images/greenbar")),
       font_(renderer, BitmapFont::load(resources, "data/whitefont.txt")), play_(1, *this), host_(windowId),
       menu_(std::make_unique<MenuPreview>(renderer, windowId, resources, properties_))
@@ -14,6 +15,7 @@ TitlePreview::TitlePreview(SDL_Renderer* renderer, Uint32 windowId, const ImageL
     if (title_.bounds().w != 640 || title_.bounds().h != 480) {
         throw std::runtime_error("Title preview requires the original 640x480 title image");
     }
+    if (settings_.customCursors) { ensureCursors(); }
     play_.mLabel = properties_.string("CLICK_HERE_TO_PLAY");
     play_.mFont = &font_;
     play_.mColor = {255, 255, 0, 255};
@@ -26,6 +28,16 @@ TitlePreview::TitlePreview(SDL_Renderer* renderer, Uint32 windowId, const ImageL
 
 void TitlePreview::handleEvent(const SDL_Event& event, bool focused)
 {
+    focused_ = focused;
+    if (event.type == SDL_MOUSEMOTION && event.motion.windowID == windowId_) {
+        pointer_ = {event.motion.x,event.motion.y}; pointerInside_ = pointer_.x >= 0 && pointer_.x < 640 && pointer_.y >= 0 && pointer_.y < 480;
+    } else if ((event.type == SDL_MOUSEBUTTONDOWN || event.type == SDL_MOUSEBUTTONUP) && event.button.windowID == windowId_) {
+        pointer_ = {event.button.x,event.button.y}; pointerInside_ = pointer_.x >= 0 && pointer_.x < 640 && pointer_.y >= 0 && pointer_.y < 480;
+    } else if (event.type == SDL_WINDOWEVENT && event.window.windowID == windowId_ && event.window.event == SDL_WINDOWEVENT_LEAVE) {
+        pointerInside_ = false;
+    }
+    if (optionsPending_) { return; }
+    if (options_) { options_->handleEvent(event,focused); return; }
     if (board_) {
         board_->handleEvent(event, focused);
     } else if (showingMenu_) {
@@ -33,6 +45,10 @@ void TitlePreview::handleEvent(const SDL_Event& event, bool focused)
     } else {
         host_.setFocused(focused);
         host_.handleEvent(event);
+    }
+    if ((board_ && board_->takeOptionsRequest()) || (showingMenu_ && menu_->takeOptionsRequest())) {
+        optionsPending_ = true; menu_->suspendInput();
+        if (board_) { board_->setModalPaused(true); }
     }
 }
 
@@ -43,6 +59,29 @@ void TitlePreview::ButtonDepress(int id)
 
 void TitlePreview::update()
 {
+    if (optionsPending_) {
+        try { options_ = std::make_unique<OptionsDialog>(renderer_,windowId_,resources_,properties_,settings_); }
+        catch (const std::exception& e) { std::cerr << "Could not open Options: " << e.what() << '\n'; if (board_) { board_->setModalPaused(false); } }
+        optionsPending_ = false;
+        return;
+    }
+    if (options_) {
+        options_->update();
+        if (options_->closeRequested()) {
+            if (options_->cancelled()) {
+                options_.reset(); menu_->suspendInput();
+                if (board_) { board_->setModalPaused(false); }
+                return;
+            }
+            try {
+                if (options_->settings().customCursors) { ensureCursors(); }
+                if (applySettings_ && !applySettings_(options_->settings())) { options_->applyFailed(); return; }
+                settings_ = options_->settings(); options_.reset(); menu_->suspendInput();
+                if (board_) { board_->setModalPaused(false); }
+            } catch (const std::exception& e) { std::cerr << "Could not apply Options: " << e.what() << '\n'; options_->applyFailed(); }
+        }
+        return;
+    }
     if (board_) {
         board_->update();
         if (board_->returnRequested()) {
@@ -83,16 +122,36 @@ void TitlePreview::update()
 
 void TitlePreview::draw()
 {
-    if (board_) { board_->draw(); return; }
-    if (showingMenu_) { menu_->draw(); return; }
-    SdlUiGraphics graphics(renderer_);
-    title_.draw(graphics, 0, 0);
-    auto bar = greenbar_.bounds();
-    bar.w = int(bar.w * progress());
-    if (bar.w > 0) { graphics.DrawImage(greenbar_.texture(), bar, 152, 406); }
-    if (play_.mVisible) {
-        graphics.SetColor({0,0,0,150});
-        graphics.FillRect(190, 432, 260, 40);
+    if (board_) { board_->draw(); }
+    else if (showingMenu_) { menu_->draw(); }
+    else {
+        SdlUiGraphics graphics(renderer_);
+        title_.draw(graphics, 0, 0);
+        auto bar = greenbar_.bounds();
+        bar.w = int(bar.w * progress());
+        if (bar.w > 0) { graphics.DrawImage(greenbar_.texture(), bar, 152, 406); }
+        if (play_.mVisible) {
+            graphics.SetColor({0,0,0,150});
+            graphics.FillRect(190, 432, 260, 40);
+        }
+        host_.draw(renderer_);
     }
-    host_.draw(renderer_);
+    if (options_) { options_->draw(); }
+    drawCursor();
+}
+
+void TitlePreview::ensureCursors()
+{
+    const char* names[] = {"images/cursor1","images/pointer2","images/overhand"};
+    for (unsigned i = 0; i < cursors_.size(); ++i) {
+        if (!cursors_[i]) { cursors_[i] = std::make_unique<UiImage>(renderer_,resources_.load(names[i])); }
+    }
+}
+void TitlePreview::drawCursor()
+{
+    if (!settings_.customCursors || !focused_ || !pointerInside_) { return; }
+    const int kind = options_ ? options_->cursorKind() : board_ ? board_->cursorKind() : showingMenu_ ? menu_->cursorKind() : host_.cursorKind();
+    const auto& cursor = *cursors_[std::size_t(std::clamp(kind,0,2))];
+    SdlUiGraphics g(renderer_);
+    cursor.draw(g,pointer_.x-cursor.bounds().w/2,pointer_.y-cursor.bounds().h/2);
 }

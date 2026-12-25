@@ -31,7 +31,10 @@ public:
     void update();
     void draw();
     bool returnRequested() const { return returnRequested_; }
-    bool paused() const { return paused_; }
+    bool paused() const { return paused_ || modalPaused_; }
+    void setModalPaused(bool paused);
+    bool takeOptionsRequest() { const bool value = optionsRequested_; optionsRequested_ = false; return value; }
+    int cursorKind() const { return host_.cursorKind(); }
     std::size_t roundIndex() const { return progress_.index(); }
     const StompedRound& round() const { return levels_.rounds.at(roundIndex()); }
     bool clearingRound() const { return progress_.clearing(); }
@@ -108,7 +111,7 @@ private:
     std::vector<UiImage> shellAtlases_;
     BitmapFont popupFont_;
     TextRenderer popupText_;
-    AtlasButton newGame_, pauseButton_;
+    AtlasButton newGame_, optionsButton_, pauseButton_;
     WidgetHost host_;
     std::optional<EggFlight> loaded_;
     ChargeSwap chargeSwap_;
@@ -137,5 +140,5 @@ private:
     int mouseY_ = 382;
     bool returnRequested_ = false;
     bool transitionFailed_ = false;
-    bool paused_ = false;
+    bool paused_ = false, modalPaused_ = false, optionsRequested_ = false;
 };

@@ -30,6 +30,8 @@ public:
     std::string stompedResource() const;
     bool takeStompedStart() { return state_.takeStompedStart(); }
     void returnToMain() { state_.newGame(); }
+    bool takeOptionsRequest() { const bool value = optionsRequested_; optionsRequested_ = false; return value; }
+    int cursorKind() const { return host_.cursorKind(); }
     void suspendInput() { focused_ = false; host_.setFocused(false); }
 private:
     struct SidebarListener : Sexy::ButtonListener {
@@ -55,5 +57,5 @@ private:
     AtlasButton* next_ = nullptr;
     AtlasButton* back_ = nullptr;
     WidgetHost host_;
-    bool focused_ = false;
+    bool focused_ = false, optionsRequested_ = false;
 };

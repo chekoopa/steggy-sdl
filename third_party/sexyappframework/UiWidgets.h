@@ -55,6 +55,7 @@ public:
     virtual void MouseDown(int, int, int, int) {}
     virtual void MouseUp(int, int, int, int) {}
     virtual void MouseWheel(int) {}
+    virtual int CursorKind() const { return 0; }
 };
 
 class ButtonWidget : public Widget {
@@ -65,12 +66,59 @@ public:
     const Font* mFont = nullptr; // Borrowed; no implicit system font fallback.
     ButtonListener& mButtonListener;
     bool IsButtonDown() const;
+    int CursorKind() const override { return 1; }
     void MouseEnter() override;
     void MouseLeave() override;
     void MouseMove(int x, int y) override;
     void MouseDown(int x, int y, int button, int clicks) override;
     void MouseUp(int x, int y, int button, int clicks) override;
     void Update() override;
+};
+
+// Adapted horizontal Slider/Checkbox from the same upstream framework revision.
+class SliderListener {
+public:
+    virtual ~SliderListener() = default;
+    virtual void SliderVal(int id, double value) = 0;
+};
+class Slider : public Widget {
+public:
+    Slider(SDL_Texture* track, SDL_Texture* thumb, SDL_Rect trackBounds, SDL_Rect thumbBounds,
+        int id, SliderListener& listener);
+    void SetValue(double value);
+    double value() const { return value_; }
+    void Draw(Graphics* graphics) override;
+    void MouseDown(int x, int y, int button, int clicks) override;
+    void MouseMove(int x, int y) override;
+    void MouseUp(int x, int y, int button, int clicks) override;
+    int CursorKind() const override;
+private:
+    SDL_Texture *track_, *thumb_;
+    SDL_Rect trackBounds_, thumbBounds_;
+    int id_, relX_ = 0, mouseX_ = -1;
+    SliderListener& listener_;
+    double value_ = 0;
+};
+class CheckboxListener {
+public:
+    virtual ~CheckboxListener() = default;
+    virtual void CheckboxChecked(int id, bool checked) = 0;
+};
+class Checkbox : public Widget {
+public:
+    Checkbox(SDL_Texture* uncheckedImage, SDL_Texture* checkedImage, SDL_Rect bounds,
+        int id, CheckboxListener& listener);
+    void SetChecked(bool checked) { checked_ = checked; }
+    bool checked() const { return checked_; }
+    void Draw(Graphics* graphics) override;
+    void MouseDown(int x, int y, int button, int clicks) override;
+    int CursorKind() const override { return 1; }
+private:
+    SDL_Texture *unchecked_, *checkedImage_;
+    SDL_Rect bounds_;
+    int id_;
+    CheckboxListener& listener_;
+    bool checked_ = false;
 };
 
 class HyperlinkWidget : public ButtonWidget {

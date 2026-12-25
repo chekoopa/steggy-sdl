@@ -152,7 +152,23 @@ int runPlatform(const Options& options)
     // These are the common framework's defaults. Game-specific setup is pending.
     constexpr int logicalWidth = 640;
     constexpr int logicalHeight = 480;
-    const Uint32 windowFlags = smokeTest ? SDL_WINDOW_HIDDEN : SDL_WINDOW_RESIZABLE;
+    GameSettings settings;
+    std::filesystem::path settingsPath;
+    if (options.titlePreview) {
+        char* base = SDL_GetBasePath();
+        if (!base) { return reportSdlError("SDL_GetBasePath"); }
+        settingsPath = std::filesystem::u8path(base)/"dynomite-sdl.settings";
+        SDL_free(base);
+        try { settings = loadGameSettings(settingsPath); }
+        catch (const std::exception& e) { std::cerr << "Could not load settings: " << e.what() << '\n'; }
+        if (smokeTest) { settings.fullscreen = false; settings.customCursors = false; }
+    }
+    const Uint32 windowFlags = smokeTest ? Uint32(SDL_WINDOW_HIDDEN) : Uint32(SDL_WINDOW_RESIZABLE) |
+        (settings.fullscreen ? Uint32(SDL_WINDOW_FULLSCREEN_DESKTOP) : 0u);
+    struct CursorRestore {
+        int original = SDL_ShowCursor(SDL_QUERY);
+        ~CursorRestore() { SDL_ShowCursor(original); }
+    } cursorRestore;
 
     std::unique_ptr<SDL_Window, decltype(&SDL_DestroyWindow)> window(
         SDL_CreateWindow("Dynomite SDL - platform bootstrap",
@@ -189,7 +205,21 @@ int runPlatform(const Options& options)
     std::unique_ptr<TitlePreview> titlePreview;
     if (options.titlePreview) {
         titlePreview = std::make_unique<TitlePreview>(renderer.get(), SDL_GetWindowID(window.get()),
-            *resources, options.propertiesFile);
+            *resources, options.propertiesFile,settings,[&](const GameSettings& proposed) {
+                const Uint32 previous = SDL_GetWindowFlags(window.get())&SDL_WINDOW_FULLSCREEN_DESKTOP;
+                const Uint32 requested = proposed.fullscreen ? Uint32(SDL_WINDOW_FULLSCREEN_DESKTOP) : 0u;
+                if (requested != previous && SDL_SetWindowFullscreen(window.get(),requested) != 0) {
+                    std::cerr << "Could not change fullscreen: " << SDL_GetError() << '\n'; return false;
+                }
+                try { saveGameSettings(settingsPath,proposed); }
+                catch (const std::exception& e) {
+                    SDL_SetWindowFullscreen(window.get(),previous);
+                    std::cerr << "Could not save settings: " << e.what() << '\n'; return false;
+                }
+                SDL_ShowCursor(proposed.customCursors ? SDL_DISABLE : SDL_ENABLE);
+                return true;
+            });
+        SDL_ShowCursor(settings.customCursors ? SDL_DISABLE : SDL_ENABLE);
         std::cout << "Title -> IntroScreen preview (loading, modes, difficulty, Fossil rules)\n";
     }
     SDL_Rect destination{};
@@ -303,7 +333,9 @@ int runPlatform(const Options& options)
         }
         while (updateClock.takeUpdate()) {
             if (titlePreview) {
+                const bool wasPaused = titlePreview->paused();
                 titlePreview->update();
+                if (wasPaused != titlePreview->paused()) { updateClock.beginFrame(SDL_GetTicks64(),true); }
             }
             ++updateCount;
         }

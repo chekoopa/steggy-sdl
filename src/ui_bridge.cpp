@@ -317,3 +317,28 @@ void WidgetHost::draw(SDL_Renderer* renderer)
         }
     }
 }
+
+void SdlUiGraphics::drawImageBox(SDL_Texture* texture, const SDL_Rect& src, const SDL_Rect& dst)
+{
+    const int cw = src.w/3, ch = src.h/3;
+    if (cw < 1 || ch < 1 || dst.w < 2*cw || dst.h < 2*ch) { throw std::invalid_argument("Unsupported image box geometry"); }
+    const int widths[] = {cw,dst.w-2*cw,cw}, heights[] = {ch,dst.h-2*ch,ch};
+    const int middleW = src.w-2*cw, middleH = src.h-2*ch;
+    int top = dst.y;
+    for (int row = 0; row < 3; ++row) {
+        int left = dst.x;
+        const int sy = src.y+(row == 0 ? 0 : row == 1 ? ch : src.h-ch);
+        const int tileH = row == 1 ? middleH : ch;
+        for (int col = 0; col < 3; ++col) {
+            const int sx = src.x+(col == 0 ? 0 : col == 1 ? cw : src.w-cw);
+            const int tileW = col == 1 ? middleW : cw;
+            for (int y = 0; y < heights[row]; y += tileH) {
+                for (int x = 0; x < widths[col]; x += tileW) {
+                    DrawImage(texture,{sx,sy,std::min(tileW,widths[col]-x),std::min(tileH,heights[row]-y)},left+x,top+y);
+                }
+            }
+            left += widths[col];
+        }
+        top += heights[row];
+    }
+}

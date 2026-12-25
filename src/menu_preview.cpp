@@ -153,6 +153,7 @@ void MenuPreview::ButtonDepress(int id)
 void MenuPreview::SidebarListener::ButtonDepress(int id)
 {
     if (id == 0) { owner_.state_.newGame(); }
+    else if (id == 1) { owner_.optionsRequested_ = true; }
 }
 
 void MenuPreview::layout()
