@@ -540,7 +540,7 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
     firstEntry.handleEvent(key(SDLK_ESCAPE),true);
     for (unsigned i = 0; i < 90 && firstEntry.shotInFlight(); ++i) { firstEntry.update(); }
     expect(!firstEntry.shotInFlight() && firstEntry.enteringRound() && firstEntry.pressure().remaining() == 99 &&
-        firstEntry.lastResolution().matched.empty() && firstEntry.round().grid.cells == first.grid.cells,
+        firstEntry.lastResolution().matched.empty() && firstEntry.round().grid.cells == first.grid.cells && firstEntry.mamaWarning().ticks() == 0,
         "Shot into the descending first field did not finish during the title phase or modified its source");
     bool differentLanding = false;
     for (int col = 0; col < StompedGrid::columns; ++col) {
@@ -748,7 +748,8 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
     cleared.handleEvent(key(SDLK_ESCAPE),true);
     for (unsigned i = 0; i < 700; ++i) { cleared.update(); }
     expect(cleared.clearingRound() && cleared.roundIndex() == 0 && cleared.score() == 120 &&
-        cleared.grid().originY == clearYAtPause,"Pause advanced Cleared, its award clock or the next round");
+        cleared.grid().originY == clearYAtPause && cleared.mamaWarning().ticks() == 2,
+        "Pause advanced Cleared, its award clock or the next round");
     cleared.handleEvent(key(SDLK_ESCAPE),true);
     cleared.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,400,60),true);
     expect(!cleared.shotInFlight(),"Clearing round accepted another shot");
@@ -779,6 +780,7 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
         "Round advance did not retain the old charge and start Zig Zag above the field");
     expect(cleared.scorePopups().size() == 1 && cleared.scorePopups()[0].remaining == 75,
         "First completion popup did not retain the source's extra 75 ticks across round advance");
+    expect(cleared.mamaWarning().ticks() == 2,"Next round reset the retained Mama warning clock");
     cleared.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,400,0),true);
     expect(!cleared.shotInFlight(),"Incoming round accepted a shot while geometry/charge were blocked");
     cleared.draw();
@@ -1203,6 +1205,74 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
     expect(!raisedWarning.bonuses().active(5) && raisedWarning.pressure().lost() && !raisedWarning.clearingRound(),
         "Expired SDL raise permanently suppressed loss on a grid that remained unsafe");
 
+    // The warning follows remaining shots, separately from the slowly easing meter.
+    auto warningLevels = originalLevels;
+    auto& warningRound = warningLevels.rounds[0];
+    warningRound.intervalParameter = 5;
+    warningRound.grid = {};
+    warningRound.grid.originY = 25; warningRound.grid.setEggTypeLimit(5);
+    warningRound.grid.cells[0] = 5;
+    warningRound.eggSequence.fill(20); warningRound.extraSequence.fill(0);
+    for (unsigned i = 0; i < 5; ++i) { warningRound.eggSequence[i] = std::uint8_t(i+1); }
+    auto warningBoard = settledBoard(renderer.get(),7,resources,warningLevels,1,24690);
+    const auto finishWarningShot = [&] {
+        for (unsigned i = 0; i < 100 && !warningBoard.hasLoadedEgg(); ++i) { warningBoard.update(); }
+        warningBoard.handleEvent(pointer(SDL_MOUSEMOTION,400,0),true);
+        warningBoard.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,400,0),true);
+        expect(warningBoard.shotInFlight(),"Warning fixture could not launch its next scripted shot");
+        for (unsigned i = 0; i < 300 && warningBoard.shotInFlight(); ++i) { warningBoard.update(); }
+        expect(!warningBoard.shotInFlight() && !warningBoard.clearingRound(),"Warning fixture shot did not complete normally");
+    };
+    warningBoard.update();
+    finishWarningShot();
+    expect(warningBoard.pressure().remaining() == 4 && !warningBoard.mamaWarning().alpha(4),"Four-shot interval showed a warning");
+    finishWarningShot();
+    expect(warningBoard.pressure().remaining() == 3 && warningBoard.mamaWarning().ticks() == 1 &&
+        warningBoard.mamaWarning().alpha(3) == 2,"Shot completion did not advance the newly enabled warning on the same tick");
+    warningBoard.update();
+    expect(warningBoard.mamaWarning().alpha(3) == 255,"Warning did not reach its pulse maximum");
+    warningBoard.draw();
+    expect(SDL_RenderReadPixels(renderer.get(),nullptr,SDL_PIXELFORMAT_ARGB8888,
+        boardPixels.data(),640*sizeof(std::uint32_t)) == 0,SDL_GetError());
+    const auto glow = resources.load("images/thermoglow");
+    unsigned glowPixels = 0;
+    for (int y = 0; y < glow.height; ++y) {
+        for (int x = 0; x < glow.width; ++x) {
+            const auto pixel = glow.pixels[std::size_t(y*glow.width+x)];
+            if ((pixel>>24) != 255) { continue; }
+            const int px = 150+250+warningBoard.boardWidth()/2+7-45+x;
+            expect((boardPixels[std::size_t((364+y)*640+px)]&0xffffff) == (pixel&0xffffff),
+                "Thermoglow did not use its original masked pixels, position or foreground layer");
+            ++glowPixels;
+        }
+    }
+    expect(glowPixels > 0,"No opaque Thermoglow pixels verified");
+    expect(SDL_SaveBMP(surface.get(),(parent / "stomped-mama-warning-full.bmp").u8string().c_str()) == 0,SDL_GetError());
+    for (unsigned i = 0; i < 62; ++i) { warningBoard.update(); }
+    expect(warningBoard.mamaWarning().ticks() == 63 && warningBoard.mamaWarning().alpha(3) == 128,"Warning did not fade to its midpoint");
+    warningBoard.handleEvent(key(SDLK_ESCAPE),true);
+    for (unsigned i = 0; i < 300; ++i) { warningBoard.update(); }
+    expect(warningBoard.mamaWarning().ticks() == 63,"Pause advanced the warning pulse");
+    warningBoard.draw();
+    expect(SDL_RenderFlush(renderer.get()) == 0,SDL_GetError());
+    expect(SDL_SaveBMP(surface.get(),(parent / "stomped-mama-warning-paused.bmp").u8string().c_str()) == 0,SDL_GetError());
+    warningBoard.handleEvent(key(SDLK_ESCAPE),true);
+    for (unsigned i = 0; i < 62; ++i) { warningBoard.update(); }
+    expect(warningBoard.mamaWarning().alpha(3) == 2,"Warning did not finish its fade after resuming");
+    warningBoard.draw();
+    expect(SDL_RenderFlush(renderer.get()) == 0,SDL_GetError());
+    expect(SDL_SaveBMP(surface.get(),(parent / "stomped-mama-warning-dim.bmp").u8string().c_str()) == 0,SDL_GetError());
+    warningBoard.update();
+    expect(warningBoard.mamaWarning().alpha(3) == 255,"Warning did not repeat after 125 active updates");
+    finishWarningShot();
+    expect(warningBoard.pressure().remaining() == 2 && warningBoard.mamaWarning().alpha(2),"Two-shot warning disappeared");
+    finishWarningShot();
+    expect(warningBoard.pressure().remaining() == 1 && warningBoard.mamaWarning().alpha(1),"Last-shot warning disappeared");
+    finishWarningShot();
+    expect(warningBoard.pressure().remaining() == 5 && warningBoard.pressure().meter() > 0 &&
+        warningBoard.mamaWarning().ticks() == 2 && !warningBoard.mamaWarning().alpha(5),
+        "Refilled interval retained glow because the meter had not yet drained");
+
     // Controlled pressure fixture: three distinct attachments, then the original 2-pixel descent.
     auto pressureLevels = originalLevels;
     auto& pressureRound = pressureLevels.rounds[0];
@@ -1285,17 +1355,20 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
     auto lost = settledBoard(renderer.get(),7,resources,std::move(rescueLevels),1,24690);
     for (unsigned i = 0; i < 325; ++i) { lost.update(); }
     expect(!lost.pressure().lost() && lost.pressure().dangerTicks() == 325,"SDL loss deadline fired too early");
+    const auto lossWarningClock = lost.mamaWarning().ticks();
     lost.handleEvent(key(SDLK_ESCAPE),true);
     for (unsigned i = 0; i < 1000; ++i) { lost.update(); }
-    expect(!lost.pressure().lost() && lost.pressure().dangerTicks() == 325,"Paused warning advanced to defeat");
+    expect(!lost.pressure().lost() && lost.pressure().dangerTicks() == 325 && lost.mamaWarning().ticks() == lossWarningClock,
+        "Paused warning advanced to defeat");
     lost.handleEvent(key(SDLK_ESCAPE),true);
     lost.update();
     expect(lost.pressure().phase() == StompedPressure::Phase::Crushing,"SDL loss deadline did not begin crushing");
+    expect(lost.mamaWarning().ticks() == lossWarningClock,"Crushing advanced the warning clock");
     lost.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,400,0),true);
     expect(!lost.shotInFlight(),"Loss state accepted another shot");
     for (unsigned i = 0; i < 160; ++i) { lost.update(); }
     expect(lost.pressure().phase() == StompedPressure::Phase::GameOver && lost.pressure().gameOverAlpha() == 255 &&
-        !lost.clearingRound() && lost.roundIndex() == 0 && lost.score() == 0,
+        !lost.clearingRound() && lost.roundIndex() == 0 && lost.score() == 0 && !lost.mamaWarning().alpha(lost.pressure().remaining()),
         "GameOver fade, round lock or non-scoring destruction differs");
     lost.draw();
     expect(SDL_SaveBMP(surface.get(),(parent / "stomped-game-over.bmp").u8string().c_str()) == 0,SDL_GetError());

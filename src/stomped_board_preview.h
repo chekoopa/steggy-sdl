@@ -14,6 +14,7 @@
 #include "timed_bonuses.h"
 #include "stomped_score.h"
 #include "stomped_pressure.h"
+#include "mama_warning.h"
 #include "ui_bridge.h"
 #include <optional>
 
@@ -60,6 +61,7 @@ public:
     const AimGuide& aimGuide() const { return aimGuide_; }
     std::uint64_t score() const { return scoring_.total(); }
     const StompedPressure& pressure() const { return pressure_; }
+    const MamaWarning& mamaWarning() const { return mamaWarning_; }
 private:
     void loadNextEgg();
     std::optional<QueuedEgg> nextQueuedEgg();
@@ -80,12 +82,13 @@ private:
     StompedScore scoring_;
     StompedGrid grid_;
     StompedPressure pressure_;
+    MamaWarning mamaWarning_;
     RoundArrival arrival_;
     EggQueue queue_;
     EggRandom random_;
     UiImage sidebar_, background_, eggs_, bomb_, sparks_, buttons_, score_, leftWall_, rightWall_, overlap_, sling_, cleared_;
     UiImage bonusEggs_, bonusViews_, aimX_, pauseButtons_;
-    UiImage gameOver_, mamaMeter_, mamaPortrait_;
+    UiImage gameOver_, mamaMeter_, mamaPortrait_, thermoGlow_;
     UiImage booms_, yolkSheet_, eggWhite_, wowStars_, babySheet_, rubberBand_, handSheet_, steggy_, steggyTerror_, alert_;
     UiImage eggPiles_, rope_, ceiling_, foot_, tankSheet_, tankEyes_, tankMouth_, tankTerror_, tankSweat_, textBalloons_, textWords_;
     std::vector<UiImage> shellAtlases_;

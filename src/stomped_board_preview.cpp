@@ -26,6 +26,7 @@ StompedBoardPreview::StompedBoardPreview(SDL_Renderer* renderer, Uint32 windowId
       pauseButtons_(renderer, resources.load("images/pausebuttons",false)),
       gameOver_(renderer, resources.load("images/gameover")), mamaMeter_(renderer, resources.load("images/mamameter")),
       mamaPortrait_(renderer, resources.load("images/mamaportrait")),
+      thermoGlow_(renderer, resources.load("images/thermoglow")),
       booms_(renderer, resources.load("images/boomsheet")),
       yolkSheet_(renderer, resources.load("images/yolksheet")), eggWhite_(renderer, resources.load("images/eggwhite")),
       wowStars_(renderer, resources.load("images/wowstarsheet")),
@@ -47,6 +48,7 @@ StompedBoardPreview::StompedBoardPreview(SDL_Renderer* renderer, Uint32 windowId
         background_.bounds().h != 480 || bonusEggs_.bounds().w != 260 || bonusEggs_.bounds().h != 29 ||
         bonusViews_.bounds().w != 330 || bonusViews_.bounds().h != 34 || pauseButtons_.bounds().w != 202 || pauseButtons_.bounds().h != 24 ||
         score_.bounds().w != 187 || score_.bounds().h != 39 || mamaMeter_.bounds().w != 78 || mamaMeter_.bounds().h != 185 ||
+        thermoGlow_.bounds().w != 91 || thermoGlow_.bounds().h != 93 ||
         bomb_.bounds().w != 79 || bomb_.bounds().h != 101 || sparks_.bounds().w != 33 || sparks_.bounds().h != 11 ||
         booms_.bounds().w != 704 || booms_.bounds().h != 246 || yolkSheet_.bounds().w != 74 || yolkSheet_.bounds().h != 60 ||
         eggWhite_.bounds().w != 10 || eggWhite_.bounds().h != 10 || wowStars_.bounds().w != 60 || wowStars_.bounds().h != 11 ||
@@ -294,6 +296,9 @@ void StompedBoardPreview::update()
     if (!pressure_.lost() && progress_.beginClear(grid_,boardWidth())) {
         pressure_.applyRaise(grid_,bonuses_.mask());
         pressure_.clearRound();
+        // The source winning branch falls through its now-inactive warning
+        // clock (remaining=100), leaving 2 across Cleared and the next entry.
+        mamaWarning_.update(pressure_.remaining());
         arrival_.beginClear();
         scoring_.beginClear();
         bonuses_.clearEffects();
@@ -306,6 +311,8 @@ void StompedBoardPreview::update()
     updateFlights();
     pressure_.applyRaise(grid_,bonuses_.mask());
     pressure_.finishTick(grid_);
+    if (pressure_.phase() == StompedPressure::Phase::Playing) { mamaWarning_.update(pressure_.remaining()); }
+    else if (pressure_.phase() == StompedPressure::Phase::GameOver) { mamaWarning_.reset(); }
     arrival_.updatePlaying(progress_.hasFired());
     if (pressure_.lost()) { loaded_.reset(); }
     if (pressure_.phase() == StompedPressure::Phase::GameOver) { flights_.clear(); bandFlight_.reset(); launcher_.endFlight(); }
@@ -615,6 +622,11 @@ void StompedBoardPreview::draw()
         field.DrawImage(eggPiles_.texture(),{217,0,217,95},slingCenter-422,389);
         field.DrawImage(eggPiles_.texture(),{0,0,217,95},slingCenter+80,400);
         field.DrawImage(eggPiles_.texture(),{0,0,217,95},slingCenter+230,400);
+        // 0x410146..0x4101E6: Thermoglow, after the foreground piles.
+        if (const auto alpha = mamaWarning_.alpha(pressure_.remaining())) {
+            thermoGlow_.drawRegion(field,thermoGlow_.bounds(),250+boardWidth()/2+7-45,410-46,
+                {255,255,255,static_cast<Uint8>(alpha)});
+        }
         overlap_.draw(field, 0, 0);
         for (const auto& icon : bonuses_.collections()) {
             field.DrawImage(bonusViews_.texture(),{int(icon.type-1)*33,0,33,34},int(icon.x)-16,int(icon.y)-17);
