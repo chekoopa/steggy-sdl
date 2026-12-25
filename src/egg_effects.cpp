@@ -7,7 +7,7 @@
 
 bool EggExplosion::update()
 {
-    const double next = double(phase)+double(0.2f);
+    const double next = double(phase)+double(speed);
     phase = float(next);
     y -= 0.25f;
     return next < 15.0;

@@ -21,6 +21,7 @@ StompedBoardPreview::StompedBoardPreview(SDL_Renderer* renderer, Uint32 windowId
       rightWall_(renderer, resources.load("images/rightwall")), overlap_(renderer, resources.load("images/menuoverlap")),
       sling_(renderer, resources.load("images/slingshot")),
       cleared_(renderer, resources.load("images/cleared")),
+      dynamiteSheet_(renderer, resources.load("images/dynamitesheet")),
       bonusEggs_(renderer, resources.load("images/bonus(egg)sheet")),
       bonusViews_(renderer, resources.load("images/bonus(view)sheet")), aimX_(renderer, resources.load("images/aimx")),
       pauseButtons_(renderer, resources.load("images/pausebuttons",false)),
@@ -48,6 +49,7 @@ StompedBoardPreview::StompedBoardPreview(SDL_Renderer* renderer, Uint32 windowId
         background_.bounds().h != 480 || bonusEggs_.bounds().w != 260 || bonusEggs_.bounds().h != 29 ||
         bonusViews_.bounds().w != 330 || bonusViews_.bounds().h != 34 || pauseButtons_.bounds().w != 202 || pauseButtons_.bounds().h != 24 ||
         score_.bounds().w != 187 || score_.bounds().h != 39 || mamaMeter_.bounds().w != 78 || mamaMeter_.bounds().h != 185 ||
+        dynamiteSheet_.bounds().w != 144 || dynamiteSheet_.bounds().h != 48 ||
         thermoGlow_.bounds().w != 91 || thermoGlow_.bounds().h != 93 ||
         bomb_.bounds().w != 79 || bomb_.bounds().h != 101 || sparks_.bounds().w != 33 || sparks_.bounds().h != 11 ||
         booms_.bounds().w != 704 || booms_.bounds().h != 246 || yolkSheet_.bounds().w != 74 || yolkSheet_.bounds().h != 60 ||
@@ -75,6 +77,10 @@ StompedBoardPreview::StompedBoardPreview(SDL_Renderer* renderer, Uint32 windowId
     host_.add(newGame_);
     pauseButton_.Resize(98,285,26,25); // Sidebar Resize, 0x4351B2.
     host_.add(pauseButton_);
+    auto prepared = prepareStompedGrid(round().grid,random_);
+    grid_ = std::move(prepared.grid);
+    gridDynamites_ = std::move(prepared.dynamites);
+    pressure_.reset(roundInterval(),grid_);
     loadNextEgg();
     feeder_.reset(250+horizontalOffset(),nextQueuedEgg());
     mouseX_ = 250+horizontalOffset();
@@ -143,7 +149,9 @@ void StompedBoardPreview::advanceRound()
 {
     const auto& next = levels_.rounds.at(progress_.nextIndex());
     validateRound(next);
-    auto nextGrid = next.grid;
+    auto nextRandom = random_;
+    auto prepared = prepareStompedGrid(next.grid,nextRandom);
+    auto nextGrid = std::move(prepared.grid);
     auto nextProgress = progress_;
     nextProgress.advance();
     auto nextArrival = arrival_;
@@ -151,7 +159,6 @@ void StompedBoardPreview::advanceRound()
     StompedPressure nextPressure(nextProgress.interval(next.intervalParameter),nextGrid);
     auto nextQueue = queue_;
     nextQueue.reset(next);
-    auto nextRandom = random_;
     const auto egg = nextQueue.next(nextGrid,nextRandom);
     std::optional<QueuedEgg> incoming;
     if (egg.type <= 19 && TimedBonuses::supports(egg.bonus)) { incoming = egg; }
@@ -162,6 +169,7 @@ void StompedBoardPreview::advanceRound()
     arrival_ = std::move(nextArrival);
     scoring_.startRound();
     grid_ = std::move(nextGrid);
+    gridDynamites_ = std::move(prepared.dynamites);
     queue_ = std::move(nextQueue);
     random_ = std::move(nextRandom);
     chargeSwap_ = ChargeSwap{};
@@ -245,6 +253,8 @@ void StompedBoardPreview::update()
         [](EggShellFragment& effect) { return !effect.update(); }),shells_.end());
     falling_.erase(std::remove_if(falling_.begin(),falling_.end(),
         [](FallingEgg& egg) { return !egg.update(); }),falling_.end());
+    fallingDynamites_.erase(std::remove_if(fallingDynamites_.begin(),fallingDynamites_.end(),
+        [](FallingDynamite& d) { return !d.update(); }),fallingDynamites_.end());
     if (progress_.clearing()) {
         aimGuide_.update((bonuses_.mask()&1) != 0);
         updateFeeder();
@@ -270,11 +280,16 @@ void StompedBoardPreview::update()
         aimGuide_.update((bonuses_.mask()&1) != 0);
         updateFeeder();
         updateTank();
+        gridDynamites_.update();
         pressure_.beginArrivalTick(grid_,boardWidth());
         // 0x411740 calls the scene/projectile update before geometry/reload
         // and descent. Title hold does not suspend an already accepted shot.
         updateFlights();
         if (arrival_.update(grid_,round().grid)) {
+            auto prepared = prepareStompedGrid(round().grid,random_);
+            grid_ = std::move(prepared.grid);
+            gridDynamites_ = std::move(prepared.dynamites);
+            grid_.originY = RoundArrival::offscreenY(grid_);
             pressure_.reset(roundInterval(),grid_);
             pressure_.descendTo(round().grid.originY);
         }
@@ -290,6 +305,16 @@ void StompedBoardPreview::update()
     aimGuide_.update((bonuses_.mask()&1) != 0);
     updateFeeder();
     updateTank();
+    gridDynamites_.update();
+    if (pressure_.phase() == StompedPressure::Phase::Crushing) {
+        for (int row = 0; double(row) <= grid_.lastRow; ++row) {
+            if (int(grid_.originY)+row*33 < 352) { continue; }
+            for (int col = 0; col < boardWidth()/33+1; ++col) {
+                const auto type = grid_.cell(col,row)&255;
+                if (type > 0 && type < 50) { removeDynamite({col,row},false); }
+            }
+        }
+    }
     pressure_.beginTick(grid_,boardWidth(),bonuses_.mask());
     // 0x406AA0 counts the grid before its projectile list updates; 0x411740 then
     // tests that cached count. A match from this tick is observed on the next tick.
@@ -342,7 +367,10 @@ void StompedBoardPreview::updateFlights()
                 tank_.react(unsigned(resolution_.matched.size()),pressure_.dangerTicks() != 0,[&] { return random_.nextVisual(); });
             }
             for (const auto& egg : resolution_.matched) { bonuses_.collect(egg,grid_,boardWidth()); }
-            for (const auto& egg : resolution_.detached) { falling_.emplace_back(egg,grid_,boardWidth()); }
+            for (const auto& egg : resolution_.detached) {
+                falling_.emplace_back(egg,grid_,boardWidth());
+                removeDynamite(egg.position,false);
+            }
             pressure_.completedShot(grid_);
         }
         if (bandFlight_ == flight.id) { bandFlight_.reset(); launcher_.endFlight(); }
@@ -380,6 +408,21 @@ void StompedBoardPreview::addScorePopups(bool updateImmediately)
     }
 }
 
+void StompedBoardPreview::removeDynamite(EggCellPosition cell, bool destroyed)
+{
+    const auto dynamite = gridDynamites_.take(cell);
+    if (!dynamite) { return; }
+    const auto xy = GridDynamites::world(*dynamite,grid_,boardWidth());
+    if (destroyed) {
+        constexpr float speeds[] = {0.15f,0.25f,0.3f,0.35f,0.5f};
+        explosions_.emplace_back(xy.first,xy.second,false,speeds[random_.nextVisual()%5]);
+        explosions_.back().update();
+    } else {
+        fallingDynamites_.emplace_back(xy.first,xy.second,dynamite->frame);
+        fallingDynamites_.back().update();
+    }
+}
+
 void StompedBoardPreview::addDestructionEffects(std::optional<EggCellPosition> bombImpact)
 {
     const auto center = [&](EggCellPosition p) {
@@ -399,6 +442,7 @@ void StompedBoardPreview::addDestructionEffects(std::optional<EggCellPosition> b
         const auto type = egg.cell&255;
         const auto xy = center(egg.position);
         debris_.destroy(xy.first,xy.second,egg.cell,bonuses_.mask(),[&] { return random_.nextVisual(); });
+        removeDynamite(egg.position,true);
         if (type < 1 || type > 20) { continue; } // Only the source atlas's twenty frames are available.
         for (unsigned piece = 0; piece < 4; ++piece) {
             shells_.emplace_back(xy.first,xy.second,type,piece);
@@ -452,6 +496,12 @@ void StompedBoardPreview::draw()
             for (int column = 0; column < boardWidth()/33+1; ++column) {
                 const auto type = grid.cell(column, row) & 255;
                 if (type >= 1 && type <= 19) {
+                    if (const auto* d = gridDynamites_.at({column,row})) {
+                        const auto xy = GridDynamites::world(*d,grid,boardWidth());
+                        field.DrawImage(dynamiteSheet_.texture(),{int(d->frame)*48,0,48,48},xy.first-24,xy.second-24);
+                        field.DrawImage(sparks_.texture(),{int(d->spark)*11,0,11,11},
+                            int(double(xy.first)+double(d->vx)*29.0)-5,int(double(xy.second)+double(d->vy)*29.0)-5);
+                    }
                     field.DrawImage(eggs_.texture(), {int(type - 1) * 35,0,35,39},
                         centerX + column * 33 + (row % 2 ? 16 : 0) - 17, y + row * 33 - 19);
                     drawBonus((grid.cell(column,row)>>9)&15,
@@ -576,6 +626,9 @@ void StompedBoardPreview::draw()
         for (const auto& white : debris_.whites) { eggWhite_.draw(field,int(white.x)-5,int(white.y)-5); }
         for (const auto& shell : shells_) {
             field.DrawImage(shellAtlases_[shell.quadrant].texture(),{int(shell.type-1)*35,0,35,39},int(shell.x)-17,int(shell.y)-19);
+        }
+        for (const auto& d : fallingDynamites_) {
+            field.DrawImage(dynamiteSheet_.texture(),{int(d.frame)*48,0,48,48},int(d.x)-24,int(d.y)-24);
         }
         // Stomped Draw 0x40FFC0, after the base grid drawing.
         leftWall_.draw(field, 250 - boardWidth() / 2 - 56, 0);

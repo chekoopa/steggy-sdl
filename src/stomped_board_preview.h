@@ -7,6 +7,7 @@
 #include "slingshot.h"
 #include "aim_guide.h"
 #include "egg_queue.h"
+#include "grid_objects.h"
 #include "egg_feeder.h"
 #include "tank.h"
 #include "stomped_progress.h"
@@ -53,6 +54,8 @@ public:
     std::optional<EggCellPosition> aimHint() const;
     const EggResolution& lastResolution() const { return resolution_; }
     std::size_t fallingEggs() const { return falling_.size(); }
+    const GridDynamites& dynamites() const { return gridDynamites_; }
+    std::size_t fallingDynamites() const { return fallingDynamites_.size(); }
     std::size_t explosions() const { return explosions_.size(); }
     std::size_t shellFragments() const { return shells_.size(); }
     const EggDebris& debris() const { return debris_; }
@@ -70,6 +73,7 @@ private:
     void updateFlights();
     void positionLoaded();
     void advanceRound();
+    void removeDynamite(EggCellPosition cell, bool destroyed);
     void addDestructionEffects(std::optional<EggCellPosition> bombImpact);
     void addScorePopups(bool updateImmediately);
     void setPaused(bool paused);
@@ -81,12 +85,15 @@ private:
     StompedProgress progress_;
     StompedScore scoring_;
     StompedGrid grid_;
+    GridDynamites gridDynamites_;
+    std::vector<FallingDynamite> fallingDynamites_;
     StompedPressure pressure_;
     MamaWarning mamaWarning_;
     RoundArrival arrival_;
     EggQueue queue_;
     EggRandom random_;
     UiImage sidebar_, background_, eggs_, bomb_, sparks_, buttons_, score_, leftWall_, rightWall_, overlap_, sling_, cleared_;
+    UiImage dynamiteSheet_;
     UiImage bonusEggs_, bonusViews_, aimX_, pauseButtons_;
     UiImage gameOver_, mamaMeter_, mamaPortrait_, thermoGlow_;
     UiImage booms_, yolkSheet_, eggWhite_, wowStars_, babySheet_, rubberBand_, handSheet_, steggy_, steggyTerror_, alert_;

@@ -19,6 +19,14 @@ void testExplosion()
     expect(!boom.update(),"Explosion retained an out-of-atlas frame");
     EggExplosion small(250,100);
     expect(!small.large,"Cell explosion incorrectly used the enlarged drawing branch");
+    EggExplosion fast(250,100,false,0.5f), slow(250,100,false,0.25f);
+    for (unsigned tick = 1; tick < 30; ++tick) {
+        expect(fast.update() && slow.update(),"Dynamite boom expired too early");
+    }
+    expect(!fast.update() && slow.update() && slow.phase == 7.5f,
+        "Dynamite boom animation speeds did not retain their independent lifetimes");
+    for (unsigned tick = 31; tick < 60; ++tick) { expect(slow.update(),"Slow dynamite boom expired early"); }
+    expect(!slow.update(),"Slow dynamite boom retained an out-of-atlas frame");
 }
 void testShellPhysics()
 {

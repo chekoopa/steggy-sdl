@@ -413,7 +413,7 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
     const auto originalLevels = StompedLevels::load(resources, "default.egg");
     const auto& originalRound = originalLevels.rounds[18];
     expect(title.board()->enteringRound() && !title.board()->changingCharge() &&
-        title.board()->grid().originY == RoundArrival::offscreenY(originalRound.grid) &&
+        title.board()->grid().originY == RoundArrival::offscreenY(title.board()->grid()) &&
         title.board()->boardWidth() == originalRound.targetWidth,
         "Let's Play skipped the initial offscreen grid or animated the first width");
     capture("stomped-first-round-start.bmp");
@@ -499,6 +499,41 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
     click(60, 170);
     expect(!title.showingBoard() && title.menuPage() == IntroPage::Main,
         "Snapshot New Game did not return to the menu");
+
+    // Body loading happens before initial charges and again on geometry readiness.
+    auto randomLevels = originalLevels;
+    auto& randomRound = randomLevels.rounds[0];
+    randomRound.grid = {};
+    randomRound.grid.lastRow = 3; randomRound.grid.originY = 100;
+    randomRound.grid.setEggTypeLimit(4);
+    randomRound.grid.cells[0] = 20; randomRound.grid.cells[101] = 20;
+    randomRound.grid.cells[202] = 2; randomRound.grid.cells[303] = 3;
+    randomRound.grid.attachments = {{0,0},{1,1}};
+    randomRound.eggSequence.fill(1); randomRound.extraSequence.fill(0);
+    EggRandom expectedRandom(24690 >> 1,24690);
+    auto expectedFirst = prepareStompedGrid(randomRound.grid,expectedRandom);
+    StompedBoardPreview randomEntry(renderer.get(),7,resources,randomLevels,1,24690);
+    expect(randomEntry.grid().cells == expectedFirst.grid.cells && randomEntry.dynamites().count() == 2 &&
+        randomEntry.dynamites().at({0,0})->frame == expectedFirst.dynamites.at({0,0})->frame,
+        "Initial grid preparation or attachment RNG order differs");
+    Tank expectedTank;
+    expectedTank.update([&] { return expectedRandom.nextVisual(); });
+    auto expectedReload = prepareStompedGrid(randomRound.grid,expectedRandom);
+    randomEntry.update();
+    expect(randomEntry.grid().cells == expectedReload.grid.cells && randomEntry.loadedType() == 1 &&
+        randomEntry.feeder().held()->egg.type == 1 && randomEntry.dynamites().at({0,0})->age == 0 &&
+        randomEntry.dynamites().at({0,0})->frame == expectedReload.dynamites.at({0,0})->frame &&
+        randomEntry.dynamites().at({1,1})->frame == expectedReload.dynamites.at({1,1})->frame,
+        "Entry did not reconstruct attachments and random cells after Tank while retaining its charges");
+    for (unsigned i = 0; i < 20; ++i) { randomEntry.update(); }
+    const auto fixedDynamite = *randomEntry.dynamites().at({1,1});
+    expect(fixedDynamite.age == 5,"Live attached dynamite did not extend during entry");
+    randomEntry.handleEvent(key(SDLK_ESCAPE),true);
+    for (unsigned i = 0; i < 100; ++i) { randomEntry.update(); }
+    randomEntry.draw(); randomEntry.draw();
+    expect(randomEntry.dynamites().at({1,1})->spark == fixedDynamite.spark &&
+        randomEntry.dynamites().at({1,1})->x == fixedDynamite.x,
+        "Pause or repeated drawing advanced the attached dynamite animation");
 
     // Geometry readiness gates input independently of the title and descent.
     auto firstLevels = originalLevels;
@@ -589,6 +624,7 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
     // Exercise actual EGG queue -> SDL input -> flight -> modified grid -> drawing.
     auto easy = settledBoard(renderer.get(),7,resources,originalLevels,1);
     expect(easy.loadedType() == 1,"Easy's first scripted egg was not loaded");
+    expect(easy.dynamites().count() == 5,"Easy did not load its five serialized dynamites");
     const auto initialEggs = easy.visibleEggs();
     easy.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,400,60),false);
     expect(!easy.shotInFlight(),"Unfocused board accepted a shot");
@@ -624,7 +660,7 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
     expect(easy.tank().pose() == Tank::Pose::Blink,"Ordinary triple did not trigger Tank's short reaction");
     expect(easy.scorePopups().size() == 1 && easy.scorePopups()[0].text == "+10" && easy.scorePopups()[0].remaining == 149,
         "Original triple did not create its first-tick score popup");
-    expect(easy.shellFragments() == 12 && easy.explosions() == 0,"Ordinary triple did not create exactly four shell pieces per egg");
+    expect(easy.shellFragments() == 12 && easy.explosions() == 1 && easy.dynamites().count() == 4,"Ordinary triple did not produce its shell pieces and attached dynamite explosion");
     expect(easy.debris().yolks.size() == 3 && easy.debris().whites.size() >= 6 && easy.debris().whites.size() <= 33 &&
         easy.debris().stars.empty(),"Ordinary triple omitted yolks/splashes or emitted multiplier particles");
     const auto popupAtPause = easy.scorePopups()[0];
@@ -737,10 +773,14 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
     cleared.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,151,0),true);
     for (unsigned i = 0; i < 200 && cleared.shotInFlight(); ++i) { cleared.update(); }
     expect(!cleared.clearingRound(),"Completion used a post-projectile count instead of the original cached count");
+    cleared.draw();
+    expect(SDL_SaveBMP(surface.get(),(parent / "stomped-dynamites-falling.bmp").u8string().c_str()) == 0,SDL_GetError());
     cleared.update();
     expect(cleared.clearingRound() && cleared.loadedType() == 4 && cleared.visibleEggs() == 0 &&
         cleared.lastResolution().matched.size() == 3 && cleared.lastResolution().detached.size() == 8,
         "Original Easy bank shot did not clear the round");
+    expect(cleared.dynamites().count() == 0 && cleared.fallingDynamites() == 4 && cleared.explosions() == 1,
+        "Bank shot did not explode one dynamite and drop the other four");
     expect(cleared.score() == 120,"Easy bank shot did not award 120 points for three matches and eight detached eggs");
     cleared.handleEvent(pointer(SDL_MOUSEMOTION,400,0),true);
     expect(cleared.slingshotMotion().handFrame() == 4,"Cleared discarded cursor movement and retained the previous diagonal aim");
@@ -1352,6 +1392,7 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
     expect(SDL_SaveBMP(surface.get(),(parent / "stomped-steggy-rescued.bmp").u8string().c_str()) == 0,SDL_GetError());
 
     // With no rescue, the 326th unsafe tick begins crushing and ultimately fades Game Over.
+    rescueLevels.rounds[0].grid.attachments = {{4,10}};
     auto lost = settledBoard(renderer.get(),7,resources,std::move(rescueLevels),1,24690);
     for (unsigned i = 0; i < 325; ++i) { lost.update(); }
     expect(!lost.pressure().lost() && lost.pressure().dangerTicks() == 325,"SDL loss deadline fired too early");
@@ -1366,7 +1407,17 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
     expect(lost.mamaWarning().ticks() == lossWarningClock,"Crushing advanced the warning clock");
     lost.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,400,0),true);
     expect(!lost.shotInFlight(),"Loss state accepted another shot");
-    for (unsigned i = 0; i < 160; ++i) { lost.update(); }
+    expect(lost.dynamites().count() == 1 && lost.fallingDynamites() == 0,
+        "Dynamite fell before the first destructive grid update");
+    lost.update();
+    expect(lost.dynamites().count() == 0 && lost.fallingDynamites() == 1 && lost.explosions() == 0,
+        "Crushing did not drop its dynamite without an explosion");
+    lost.handleEvent(key(SDLK_ESCAPE),true);
+    for (unsigned i = 0; i < 500; ++i) { lost.update(); }
+    expect(lost.fallingDynamites() == 1,"Pause advanced a falling dynamite offscreen");
+    lost.handleEvent(key(SDLK_ESCAPE),true);
+    for (unsigned i = 1; i < 160; ++i) { lost.update(); }
+    expect(lost.fallingDynamites() == 0,"Falling dynamite survived after leaving the scene");
     expect(lost.pressure().phase() == StompedPressure::Phase::GameOver && lost.pressure().gameOverAlpha() == 255 &&
         !lost.clearingRound() && lost.roundIndex() == 0 && lost.score() == 0 && !lost.mamaWarning().alpha(lost.pressure().remaining()),
         "GameOver fade, round lock or non-scoring destruction differs");

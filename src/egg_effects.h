@@ -6,11 +6,11 @@
 
 // 0x403E20/0x403E50/0x403E90: fixed-position BoomSheet animation, one update per 10 ms.
 struct EggExplosion {
-    EggExplosion(int centerX, int centerY, bool enlarged = false)
-        : x(float(centerX)), y(float(centerY-5)), large(enlarged) {}
+    EggExplosion(int centerX, int centerY, bool enlarged = false, float animationSpeed = 0.2f)
+        : x(float(centerX)), y(float(centerY-5)), speed(animationSpeed), large(enlarged) {}
     bool update();
     unsigned frame() const { return unsigned(phase); }
-    float x, y, phase = 0;
+    float x, y, phase = 0, speed;
     bool large;
 };
 
