@@ -53,15 +53,15 @@ void StompedPressure::updateMeter()
     if (meter_ > meterTarget_) { --meter_; }
     else if (meter_ < meterTarget_) { ++meter_; }
 }
-void StompedPressure::beginTick(StompedGrid& grid, int boardWidth, unsigned bonusMask)
+void StompedPressure::beginTick(StompedGrid& grid, int boardWidth, unsigned bonusMask, const OnCrush& onCrush)
 {
-    beginGridTick(grid,boardWidth,bonusMask,true);
+    beginGridTick(grid,boardWidth,bonusMask,true,onCrush);
 }
 void StompedPressure::beginArrivalTick(StompedGrid& grid, int boardWidth)
 {
-    beginGridTick(grid,boardWidth,0,false);
+    beginGridTick(grid,boardWidth,0,false,{});
 }
-void StompedPressure::beginGridTick(StompedGrid& grid, int boardWidth, unsigned bonusMask, bool checkLoss)
+void StompedPressure::beginGridTick(StompedGrid& grid, int boardWidth, unsigned bonusMask, bool checkLoss, const OnCrush& onCrush)
 {
     validate(grid);
     if (boardWidth < 57 || boardWidth > 490) { throw std::invalid_argument("Unsupported Stomped pressure width"); }
@@ -75,7 +75,10 @@ void StompedPressure::beginGridTick(StompedGrid& grid, int boardWidth, unsigned 
             for (int col = 0; col < boardWidth/33+1; ++col) {
                 auto& cell = grid.cells[std::size_t(col*StompedGrid::rows+row)];
                 const auto type = cell & 255;
-                if (type > 0 && type < 50) { cell &= 0xfffffe00u; }
+                if (type > 0 && type < 50) {
+                    if (onCrush) { onCrush({col,row},cell); }
+                    cell &= 0xfffffe00u;
+                }
             }
         }
         return;

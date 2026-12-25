@@ -83,6 +83,30 @@ void testWarningRescueAndLoss()
     expect(rescued.dangerTicks() == 0 && !rescued.lost() && board.originY == 41,
         "Rescue did not reset the warning and resume the pending descent");
 }
+void testCrushCallback()
+{
+    auto board = grid(); board.originY = 39; board.lastRow = 10;
+    board.cells[409] = 0x101; board.cells[509] = 0x602; board.cells[410] = 0x1203;
+    board.cells[610] = 50; board.cells[710] = 51; board.cells[1010] = 2; // Outside width=306.
+    StompedPressure state(3,board);
+    unsigned calls = 0;
+    const auto removed = [&](EggCellPosition p,std::uint32_t word) {
+        expect(board.cell(p.column,p.row) == word,"Crush callback ran after clearing source flags");
+        const EggCellPosition positions[] = {{4,9},{5,9},{4,10}};
+        expect(calls < 3 && p.column == positions[calls].column && p.row == positions[calls].row,
+            "Crush callbacks did not preserve row-major order or the visible column bound");
+        ++calls;
+    };
+    for (unsigned i = 0; i < 326; ++i) { state.beginTick(board,306,0,removed); }
+    expect(calls == 0 && state.phase() == StompedPressure::Phase::Crushing,"Crushing emitted effects on the loss-flag tick");
+    state.finishTick(board);
+    state.beginTick(board,306,0,removed);
+    expect(calls == 3 && board.cell(4,9) == 0 && board.cell(5,9) == 0x600 && board.cell(4,10) == 0x1200 &&
+        board.cell(6,10) == 50 && board.cell(7,10) == 51 && board.cell(10,10) == 2,
+        "Crushing removed special/outside cells or failed to preserve bonus bits");
+    state.beginTick(board,306,0,removed);
+    expect(calls == 3,"Cleared eggs emitted destruction effects twice");
+}
 void testRaiseAndDanger()
 {
     auto board = grid();
@@ -158,7 +182,7 @@ void testArrivalPressure()
 } // namespace
 int main()
 {
-    try { testCompletedShotsAndMeter(); testWarningRescueAndLoss(); testRaiseAndDanger(); testArrivalPressure(); }
+    try { testCompletedShotsAndMeter(); testWarningRescueAndLoss(); testCrushCallback(); testRaiseAndDanger(); testArrivalPressure(); }
     catch (const std::exception& error) { std::cerr << error.what() << '\n'; return 1; }
     std::cout << "Stomped pressure, meter, descent, rescue and loss checks passed\n";
 }

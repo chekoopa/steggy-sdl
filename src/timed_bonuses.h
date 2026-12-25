@@ -7,6 +7,7 @@ struct TimedBonusCollection {
     float x, y, vx, vy;
     unsigned ticks = 20;
     unsigned type = 1;
+    std::uint64_t drawOrder = 0;
 };
 struct TimedBonusEffect {
     int remaining = 6000, blinkTicks = 0;
@@ -21,7 +22,7 @@ struct BonusScoreAward {
 class TimedBonuses {
 public:
     static constexpr bool supports(unsigned type) { return type <= 10; } // Includes ordinary eggs (0).
-    void collect(const RemovedEgg& egg, const StompedGrid& grid, int width);
+    void collect(const RemovedEgg& egg, const StompedGrid& grid, int width, std::uint64_t drawOrder = 0);
     // Point bonuses use the flags accumulated BEFORE their position in the active list.
     std::vector<BonusScoreAward> updateActive(); // Before projectile updates.
     void updateScene(); // Moving collection icons and the shared rotation clock.

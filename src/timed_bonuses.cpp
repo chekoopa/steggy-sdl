@@ -4,7 +4,7 @@
 #include <cmath>
 #include <stdexcept>
 
-void TimedBonuses::collect(const RemovedEgg& egg, const StompedGrid& grid, int width)
+void TimedBonuses::collect(const RemovedEgg& egg, const StompedGrid& grid, int width, std::uint64_t drawOrder)
 {
     const auto type = (egg.cell >> 9) & 15;
     if (type == 0 || !supports(type)) { return; }
@@ -17,7 +17,7 @@ void TimedBonuses::collect(const RemovedEgg& egg, const StompedGrid& grid, int w
     const int y = int(double(grid.originY)+p.row*33) + 6;
     const int targetX = 250+width/2;
     collections_.push_back({float(x),float(y),float(double(targetX-x)*double(0.05f)),
-        float(double(190-y)*double(0.05f)),20,type});
+        float(double(190-y)*double(0.05f)),20,type,drawOrder});
 }
 std::vector<BonusScoreAward> TimedBonuses::updateActive()
 {

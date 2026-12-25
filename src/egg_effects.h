@@ -1,11 +1,12 @@
 #pragma once
 
 #include "image_loader.h"
+#include "scene_effect_order.h"
 #include <functional>
 #include <string>
 
 // 0x403E20/0x403E50/0x403E90: fixed-position BoomSheet animation, one update per 10 ms.
-struct EggExplosion {
+struct EggExplosion : SceneEffectOrder {
     EggExplosion(int centerX, int centerY, bool enlarged = false, float animationSpeed = 0.2f)
         : x(float(centerX)), y(float(centerY-5)), speed(animationSpeed), large(enlarged) {}
     bool update();
@@ -15,7 +16,7 @@ struct EggExplosion {
 };
 
 // 0x434CC0/0x434BC0: four masked pieces, no random numbers consumed.
-struct EggShellFragment {
+struct EggShellFragment : SceneEffectOrder {
     EggShellFragment(int centerX, int centerY, unsigned eggType, unsigned piece);
     bool update();
     float x, y, vx, vy, gravity;
@@ -25,24 +26,24 @@ struct EggShellFragment {
 // 0x4361A0 multiplies the atlas alpha by the GIF mask alpha, dividing by 256.
 Image makeEggShellAtlas(const Image& eggs, const Image& mask);
 
-struct EggWhiteDrop {
+struct EggWhiteDrop : SceneEffectOrder {
     EggWhiteDrop(int centerX, int centerY, unsigned angle);
     bool update();
     float x, y, vx, vy;
 };
-struct EggYolk {
+struct EggYolk : SceneEffectOrder {
     EggYolk(int centerX, int centerY, unsigned variant);
     bool update();
     float x, y, vy = 0, gravity;
     unsigned frame;
 };
-struct EggWowStar {
+struct EggWowStar : SceneEffectOrder {
     EggWowStar(int centerX, int centerY, unsigned variant, unsigned angle, unsigned radius);
     bool update();
     float x, y, vx, vy;
     unsigned frame;
 };
-struct EggHatchling {
+struct EggHatchling : SceneEffectOrder {
     EggHatchling(int centerX, int centerY, unsigned variant);
     bool update();
     float x, y, vy = 0, gravity;
@@ -61,9 +62,11 @@ struct ScorePopup {
 class EggDebris {
 public:
     using NextRandom = std::function<std::uint32_t()>;
+    using NextOrder = std::function<std::uint64_t()>;
     void update();
-    void destroy(int centerX, int centerY, std::uint32_t cell, unsigned multiplierMask, const NextRandom& next);
-    void pointBonus(int centerX, int centerY, const NextRandom& next);
+    void destroy(int centerX, int centerY, std::uint32_t cell, unsigned multiplierMask, const NextRandom& next,
+        const NextOrder& order = {}, const std::function<void()>& collectBonus = {});
+    void pointBonus(int centerX, int centerY, const NextRandom& next, const NextOrder& order = {});
     std::vector<EggWhiteDrop> whites;
     std::vector<EggYolk> yolks;
     std::vector<EggWowStar> stars;

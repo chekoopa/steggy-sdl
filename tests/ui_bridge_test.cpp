@@ -1485,6 +1485,8 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
 
     // With no rescue, the 326th unsafe tick begins crushing and ultimately fades Game Over.
     rescueLevels.rounds[0].grid.attachments = {{4,10}};
+    rescueLevels.rounds[0].grid.cells[410] = 0x301; // Baby + bonus: crushing discards both.
+    rescueLevels.rounds[0].grid.cells[509] = 0x1202;
     auto lost = settledBoard(renderer.get(),7,resources,std::move(rescueLevels),1,24690);
     for (unsigned i = 0; i < 325; ++i) { lost.update(); }
     expect(!lost.pressure().lost() && lost.pressure().dangerTicks() == 325,"SDL loss deadline fired too early");
@@ -1501,15 +1503,48 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
     expect(!lost.shotInFlight(),"Loss state accepted another shot");
     expect(lost.dynamites().count() == 1 && lost.fallingDynamites() == 0,
         "Dynamite fell before the first destructive grid update");
+    const auto dynamiteDrop = GridDynamites::world(*lost.dynamites().at({4,10}),lost.grid(),lost.boardWidth());
+    const int firstCrushY = int(lost.grid().originY)+9*33+16;
     lost.update();
     expect(lost.dynamites().count() == 0 && lost.fallingDynamites() == 1 && lost.explosions() == 0,
         "Crushing did not drop its dynamite without an explosion");
+    expect(lost.shellFragments() == 12 && lost.debris().yolks.size() == 3 && lost.debris().hatchlings.empty() &&
+        lost.debris().whites.size() >= 6 && lost.debris().whites.size() <= 33 && lost.debris().stars.empty(),
+        "Crushing did not emit four shells/yolk/splashes per egg or incorrectly hatched a baby");
+    expect(lost.score() == 0 && lost.scorePopups().empty() && lost.bonuses().collections().empty() &&
+        lost.grid().cell(4,10) == 0x200 && lost.grid().cell(5,9) == 0x1200,
+        "Crushing awarded points, collected bonuses or erased preserved serialized bits");
+    expect(lost.debris().yolks[0].y == firstCrushY && lost.debris().yolks[0].vy > 0 &&
+        lost.debris().yolks[1].x-lost.debris().yolks[0].x == 33 &&
+        lost.debris().yolks[2].y == firstCrushY+33,
+        "Crush row/column creation order, center or birth update differs");
+    expect(lost.debris().yolks[0].drawOrder < lost.debris().whites[0].drawOrder &&
+        lost.debris().whites[0].drawOrder < lost.shellEffects()[0].drawOrder &&
+        lost.shellEffects()[3].drawOrder < lost.debris().yolks[1].drawOrder &&
+        lost.shellEffects()[7].drawOrder < lost.debris().yolks[2].drawOrder &&
+        lost.shellEffects()[11].drawOrder < lost.fallingDynamiteEffects()[0].drawOrder,
+        "Crush particle creation was grouped by type instead of preserving the native scene list");
+    expect(lost.fallingDynamiteEffects()[0].y == dynamiteDrop.second &&
+        lost.fallingDynamiteEffects()[0].vy == lost.fallingDynamiteEffects()[0].gravity,
+        "Crushed dynamite did not receive exactly one stationary birth update");
+    lost.draw();
+    expect(SDL_SaveBMP(surface.get(),(parent / "stomped-crushing-first.bmp").u8string().c_str()) == 0,SDL_GetError());
+    const auto pausedCrushY = lost.shellEffects()[0].y;
+    const auto pausedYolkY = lost.debris().yolks[0].y;
     lost.handleEvent(key(SDLK_ESCAPE),true);
     for (unsigned i = 0; i < 500; ++i) { lost.update(); }
-    expect(lost.fallingDynamites() == 1,"Pause advanced a falling dynamite offscreen");
+    expect(lost.fallingDynamites() == 1 && lost.shellEffects()[0].y == pausedCrushY &&
+        lost.debris().yolks[0].y == pausedYolkY,"Pause advanced crushing particles or a falling dynamite");
     lost.handleEvent(key(SDLK_ESCAPE),true);
-    for (unsigned i = 1; i < 160; ++i) { lost.update(); }
-    expect(lost.fallingDynamites() == 0,"Falling dynamite survived after leaving the scene");
+    for (unsigned i = 1; i < 160; ++i) {
+        lost.update();
+        if (i == 9) {
+            lost.draw();
+            expect(SDL_SaveBMP(surface.get(),(parent / "stomped-crushing-overlay.bmp").u8string().c_str()) == 0,SDL_GetError());
+        }
+    }
+    expect(lost.fallingDynamites() == 0 && lost.shellFragments() == 0 && lost.debris().yolks.empty() &&
+        lost.debris().whites.empty(),"Crushing particles survived after leaving the scene");
     expect(lost.pressure().phase() == StompedPressure::Phase::GameOver && lost.pressure().gameOverAlpha() == 255 &&
         !lost.clearingRound() && lost.roundIndex() == 0 && lost.score() == 0 && !lost.mamaWarning().alpha(lost.pressure().remaining()),
         "GameOver fade, round lock or non-scoring destruction differs");

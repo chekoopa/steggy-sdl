@@ -58,6 +58,8 @@ public:
     const GridDynamites& dynamites() const { return gridDynamites_; }
     std::size_t fallingDynamites() const { return fallingDynamites_.size(); }
     std::size_t explosions() const { return explosions_.size(); }
+    const std::vector<EggShellFragment>& shellEffects() const { return shells_; }
+    const std::vector<FallingDynamite>& fallingDynamiteEffects() const { return fallingDynamites_; }
     std::size_t shellFragments() const { return shells_.size(); }
     const EggDebris& debris() const { return debris_; }
     const std::vector<ScorePopup>& scorePopups() const { return popups_; }
@@ -75,6 +77,8 @@ private:
     void positionLoaded();
     void advanceRound();
     void removeDynamite(EggCellPosition cell, bool destroyed);
+    void addEggEffects(EggCellPosition cell, std::uint32_t word, bool destroyed);
+    void drawSceneEffects(SdlUiGraphics& field);
     void addDestructionEffects(std::optional<EggCellPosition> bombImpact);
     void addScorePopups(bool updateImmediately);
     void setPaused(bool paused);
@@ -121,6 +125,7 @@ private:
     std::vector<FallingEgg> falling_;
     std::vector<EggExplosion> explosions_;
     std::vector<EggShellFragment> shells_;
+    std::uint64_t nextSceneOrder_ = 0;
     EggDebris debris_;
     std::vector<ScorePopup> popups_;
     TimedBonuses bonuses_;

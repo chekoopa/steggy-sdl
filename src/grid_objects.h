@@ -1,6 +1,7 @@
 #pragma once
 
 #include "egg_queue.h"
+#include "scene_effect_order.h"
 #include <functional>
 #include <optional>
 
@@ -11,7 +12,7 @@ struct GridDynamite {
     bool alive = true;
     void update();
 };
-struct FallingDynamite {
+struct FallingDynamite : SceneEffectOrder {
     FallingDynamite(int x, int y, unsigned frame);
     bool update();
     float x, y, vy = 0, gravity;

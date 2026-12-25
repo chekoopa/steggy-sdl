@@ -107,6 +107,21 @@ void testDebrisRandomOrder()
     debris.destroy(250,700,1,0,next);
     expect(calls == 4 && debris.yolks.empty() && debris.whites.empty(),"Off-screen newborn debris was drawn for an extra tick");
 }
+void testSceneOrder()
+{
+    EggDebris debris;
+    std::uint64_t order = 10;
+    unsigned draws = 0;
+    std::uint64_t collectionOrder = 0;
+    debris.destroy(250,100,0x201,2,[&] { ++draws; return 0u; },[&] { return order++; },[&] { collectionOrder = order++; });
+    expect(draws == 124 && order == 54 && debris.stars.front().drawOrder == 10 &&
+        debris.stars.back().drawOrder == 49 && collectionOrder == 50 && debris.yolks.front().drawOrder == 51 &&
+        debris.whites.front().drawOrder == 52 && debris.whites.back().drawOrder == 53,
+        "Native stars/yolk/splashes insertion order changed RNG use or lost scene ordering");
+    debris.destroy(250,100,0x101,0,[&] { ++draws; return 0u; },[&] { return order++; });
+    expect(debris.hatchlings.back().drawOrder == 54 && debris.whites.back().drawOrder == 56 && draws == 129,
+        "Hatchling did not keep its place before splashes from the same egg");
+}
 void testWowStars()
 {
     EggDebris debris;
@@ -156,7 +171,7 @@ void testScorePopup()
 }
 int main()
 {
-    try { testExplosion(); testShellPhysics(); testMasks(); testYolkAndWhite(); testDebrisRandomOrder(); testWowStars(); testHatchling(); testScorePopup(); }
+    try { testExplosion(); testShellPhysics(); testMasks(); testYolkAndWhite(); testDebrisRandomOrder(); testSceneOrder(); testWowStars(); testHatchling(); testScorePopup(); }
     catch (const std::exception& e) { std::cerr << e.what() << '\n'; return 1; }
     std::cout << "Explosion frames, shell physics and original mask arithmetic passed\n";
 }

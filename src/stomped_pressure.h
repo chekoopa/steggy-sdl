@@ -1,15 +1,18 @@
 #pragma once
 
 #include "stomped_levels.h"
+#include <functional>
 
 // Completed-shot pressure and the loss branch, one update per 10 ms.
 class StompedPressure {
 public:
     enum class Phase { Playing, Crushing, GameOver };
+    using OnCrush = std::function<void(EggCellPosition,std::uint32_t)>;
     StompedPressure(int interval, const StompedGrid& grid) { reset(interval,grid); }
     void reset(int interval, const StompedGrid& grid);
     void completedShot(const StompedGrid& grid);
-    void beginTick(StompedGrid& grid, int boardWidth, unsigned bonusMask = 0); // Before the projectile update.
+    void beginTick(StompedGrid& grid, int boardWidth, unsigned bonusMask = 0,
+        const OnCrush& onCrush = {}); // Before the projectile update.
     void beginArrivalTick(StompedGrid& grid, int boardWidth); // Entry samples danger without evaluating defeat.
     void applyRaise(StompedGrid& grid, unsigned bonusMask) const; // After projectiles, before win/descent.
     void finishTick(StompedGrid& grid); // Movement after the projectile update.
@@ -25,7 +28,7 @@ public:
     bool flash() const { return flash_; }
     unsigned gameOverAlpha() const { return gameOverAlpha_; }
 private:
-    void beginGridTick(StompedGrid& grid, int boardWidth, unsigned bonusMask, bool checkLoss);
+    void beginGridTick(StompedGrid& grid, int boardWidth, unsigned bonusMask, bool checkLoss, const OnCrush& onCrush);
     int interval_ = 3, remaining_ = 3, meter_ = 0, meterTarget_ = 0;
     float targetY_ = 0;
     int cachedBottom_ = 0;

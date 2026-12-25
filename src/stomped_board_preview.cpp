@@ -5,6 +5,8 @@
 #include <stdexcept>
 #include <iostream>
 #include <algorithm>
+#include <variant>
+#include <type_traits>
 #include "properties.h"
 
 StompedBoardPreview::StompedBoardPreview(SDL_Renderer* renderer, Uint32 windowId,
@@ -303,7 +305,7 @@ void StompedBoardPreview::update()
         return;
     }
     for (const auto& award : bonuses_.updateActive()) {
-        debris_.pointBonus(250+boardWidth()/2,190,[&] { return random_.nextVisual(); });
+        debris_.pointBonus(250+boardWidth()/2,190,[&] { return random_.nextVisual(); },[&] { return nextSceneOrder_++; });
         scoring_.awardPointBonus(award.type,award.multiplierMask);
         addScorePopups(true);
     }
@@ -312,16 +314,10 @@ void StompedBoardPreview::update()
     updateTank();
     hatchMarks_.update(grid_,boardWidth(),round().parameter,[&] { return random_.nextVisual(); });
     gridDynamites_.update();
-    if (pressure_.phase() == StompedPressure::Phase::Crushing) {
-        for (int row = 0; double(row) <= grid_.lastRow; ++row) {
-            if (int(grid_.originY)+row*33 < 352) { continue; }
-            for (int col = 0; col < boardWidth()/33+1; ++col) {
-                const auto type = grid_.cell(col,row)&255;
-                if (type > 0 && type < 50) { removeDynamite({col,row},false); }
-            }
-        }
-    }
-    pressure_.beginTick(grid_,boardWidth(),bonuses_.mask());
+    pressure_.beginTick(grid_,boardWidth(),bonuses_.mask(),[&](EggCellPosition cell, std::uint32_t word) {
+        // 0x416F16 masks out both baby and bonus flags before 0x415A20.
+        addEggEffects(cell,word&255,false);
+    });
     // 0x406AA0 counts the grid before its projectile list updates; 0x411740 then
     // tests that cached count. A match from this tick is observed on the next tick.
     if (!pressure_.lost() && progress_.beginClear(grid_,boardWidth())) {
@@ -372,7 +368,6 @@ void StompedBoardPreview::updateFlights()
             if (flight.egg.type() && !resolution_.matched.empty()) {
                 tank_.react(unsigned(resolution_.matched.size()),pressure_.dangerTicks() != 0,[&] { return random_.nextVisual(); });
             }
-            for (const auto& egg : resolution_.matched) { bonuses_.collect(egg,grid_,boardWidth()); }
             for (const auto& egg : resolution_.detached) {
                 falling_.emplace_back(egg,grid_,boardWidth());
                 removeDynamite(egg.position,false);
@@ -422,10 +417,12 @@ void StompedBoardPreview::removeDynamite(EggCellPosition cell, bool destroyed)
     if (destroyed) {
         constexpr float speeds[] = {0.15f,0.25f,0.3f,0.35f,0.5f};
         explosions_.emplace_back(xy.first,xy.second,false,speeds[random_.nextVisual()%5]);
+        explosions_.back().drawOrder = nextSceneOrder_++;
         explosions_.back().update();
     } else {
         fallingDynamites_.emplace_back(xy.first,xy.second,dynamite->frame);
-        fallingDynamites_.back().update();
+        fallingDynamites_.back().drawOrder = nextSceneOrder_++;
+        if (!fallingDynamites_.back().update()) { fallingDynamites_.pop_back(); }
     }
 }
 
@@ -438,23 +435,33 @@ void StompedBoardPreview::addDestructionEffects(std::optional<EggCellPosition> b
     const auto explode = [&](EggCellPosition p, bool large) {
         const auto xy = center(p);
         explosions_.emplace_back(xy.first,xy.second,large);
+        explosions_.back().drawOrder = nextSceneOrder_++;
         explosions_.back().update(); // Scene effects created by the projectile update run this same tick.
     };
     if (bombImpact) {
         explode(*bombImpact,true);
         for (const auto p : resolution_.bombTargets) { explode(p,false); }
     }
-    for (const auto& egg : resolution_.matched) {
-        const auto type = egg.cell&255;
-        const auto xy = center(egg.position);
-        debris_.destroy(xy.first,xy.second,egg.cell,bonuses_.mask(),[&] { return random_.nextVisual(); });
-        removeDynamite(egg.position,true);
-        if (type < 1 || type > 20) { continue; } // Only the source atlas's twenty frames are available.
+    for (const auto& egg : resolution_.matched) { addEggEffects(egg.position,egg.cell,true); }
+}
+
+void StompedBoardPreview::addEggEffects(EggCellPosition cell, std::uint32_t word, bool destroyed)
+{
+    const int x = 250-boardWidth()/2+cell.column*33+(cell.row%2 ? 16 : 0)+16;
+    const int y = int(double(grid_.originY)+cell.row*33)+16;
+    debris_.destroy(x,y,word,bonuses_.mask(),[&] { return random_.nextVisual(); },[&] { return nextSceneOrder_++; },[&] {
+        bonuses_.collect({cell,word},grid_,boardWidth(),nextSceneOrder_++);
+    });
+    const auto type = word&255;
+    if (type >= 1 && type <= 20) {
         for (unsigned piece = 0; piece < 4; ++piece) {
-            shells_.emplace_back(xy.first,xy.second,type,piece);
-            shells_.back().update();
+            shells_.emplace_back(x,y,type,piece);
+            shells_.back().drawOrder = nextSceneOrder_++;
+            if (!shells_.back().update()) { shells_.pop_back(); }
         }
     }
+    // Native 0x416800 runs after all four shell pieces have been added.
+    removeDynamite(cell,destroyed);
 }
 
 std::size_t StompedBoardPreview::visibleEggs() const
@@ -611,34 +618,6 @@ void StompedBoardPreview::draw()
             drawBands(launcher_.releasedBands(slingCenter,flying));
             if (!launcher_.following()) { bandFlight_.reset(); }
         }
-        for (const auto& boom : explosions_) {
-            const auto frame = int(boom.frame());
-            const SDL_Rect source{(frame%8)*88,(frame/8)*123,88,123};
-            if (boom.large) {
-                const int left = int(boom.x-75.f), top = int(boom.y-100.f);
-                field.drawImageStretched(booms_.texture(),source,left,top,
-                    int(boom.x+75.f)-left,int(boom.y+100.f)-top);
-            } else { field.DrawImage(booms_.texture(),source,int(boom.x)-44,int(boom.y)-61); }
-        }
-        for (const auto& star : debris_.stars) {
-            const SDL_Rect source{int(star.frame)*12,0,12,11};
-            // 0x415510 draws the previous-position trail before the current star.
-            field.DrawImage(wowStars_.texture(),source,int(double(star.x)-star.vx)-6,int(double(star.y)-star.vy)-5);
-            field.DrawImage(wowStars_.texture(),source,int(star.x)-6,int(star.y)-5);
-        }
-        for (const auto& yolk : debris_.yolks) {
-            field.DrawImage(yolkSheet_.texture(),{int(yolk.frame)*37,0,37,60},int(yolk.x)-18,int(yolk.y)-30);
-        }
-        for (const auto& baby : debris_.hatchlings) {
-            field.DrawImage(babySheet_.texture(),{int(baby.frame)*64,0,64,64},int(baby.x)-32,int(baby.y)-32);
-        }
-        for (const auto& white : debris_.whites) { eggWhite_.draw(field,int(white.x)-5,int(white.y)-5); }
-        for (const auto& shell : shells_) {
-            field.DrawImage(shellAtlases_[shell.quadrant].texture(),{int(shell.type-1)*35,0,35,39},int(shell.x)-17,int(shell.y)-19);
-        }
-        for (const auto& d : fallingDynamites_) {
-            field.DrawImage(dynamiteSheet_.texture(),{int(d.frame)*48,0,48,48},int(d.x)-24,int(d.y)-24);
-        }
         // Stomped Draw 0x40FFC0, after the base grid drawing.
         leftWall_.draw(field, 250 - boardWidth() / 2 - 56, 0);
         rightWall_.draw(field, 250 + boardWidth() / 2 - 30, 0);
@@ -690,20 +669,11 @@ void StompedBoardPreview::draw()
                 {255,255,255,static_cast<Uint8>(alpha)});
         }
         overlap_.draw(field, 0, 0);
-        for (const auto& icon : bonuses_.collections()) {
-            field.DrawImage(bonusViews_.texture(),{int(icon.type-1)*33,0,33,34},int(icon.x)-16,int(icon.y)-17);
-        }
         for (const auto& effect : bonuses_.effects()) {
             if (effect.visible) {
                 const auto point = bonuses_.orbitPosition(effect,250+boardWidth()/2);
                 field.DrawImage(bonusViews_.texture(),{int(effect.type-1)*33,0,33,34},point.first,point.second);
             }
-        }
-        for (const auto& popup : popups_) {
-            const auto layout = popupFont_.layout(popup.text);
-            popupText_.draw(layout,int(double(popup.x)+3.0)+150,int(double(popup.y)+3.0),{0,0,0,255});
-            const SDL_Color color = popup.yellow ? SDL_Color{255,255,0,255} : SDL_Color{150,150,255,255};
-            popupText_.draw(layout,int(popup.x)+150,int(popup.y),color);
         }
         const auto clearedAlpha = progress_.clearing() ? progress_.fade() : arrival_.clearedAlpha();
         if (clearedAlpha) {
@@ -731,6 +701,14 @@ void StompedBoardPreview::draw()
             gameOver_.drawRegion(field,gameOver_.bounds(),x+3,y+3,{0,0,0,alpha});
             gameOver_.drawRegion(field,gameOver_.bounds(),x,y,{255,255,255,alpha});
         }
+        // 0x406D60 follows 0x40FFC0 and paints the generic particle lists.
+        drawSceneEffects(field);
+        for (const auto& popup : popups_) {
+            const auto layout = popupFont_.layout(popup.text);
+            popupText_.draw(layout,int(double(popup.x)+3.0)+150,int(double(popup.y)+3.0),{0,0,0,255});
+            const SDL_Color color = popup.yellow ? SDL_Color{255,255,0,255} : SDL_Color{150,150,255,255};
+            popupText_.draw(layout,int(popup.x)+150,int(popup.y),color);
+        }
         if (paused_) {
             // 0x406D60: AnnounceFont, top 400, yellow, black shadow (+4,+4).
             // The EXE centers by literal "Paused" and localizes only its shadow.
@@ -741,4 +719,48 @@ void StompedBoardPreview::draw()
         }
     }
     host_.draw(renderer_);
+}
+
+void StompedBoardPreview::drawSceneEffects(SdlUiGraphics& field)
+{
+    using Particle = std::variant<const EggExplosion*, const EggWowStar*, const EggYolk*, const EggHatchling*,
+        const EggWhiteDrop*, const EggShellFragment*, const FallingDynamite*, const TimedBonusCollection*>;
+    std::vector<std::pair<std::uint64_t,Particle>> ordered;
+    ordered.reserve(explosions_.size()+debris_.stars.size()+debris_.yolks.size()+debris_.hatchlings.size()+
+        debris_.whites.size()+shells_.size()+fallingDynamites_.size()+bonuses_.collections().size());
+    const auto append = [&](const auto& list) {
+        for (const auto& particle : list) { ordered.emplace_back(particle.drawOrder,&particle); }
+    };
+    append(explosions_); append(debris_.stars); append(debris_.yolks); append(debris_.hatchlings);
+    append(debris_.whites); append(shells_); append(fallingDynamites_); append(bonuses_.collections());
+    std::sort(ordered.begin(),ordered.end(),[](const auto& a, const auto& b) { return a.first < b.first; });
+    for (const auto& entry : ordered) {
+        std::visit([&](const auto* p) {
+            using T = std::remove_cv_t<std::remove_pointer_t<decltype(p)>>;
+            if constexpr (std::is_same_v<T,EggExplosion>) {
+                const int frame = int(p->frame());
+                const SDL_Rect source{(frame%8)*88,(frame/8)*123,88,123};
+                if (p->large) {
+                    const int left = int(p->x-75.f), top = int(p->y-100.f);
+                    field.drawImageStretched(booms_.texture(),source,left,top,
+                        int(p->x+75.f)-left,int(p->y+100.f)-top);
+                } else { field.DrawImage(booms_.texture(),source,int(p->x)-44,int(p->y)-61); }
+            } else if constexpr (std::is_same_v<T,EggWowStar>) {
+                const SDL_Rect source{int(p->frame)*12,0,12,11};
+                field.DrawImage(wowStars_.texture(),source,int(double(p->x)-p->vx)-6,int(double(p->y)-p->vy)-5);
+                field.DrawImage(wowStars_.texture(),source,int(p->x)-6,int(p->y)-5);
+            } else if constexpr (std::is_same_v<T,EggYolk>) {
+                field.DrawImage(yolkSheet_.texture(),{int(p->frame)*37,0,37,60},int(p->x)-18,int(p->y)-30);
+            } else if constexpr (std::is_same_v<T,EggHatchling>) {
+                field.DrawImage(babySheet_.texture(),{int(p->frame)*64,0,64,64},int(p->x)-32,int(p->y)-32);
+            } else if constexpr (std::is_same_v<T,EggWhiteDrop>) { eggWhite_.draw(field,int(p->x)-5,int(p->y)-5); }
+            else if constexpr (std::is_same_v<T,EggShellFragment>) {
+                field.DrawImage(shellAtlases_[p->quadrant].texture(),{int(p->type-1)*35,0,35,39},int(p->x)-17,int(p->y)-19);
+            } else if constexpr (std::is_same_v<T,FallingDynamite>) {
+                field.DrawImage(dynamiteSheet_.texture(),{int(p->frame)*48,0,48,48},int(p->x)-24,int(p->y)-24);
+            } else {
+                field.DrawImage(bonusViews_.texture(),{int(p->type-1)*33,0,33,34},int(p->x)-16,int(p->y)-17);
+            }
+        },entry.second);
+    }
 }

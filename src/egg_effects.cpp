@@ -108,7 +108,7 @@ void EggDebris::update()
 {
     updateList(whites); updateList(yolks); updateList(stars); updateList(hatchlings);
 }
-void EggDebris::pointBonus(int centerX, int centerY, const NextRandom& next)
+void EggDebris::pointBonus(int centerX, int centerY, const NextRandom& next, const NextOrder& order)
 {
     for (unsigned i = 0; i < 40; ++i) {
         // Keep separate calls: C++ does not specify the evaluation order of function arguments.
@@ -116,25 +116,31 @@ void EggDebris::pointBonus(int centerX, int centerY, const NextRandom& next)
         const auto angle = next()%360;
         const auto radius = next()&7;
         stars.emplace_back(centerX,centerY,frame,angle,radius);
+        stars.back().drawOrder = order ? order() : 0;
         // New scene objects run on the projectile/active-effect tick, including removal.
         if (!stars.back().update()) { stars.pop_back(); }
     }
 }
-void EggDebris::destroy(int centerX, int centerY, std::uint32_t cell, unsigned multiplierMask, const NextRandom& next)
+void EggDebris::destroy(int centerX, int centerY, std::uint32_t cell, unsigned multiplierMask, const NextRandom& next,
+    const NextOrder& order, const std::function<void()>& collectBonus)
 {
-    if (multiplierMask&14) { pointBonus(centerX,centerY,next); }
+    if (multiplierMask&14) { pointBonus(centerX,centerY,next,order); }
+    if ((cell&0x1e00u) && collectBonus) { collectBonus(); }
     if (cell&0x100u) {
         const auto frame = next()%3;
         next(); // The second draw selects a local sound variant; audio remains pending.
         hatchlings.emplace_back(centerX,centerY-10,frame);
+        hatchlings.back().drawOrder = order ? order() : 0;
         if (!hatchlings.back().update()) { hatchlings.pop_back(); }
     } else {
         yolks.emplace_back(centerX,centerY,next()&1);
+        yolks.back().drawOrder = order ? order() : 0;
         if (!yolks.back().update()) { yolks.pop_back(); }
     }
     const auto count = next()%10+2;
     for (unsigned i = 0; i < count; ++i) {
         whites.emplace_back(centerX,centerY,next()%360);
+        whites.back().drawOrder = order ? order() : 0;
         if (!whites.back().update()) { whites.pop_back(); }
     }
 }
