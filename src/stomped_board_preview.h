@@ -54,6 +54,7 @@ public:
     std::optional<EggCellPosition> aimHint() const;
     const EggResolution& lastResolution() const { return resolution_; }
     std::size_t fallingEggs() const { return falling_.size(); }
+    const GridHatchMarks& hatchMarks() const { return hatchMarks_; }
     const GridDynamites& dynamites() const { return gridDynamites_; }
     std::size_t fallingDynamites() const { return fallingDynamites_.size(); }
     std::size_t explosions() const { return explosions_.size(); }
@@ -86,6 +87,8 @@ private:
     StompedScore scoring_;
     StompedGrid grid_;
     GridDynamites gridDynamites_;
+    GridHatchMarks hatchMarks_;
+    EggShake eggShake_;
     std::vector<FallingDynamite> fallingDynamites_;
     StompedPressure pressure_;
     MamaWarning mamaWarning_;

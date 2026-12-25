@@ -3,6 +3,7 @@
 #include "platform_loop.h"
 
 #include <chrono>
+#include <algorithm>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
@@ -19,7 +20,7 @@ void expect(bool condition, const char* message)
 // Isolate established flight/score/pressure fixtures from the entrance clock.
 // Separate scenarios below exercise the default new-game entrance through SDL.
 StompedBoardPreview settledBoard(SDL_Renderer* renderer, Uint32 windowId, const ImageLoader& resources,
-    StompedLevels levels, int difficulty, std::uint32_t seed = SDL_GetTicks())
+    StompedLevels levels, int difficulty, std::uint32_t seed = 24690)
 {
     return StompedBoardPreview(renderer,windowId,resources,std::move(levels),difficulty,seed,
         StompedBoardPreview::Start::SettledSnapshot);
@@ -424,7 +425,8 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
     for (unsigned i = 0; i < 1000 && (title.board()->enteringRound() ||
         title.board()->grid().originY < originalRound.grid.originY); ++i) { title.update(); }
     expect(!title.board()->enteringRound() && title.board()->grid().originY >= originalRound.grid.originY &&
-        title.board()->grid().cells == originalRound.grid.cells,"Menu-started field did not settle with its source cells intact");
+        std::equal(title.board()->grid().cells.begin(),title.board()->grid().cells.end(),originalRound.grid.cells.begin(),
+            [](auto a, auto b) { return (a&~0x100u) == (b&~0x100u); }),"Menu-started field did not settle with its source cells intact");
     capture("stomped-board-preview.bmp");
     const auto eggAtlas = resources.load("images/eggsheet");
     std::vector<std::uint32_t> boardPixels(640 * 480);
@@ -434,7 +436,7 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
     for (int row = 0; row <= int(originalRound.grid.lastRow); ++row) {
         for (int column = 0; column < StompedGrid::columns; ++column) {
             const auto type = originalRound.grid.cell(column,row) & 255;
-            if (type < 1 || type > 19) { continue; }
+            if (type < 1 || type > 19 || (title.board()->grid().cell(column,row)&0x100)) { continue; }
             const int x = 150 + 250 - originalRound.targetWidth / 2 + 16 + column * 33 + (row % 2 ? 16 : 0);
             const int y = int(title.board()->grid().originY) + row * 33;
             const auto expected = eggAtlas.pixels[19 * eggAtlas.width + (type - 1) * 35 + 17];
@@ -972,6 +974,96 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
     blocked.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,60,170),true);
     blocked.handleEvent(pointer(SDL_MOUSEBUTTONUP,60,170),true);
     expect(blocked.returnRequested(),"New Game is blocked during a failed round transition");
+
+    // Temporary hatch marks appear without firing or a nearly full Mama Meter.
+    auto ambientLevels = originalLevels;
+    auto& ambientRound = ambientLevels.rounds[0];
+    ambientRound.parameter = 1; ambientRound.intervalParameter = 100;
+    ambientRound.grid = {}; ambientRound.grid.originY = 25; ambientRound.grid.lastRow = 8;
+    ambientRound.grid.setEggTypeLimit(5); ambientRound.grid.serializedTail[23] = 1;
+    for (int col = 0; col < 10; ++col) {
+        for (int row = 0; row <= 8; ++row) { ambientRound.grid.cells[std::size_t(col*100+row)] = 2; }
+    }
+    ambientRound.eggSequence.fill(1); ambientRound.extraSequence.fill(0);
+    auto ambient = settledBoard(renderer.get(),7,resources,ambientLevels,1,24690);
+    auto undrawn = settledBoard(renderer.get(),7,resources,ambientLevels,1,24690);
+    for (unsigned tick = 0; tick < 500; ++tick) {
+        ambient.update(); undrawn.update();
+        if (tick%7 == 0) { ambient.draw(); }
+    }
+    expect(!ambient.hatchMarks().objects().empty() && ambient.pressure().meter() == 0 && ambient.score() == 0,
+        "Ambient hatch marking did not occur independently of the meter and shots");
+    expect(ambient.grid().cells == undrawn.grid().cells && ambient.hatchMarks().objects().size() == undrawn.hatchMarks().objects().size(),
+        "Draw-time shaking consumed the gameplay random stream");
+    const auto markedAtPause = ambient.grid().cells;
+    const auto lifetimeAtPause = ambient.hatchMarks().objects()[0].remaining;
+    ambient.handleEvent(key(SDLK_ESCAPE),true);
+    for (unsigned i = 0; i < 500; ++i) { ambient.update(); }
+    expect(ambient.grid().cells == markedAtPause && ambient.hatchMarks().objects()[0].remaining == lifetimeAtPause,
+        "Pause advanced the hatch creation or expiry clock");
+    ambient.draw();
+    expect(SDL_SaveBMP(surface.get(),(parent / "stomped-ambient-hatch-marks.bmp").u8string().c_str()) == 0,SDL_GetError());
+
+    // Draw translates the egg, bonus, dynamite and spark together, including while paused.
+    auto shakeLevels = originalLevels;
+    auto& shakeRound = shakeLevels.rounds[0];
+    shakeRound.grid = {}; shakeRound.grid.originY = 100; shakeRound.grid.lastRow = 2;
+    shakeRound.grid.setEggTypeLimit(5); shakeRound.grid.cells[402] = 0x301;
+    shakeRound.grid.cells[602] = 2; shakeRound.grid.attachments = {{4,2}};
+    shakeRound.eggSequence.fill(1); shakeRound.extraSequence.fill(0);
+    auto shakingBoard = settledBoard(renderer.get(),7,resources,shakeLevels,1,24690);
+    for (unsigned i = 0; i < 20; ++i) { shakingBoard.update(); }
+    shakingBoard.handleEvent(key(SDLK_ESCAPE),true);
+    EggShake expectedShake(24690);
+    const auto d = *shakingBoard.dynamites().at({4,2});
+    const auto dxy = GridDynamites::world(d,shakingBoard.grid(),shakingBoard.boardWidth());
+    const auto bonusAtlas = resources.load("images/bonus(egg)sheet");
+    const auto dAtlas = resources.load("images/dynamitesheet");
+    const auto sparkAtlas = resources.load("images/sparksheet");
+    std::unique_ptr<SDL_Surface,decltype(&SDL_FreeSurface)> referenceSurface(
+        SDL_CreateRGBSurfaceWithFormat(0,640,480,32,SDL_PIXELFORMAT_ARGB8888),SDL_FreeSurface);
+    expect(bool(referenceSurface),SDL_GetError());
+    std::unique_ptr<SDL_Renderer,decltype(&SDL_DestroyRenderer)> referenceRenderer(
+        SDL_CreateSoftwareRenderer(referenceSurface.get()),SDL_DestroyRenderer);
+    expect(bool(referenceRenderer),SDL_GetError());
+    UiImage referenceEgg(referenceRenderer.get(),eggAtlas), referenceBonus(referenceRenderer.get(),bonusAtlas);
+    UiImage referenceDynamite(referenceRenderer.get(),dAtlas), referenceSpark(referenceRenderer.get(),sparkAtlas);
+    UiImage referenceBackground(referenceRenderer.get(),resources.load("images/jungleback"));
+    std::vector<std::uint32_t> referencePixels(640*480);
+    for (unsigned frame = 0; frame < 3; ++frame) {
+        const auto shift = expectedShake.nextOffset();
+        shakingBoard.draw();
+        expect(SDL_RenderReadPixels(renderer.get(),nullptr,SDL_PIXELFORMAT_ARGB8888,
+            boardPixels.data(),640*sizeof(std::uint32_t)) == 0,SDL_GetError());
+        const int cx = 150+250-shakingBoard.boardWidth()/2+4*33+16+shift.first;
+        const int cy = 166+shift.second;
+        const int dx = 150+dxy.first+shift.first-24, dy = dxy.second+shift.second-24;
+        const int sx = 150+int(double(dxy.first)+double(d.vx)*29)+shift.first-5;
+        const int sy = int(double(dxy.second)+double(d.vy)*29)+shift.second-5;
+        // Composite the original atlases at independently specified native positions.
+        // Bonus/Spark masks have no fully opaque pixels, so compare the full blend.
+        SdlUiGraphics reference(referenceRenderer.get());
+        referenceBackground.draw(reference,150,0);
+        reference.DrawImage(referenceDynamite.texture(),{int(d.frame)*48,0,48,48},dx,dy);
+        reference.DrawImage(referenceSpark.texture(),{int(d.spark)*11,0,11,11},sx,sy);
+        reference.DrawImage(referenceEgg.texture(),{0,0,35,39},cx-17,cy-19);
+        reference.DrawImage(referenceBonus.texture(),{0,0,26,29},cx-13,cy-14);
+        expect(SDL_RenderReadPixels(referenceRenderer.get(),nullptr,SDL_PIXELFORMAT_ARGB8888,
+            referencePixels.data(),640*sizeof(std::uint32_t)) == 0,SDL_GetError());
+        for (int y = std::min({cy-19,dy,sy}); y < std::max({cy+20,dy+48,sy+11}); ++y) {
+            for (int x = std::min({cx-17,dx,sx}); x < std::max({cx+18,dx+48,sx+11}); ++x) {
+                expect(boardPixels[std::size_t(y*640+x)] == referencePixels[std::size_t(y*640+x)],
+                    "Egg, bonus, dynamite or spark did not share the native CRT offset and drawing order");
+            }
+        }
+        const int stillX = 150+250-shakingBoard.boardWidth()/2+6*33+16;
+        expect(boardPixels[std::size_t(166*640+stillX)] == eggAtlas.pixels[19*eggAtlas.width+35+17],
+            "A marked egg shifted its unmarked neighbor");
+        expect(shakingBoard.grid().cells == shakeRound.grid.cells && shakingBoard.dynamites().at({4,2})->x == d.x &&
+            shakingBoard.dynamites().at({4,2})->spark == d.spark,"Drawing changed physics or the paused spark clock");
+        const auto name = "stomped-egg-shake-"+std::to_string(frame)+".bmp";
+        expect(SDL_SaveBMP(surface.get(),(parent / name).u8string().c_str()) == 0,SDL_GetError());
+    }
 
     // A baby-marked red egg hatches instead of producing a yolk, with its own award before the group.
     auto babyLevels = originalLevels;

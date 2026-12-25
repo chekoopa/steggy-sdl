@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
+#include <limits>
 
 namespace {
 std::size_t index(EggCellPosition p)
@@ -109,4 +110,70 @@ PreparedStompedGrid prepareStompedGrid(const StompedGrid& source, EggRandomSourc
     }
     result.grid.lastRow = float(bottom);
     return result;
+}
+
+unsigned GridHatchMarks::period(float parameter)
+{
+    // The x87 arithmetic before 0x40FCF9 is missing from Hex-Rays pseudocode.
+    const double value = (1.0-double(parameter))*10000.0+100.0;
+    if (!std::isfinite(value) || value < 1 || value > std::numeric_limits<int>::max()) {
+        throw std::invalid_argument("Unsupported Stomped hatch probability");
+    }
+    return unsigned(value);
+}
+void GridHatchMarks::loaded(const StompedGrid& grid)
+{
+    std::uint32_t value = 0;
+    for (unsigned i = 0; i < 4; ++i) { value |= std::uint32_t(grid.serializedTail[i])<<(8*i); }
+    cachedBottom_ = int(value <= 0x7fffffffu ? std::int64_t(value) : std::int64_t(value)-0x100000000ll);
+}
+void GridHatchMarks::spawn(StompedGrid& grid, int width, const NextRandom& next)
+{
+    EggCellPosition cell{0,0};
+    if (cachedBottom_ > 0) {
+        const int x = int(next()%unsigned(width));
+        const int y = int(next()%unsigned(cachedBottom_));
+        cell.row = int((std::int64_t(y)+16)/33);
+        cell.column = (x-(cell.row%2 ? 16 : 0))/33; // Signed division truncates toward zero.
+    }
+    // Invalid source geometry must not index beyond the port's fixed grid.
+    if (cell.column < 0 || cell.column >= StompedGrid::columns || cell.row < 0 || cell.row >= StompedGrid::rows) { return; }
+    auto& word = grid.cells[index(cell)];
+    const auto type = word&255;
+    if (cachedBottom_ > 0 && type > 0 && type < 18 && !(word&0x100)) {
+        const int lifetime = 100*int((next()&7)+2);
+        word |= 0x100;
+        objects_.push_back({cell,lifetime});
+    } else {
+        // Even a rejected constructor runs its destructor, clearing this flag.
+        // In particular, picking an already marked cell cancels its shaking.
+        word &= ~0x100u;
+    }
+}
+void GridHatchMarks::update(StompedGrid& grid, int width, float parameter, const NextRandom& next)
+{
+    if (width < 57 || width > 490 || !std::isfinite(grid.originY) || std::abs(grid.originY) > 10000 ||
+        !std::isfinite(grid.lastRow) || grid.lastRow < -1 || grid.lastRow >= StompedGrid::rows) {
+        throw std::invalid_argument("Unsupported hatch grid geometry");
+    }
+    if (grid.serializedTail[23] == 1 && next()%period(parameter) == 0) { spawn(grid,width,next); }
+    objects_.erase(std::remove_if(objects_.begin(),objects_.end(),[&](GridHatchMark& mark) {
+        auto& word = grid.cells[index(mark.cell)];
+        if (--mark.remaining > 0 && (word&255)) { return false; }
+        word &= ~0x100u;
+        return true;
+    }),objects_.end());
+    // The next spawn samples the previous grid tick's cached world bottom.
+    cachedBottom_ = int(double(int(double(grid.lastRow)*33.0-16.0))+double(grid.originY));
+}
+unsigned EggShake::next()
+{
+    state_ = state_*214013u+2531011u;
+    return (state_>>16)&0x7fff;
+}
+std::pair<int,int> EggShake::nextOffset()
+{
+    const int x = int(next()%9)-4;
+    const int y = int(next()%9)-4;
+    return {x,y};
 }

@@ -42,6 +42,82 @@ void preparation()
     auto ignored = prepareStompedGrid(source,last);
     expect(last.calls == 52 && ignored.grid.cells[0] == 1,"The 51st candidate was incorrectly accepted");
 }
+void hatchMarks()
+{
+    expect(GridHatchMarks::period(0) == 10100 && GridHatchMarks::period(0.5f) == 5100 &&
+        GridHatchMarks::period(1) == 100,"Stomped hatch period differs from x87 arithmetic");
+    try { GridHatchMarks::period(1.01f); throw std::runtime_error("Invalid period accepted"); }
+    catch (const std::invalid_argument&) {}
+    StompedGrid grid;
+    grid.originY = 25; grid.lastRow = 3; grid.serializedTail[0] = 160;
+    grid.serializedTail[23] = 1; grid.cells[402] = 0x601;
+    GridHatchMarks marks; marks.loaded(grid);
+    const unsigned draws[] = {0,140,50,5};
+    unsigned calls = 0;
+    marks.update(grid,304,0,[&] { return draws[calls++]; });
+    expect(calls == 4 && grid.cells[402] == 0x701 && marks.objects().size() == 1 &&
+        marks.objects()[0].cell.column == 4 && marks.objects()[0].cell.row == 2 &&
+        marks.objects()[0].remaining == 699,"Spawn position, bonus preservation, lifetime or birth tick differs");
+    grid.serializedTail[23] = 0;
+    const auto unexpected = []() -> std::uint32_t { throw std::runtime_error("Disabled hatch spawning consumed RNG"); };
+    for (unsigned i = 0; i < 698; ++i) { marks.update(grid,304,0,unexpected); }
+    expect(marks.objects()[0].remaining == 1 && (grid.cells[402]&0x100),"Hatch flag expired before its final tick");
+    marks.update(grid,304,0,unexpected);
+    expect(marks.objects().empty() && grid.cells[402] == 0x601,"Hatch timeout did not clear only its own flag");
+
+    grid.serializedTail[23] = 1; calls = 0; marks.loaded(grid);
+    marks.update(grid,304,0,[&] { return draws[calls++]; });
+    calls = 0;
+    marks.update(grid,304,0,[&] { return draws[calls++]; });
+    expect(calls == 3 && marks.objects().size() == 1 && !(grid.cells[402]&0x100),
+        "Rejected duplicate did not clear the flag without drawing a lifetime");
+    grid.serializedTail[23] = 0; grid.cells[402] = 0x712;
+    marks.loaded(grid); // Source body reload keeps old marker objects.
+    marks.update(grid,304,0,unexpected);
+    expect(marks.objects().size() == 1 && (grid.cells[402]&0x100),
+        "Reload removed a live timer or special nonempty type expired it");
+    grid.cells[402] = 0x700;
+    marks.update(grid,304,0,unexpected);
+    expect(marks.objects().empty() && grid.cells[402] == 0x600,"Empty cell did not cancel its old timer");
+
+    // Failed construction with cached bottom <= 0 still destructs cell (0,0).
+    grid.serializedTail[0] = 0; grid.serializedTail[23] = 1; grid.cells[0] = 0x101;
+    marks.loaded(grid); calls = 0;
+    marks.update(grid,304,0,[&] { ++calls; return 0; });
+    expect(calls == 1 && grid.cells[0] == 1,"Nonpositive cached bottom consumed coordinates or skipped failed destruction");
+    for (unsigned variant = 0; variant < 8; ++variant) {
+        StompedGrid sample;
+        sample.lastRow = 1; sample.serializedTail[0] = 100; sample.serializedTail[23] = 1; sample.cells[1] = 1;
+        GridHatchMarks timer; timer.loaded(sample); unsigned n = 0;
+        const unsigned script[] = {0,0,33,variant};
+        timer.update(sample,304,0,[&] { return script[n++]; });
+        expect(n == 4 && timer.objects()[0].remaining == 199+100*int(variant),"Hatch lifetime variant differs");
+    }
+    StompedGrid malformed;
+    malformed.serializedTail[0] = malformed.serializedTail[1] = malformed.serializedTail[2] = 255;
+    malformed.serializedTail[3] = 127; malformed.serializedTail[23] = 1;
+    GridHatchMarks outside; outside.loaded(malformed); unsigned outsideCalls = 0;
+    const unsigned outsideDraws[] = {0,0,2147483646};
+    outside.update(malformed,304,0,[&] { return outsideDraws[outsideCalls++]; });
+    expect(outsideCalls == 3 && outside.objects().empty(),"Out-of-grid cached coordinate indexed memory or selected a lifetime");
+    // Odd rows apply their stagger before signed division, so x=0 maps to col 0.
+    grid.serializedTail[0] = 100; grid.cells[1] = 1; marks.loaded(grid); calls = 0;
+    const unsigned odd[] = {0,0,33,7};
+    marks.update(grid,304,0,[&] { return odd[calls++]; });
+    expect(calls == 4 && grid.cells[1] == 0x101 && marks.objects()[0].remaining == 899,
+        "Odd-row signed division or maximum lifetime differs");
+}
+void shaking()
+{
+    EggShake random(1);
+    expect(random.nextOffset() == std::pair<int,int>{1,4} && random.nextOffset() == std::pair<int,int>{3,0},
+        "CRT shake sequence or x/y call order differs");
+    for (unsigned i = 0; i < 1000; ++i) {
+        const auto p = random.nextOffset();
+        expect(p.first >= -4 && p.first <= 4 && p.second >= -4 && p.second <= 4,
+            "Shake offset exceeded native bounds");
+    }
+}
 void dynamites()
 {
     GridDynamites objects;
@@ -82,6 +158,6 @@ void dynamites()
 }
 int main()
 {
-    try { preparation(); dynamites(); std::cout << "Grid objects passed\n"; return 0; }
+    try { preparation(); dynamites(); hatchMarks(); shaking(); std::cout << "Grid objects passed\n"; return 0; }
     catch (const std::exception& e) { std::cerr << e.what() << '\n'; return 1; }
 }

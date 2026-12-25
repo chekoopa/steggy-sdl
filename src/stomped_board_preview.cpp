@@ -10,7 +10,7 @@
 StompedBoardPreview::StompedBoardPreview(SDL_Renderer* renderer, Uint32 windowId,
     const ImageLoader& resources, StompedLevels levels, int difficulty, std::uint32_t randomSeed, Start start)
     : renderer_(renderer), windowId_(windowId), levels_(std::move(levels)),
-      progress_(levels_,difficulty), scoring_(difficulty), grid_(round().grid),
+      progress_(levels_,difficulty), scoring_(difficulty), grid_(round().grid), eggShake_(randomSeed),
       pressure_(progress_.interval(round().intervalParameter),grid_),
       arrival_(round().targetWidth,round().horizontalOffset),
       queue_(round()), random_(randomSeed >> 1,randomSeed),
@@ -80,6 +80,7 @@ StompedBoardPreview::StompedBoardPreview(SDL_Renderer* renderer, Uint32 windowId
     auto prepared = prepareStompedGrid(round().grid,random_);
     grid_ = std::move(prepared.grid);
     gridDynamites_ = std::move(prepared.dynamites);
+    hatchMarks_.loaded(grid_);
     pressure_.reset(roundInterval(),grid_);
     loadNextEgg();
     feeder_.reset(250+horizontalOffset(),nextQueuedEgg());
@@ -137,6 +138,7 @@ void StompedBoardPreview::ButtonDepress(int id)
 
 void StompedBoardPreview::validateRound(const StompedRound& round)
 {
+    if (round.grid.serializedTail[23] == 1) { GridHatchMarks::period(round.parameter); }
     if (round.targetWidth < 57 || round.targetWidth > 490 || round.horizontalOffset < -490 ||
         round.horizontalOffset > 490 || !std::isfinite(round.grid.originY) || std::abs(round.grid.originY) > 10000 ||
         !std::isfinite(round.grid.lastRow) || round.grid.lastRow < -1 || round.grid.lastRow >= StompedGrid::rows ||
@@ -170,6 +172,7 @@ void StompedBoardPreview::advanceRound()
     scoring_.startRound();
     grid_ = std::move(nextGrid);
     gridDynamites_ = std::move(prepared.dynamites);
+    hatchMarks_.loaded(grid_);
     queue_ = std::move(nextQueue);
     random_ = std::move(nextRandom);
     chargeSwap_ = ChargeSwap{};
@@ -280,6 +283,7 @@ void StompedBoardPreview::update()
         aimGuide_.update((bonuses_.mask()&1) != 0);
         updateFeeder();
         updateTank();
+        hatchMarks_.update(grid_,boardWidth(),round().parameter,[&] { return random_.nextVisual(); });
         gridDynamites_.update();
         pressure_.beginArrivalTick(grid_,boardWidth());
         // 0x411740 calls the scene/projectile update before geometry/reload
@@ -289,6 +293,7 @@ void StompedBoardPreview::update()
             auto prepared = prepareStompedGrid(round().grid,random_);
             grid_ = std::move(prepared.grid);
             gridDynamites_ = std::move(prepared.dynamites);
+            hatchMarks_.loaded(grid_);
             grid_.originY = RoundArrival::offscreenY(grid_);
             pressure_.reset(roundInterval(),grid_);
             pressure_.descendTo(round().grid.originY);
@@ -305,6 +310,7 @@ void StompedBoardPreview::update()
     aimGuide_.update((bonuses_.mask()&1) != 0);
     updateFeeder();
     updateTank();
+    hatchMarks_.update(grid_,boardWidth(),round().parameter,[&] { return random_.nextVisual(); });
     gridDynamites_.update();
     if (pressure_.phase() == StompedPressure::Phase::Crushing) {
         for (int row = 0; double(row) <= grid_.lastRow; ++row) {
@@ -494,18 +500,21 @@ void StompedBoardPreview::draw()
         }
         for (int row = 0; row <= lastDrawRow; ++row) {
             for (int column = 0; column < boardWidth()/33+1; ++column) {
-                const auto type = grid.cell(column, row) & 255;
+                const auto word = grid.cell(column,row);
+                const auto type = word&255;
                 if (type >= 1 && type <= 19) {
+                    const auto offset = word&0x100u ? eggShake_.nextOffset() : std::pair<int,int>{0,0};
+                    const int dx = offset.first, dy = offset.second;
                     if (const auto* d = gridDynamites_.at({column,row})) {
                         const auto xy = GridDynamites::world(*d,grid,boardWidth());
-                        field.DrawImage(dynamiteSheet_.texture(),{int(d->frame)*48,0,48,48},xy.first-24,xy.second-24);
+                        field.DrawImage(dynamiteSheet_.texture(),{int(d->frame)*48,0,48,48},xy.first+dx-24,xy.second+dy-24);
                         field.DrawImage(sparks_.texture(),{int(d->spark)*11,0,11,11},
-                            int(double(xy.first)+double(d->vx)*29.0)-5,int(double(xy.second)+double(d->vy)*29.0)-5);
+                            int(double(xy.first)+double(d->vx)*29.0)+dx-5,int(double(xy.second)+double(d->vy)*29.0)+dy-5);
                     }
                     field.DrawImage(eggs_.texture(), {int(type - 1) * 35,0,35,39},
-                        centerX + column * 33 + (row % 2 ? 16 : 0) - 17, y + row * 33 - 19);
+                        centerX + column * 33 + (row % 2 ? 16 : 0) + dx - 17, y + row * 33 + dy - 19);
                     drawBonus((grid.cell(column,row)>>9)&15,
-                        centerX+column*33+(row%2 ? 16 : 0),y+row*33);
+                        centerX+column*33+(row%2 ? 16 : 0)+dx,y+row*33+dy);
                 }
             }
         }

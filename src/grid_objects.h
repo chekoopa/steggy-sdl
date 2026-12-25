@@ -37,3 +37,29 @@ struct PreparedStompedGrid {
 };
 // 0x4171C0: construct attachments before resolving type 20, then trim lastRow.
 PreparedStompedGrid prepareStompedGrid(const StompedGrid& source, EggRandomSource& random);
+
+struct GridHatchMark { EggCellPosition cell; int remaining; };
+
+// 0x4174C0/0x4349D0/0x434B40: temporary baby flags, using the app MT stream.
+class GridHatchMarks {
+public:
+    using NextRandom = GridDynamites::NextRandom;
+    static unsigned period(float parameter);
+    void loaded(const StompedGrid& grid); // Body reload retains existing marker objects.
+    void update(StompedGrid& grid, int width, float parameter, const NextRandom& next);
+    const std::vector<GridHatchMark>& objects() const { return objects_; }
+private:
+    void spawn(StompedGrid& grid, int width, const NextRandom& next);
+    int cachedBottom_ = 0;
+    std::vector<GridHatchMark> objects_;
+};
+
+// 0x4D9992: a separate CRT draw stream; never advances either gameplay RNG.
+class EggShake {
+public:
+    explicit EggShake(std::uint32_t seed) : state_(seed) {}
+    std::pair<int,int> nextOffset();
+private:
+    unsigned next();
+    std::uint32_t state_;
+};

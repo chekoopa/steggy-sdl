@@ -21,7 +21,7 @@ struct StompedGrid {
 struct StompedRound {
     std::size_t fileOffset = 0;
     std::int32_t targetWidth = 0, horizontalOffset = 0, intervalParameter = 0;
-    float parameter = 0;
+    float parameter = 0; // Stomped hatch period = int((1-parameter)*10000+100).
     std::string title;
     std::array<std::uint8_t, 256> eggSequence{}, extraSequence{};
     StompedGrid grid;
