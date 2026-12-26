@@ -33,7 +33,7 @@ void ConfirmationDialog::handleEvent(const SDL_Event& event, bool focused)
     host_.setFocused(focused);
     if (!focused) { dragging_ = false; return; }
     if (result_ != Result::Pending) { return; }
-    // Port navigation shortcut: Escape cancels. Enter never implicitly confirms exit.
+    // Port navigation shortcut: Escape cancels. Enter never implicitly confirms the destructive action.
     if (event.type == SDL_KEYDOWN && event.key.windowID == windowId_ && !event.key.repeat && event.key.keysym.sym == SDLK_ESCAPE) {
         result_ = Result::No; return;
     }

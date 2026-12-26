@@ -36,7 +36,8 @@ void TitlePreview::handleEvent(const SDL_Event& event, bool focused)
     } else if (event.type == SDL_WINDOWEVENT && event.window.windowID == windowId_ && event.window.event == SDL_WINDOWEVENT_LEAVE) {
         pointerInside_ = false;
     }
-    if (creditsPending_ || optionsPending_ || exitPending_ || quitRequested_) { return; }
+    if (newGamePending_ || creditsPending_ || optionsPending_ || exitPending_ || quitRequested_) { return; }
+    if (newGame_) { newGame_->handleEvent(event,focused); return; }
     if (credits_) { credits_->handleEvent(event,focused); return; }
     if (exit_) { exit_->handleEvent(event,focused); return; }
     if (options_) {
@@ -51,6 +52,9 @@ void TitlePreview::handleEvent(const SDL_Event& event, bool focused)
     } else {
         host_.setFocused(focused);
         host_.handleEvent(event);
+    }
+    if (board_ && board_->takeNewGameRequest()) {
+        newGamePending_ = true; menu_->suspendInput(); board_->setModalPaused(true); return;
     }
     if ((board_ && board_->takeExitRequest()) || (showingMenu_ && menu_->takeExitRequest())) {
         exitPending_ = true; menu_->suspendInput();
@@ -68,9 +72,37 @@ void TitlePreview::ButtonDepress(int id)
     if (id == 1 && ready()) { playRequested_ = true; }
 }
 
+void TitlePreview::returnToMenu()
+{
+    board_.reset(); menu_->suspendInput(); menu_->returnToMain(); menu_->update();
+}
+
 void TitlePreview::update()
 {
     if (quitRequested_) { return; }
+    if (newGamePending_) {
+        // 0x41E770 bypasses confirmation only once game+305 is set.
+        if (board_->pressure().phase() == StompedPressure::Phase::GameOver) { returnToMenu(); }
+        else {
+            try {
+                newGame_ = std::make_unique<ConfirmationDialog>(renderer_,windowId_,resources_,properties_,
+                    properties_.string("FOSSAPP_NEW_GAME"),properties_.string("ARE_YOU_SURE_YOU_WANT_TO_QUIT_THE_CURRENT_GAME"));
+            } catch (const std::exception& e) {
+                std::cerr << "Could not open New Game: " << e.what() << '\n'; board_->setModalPaused(false);
+            }
+        }
+        newGamePending_ = false; return;
+    }
+    if (newGame_) {
+        newGame_->update();
+        const auto result = newGame_->result();
+        if (result != ConfirmationDialog::Result::Pending) {
+            newGame_.reset();
+            if (result == ConfirmationDialog::Result::Yes) { returnToMenu(); }
+            else { board_->setModalPaused(false); }
+        }
+        return;
+    }
     if (creditsPending_) {
         try { credits_ = std::make_unique<CreditsDialog>(renderer_,windowId_,resources_); }
         catch (const std::exception& e) { std::cerr << "Could not open Credits: " << e.what() << '\n'; }
@@ -132,11 +164,6 @@ void TitlePreview::update()
     }
     if (board_) {
         board_->update();
-        if (board_->returnRequested()) {
-            board_.reset();
-            menu_->returnToMain();
-            menu_->update();
-        }
         return;
     }
     if (!ready()) {
@@ -186,6 +213,7 @@ void TitlePreview::draw()
     }
     if (options_) { options_->draw(); }
     if (exit_) { exit_->draw(); }
+    if (newGame_) { newGame_->draw(); }
     if (credits_) { credits_->draw(); }
     drawCursor();
 }
@@ -200,7 +228,7 @@ void TitlePreview::ensureCursors()
 void TitlePreview::drawCursor()
 {
     if (!settings_.customCursors || !focused_ || !pointerInside_) { return; }
-    const int kind = credits_ ? credits_->cursorKind() : exit_ ? exit_->cursorKind() : options_ ? options_->cursorKind() : board_ ? board_->cursorKind() : showingMenu_ ? menu_->cursorKind() : host_.cursorKind();
+    const int kind = newGame_ ? newGame_->cursorKind() : credits_ ? credits_->cursorKind() : exit_ ? exit_->cursorKind() : options_ ? options_->cursorKind() : board_ ? board_->cursorKind() : showingMenu_ ? menu_->cursorKind() : host_.cursorKind();
     const auto& cursor = *cursors_[std::size_t(std::clamp(kind,0,2))];
     SdlUiGraphics g(renderer_);
     cursor.draw(g,pointer_.x-cursor.bounds().w/2,pointer_.y-cursor.bounds().h/2);

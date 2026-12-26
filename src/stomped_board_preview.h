@@ -30,7 +30,7 @@ public:
     void handleEvent(const SDL_Event& event, bool focused);
     void update();
     void draw();
-    bool returnRequested() const { return returnRequested_; }
+    bool takeNewGameRequest() { const bool value = newGameRequested_; newGameRequested_ = false; return value; }
     bool paused() const { return paused_ || modalPaused_; }
     void setModalPaused(bool paused);
     bool takeOptionsRequest() { const bool value = optionsRequested_; optionsRequested_ = false; return value; }
@@ -139,7 +139,7 @@ private:
     int angle_ = 0;
     int mouseX_ = 250;
     int mouseY_ = 382;
-    bool returnRequested_ = false;
+    bool newGameRequested_ = false;
     bool transitionFailed_ = false;
     bool paused_ = false, modalPaused_ = false, optionsRequested_ = false, exitRequested_ = false;
 };

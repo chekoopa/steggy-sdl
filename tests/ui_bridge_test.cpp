@@ -770,9 +770,130 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
     title.handleEvent(key(SDLK_ESCAPE),true); title.update();
     expect(!title.paused() && !title.quitRequested(),"Cancelling exit did not resume an originally running game");
     click(110,297);
-    click(60, 170);
-    expect(!title.showingBoard() && title.menuPage() == IntroPage::Main,
-        "Snapshot New Game did not return to the menu");
+    const auto* newGameBoard = title.board();
+    const auto newGameGrid = title.board()->grid();
+    const auto newGameTank = title.board()->tank().idleTicks();
+    title.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,60,170),true);
+    expect(!title.showingNewGameConfirmation() && title.board() == newGameBoard,"New Game acted on press");
+    title.handleEvent(pointer(SDL_MOUSEBUTTONUP,60,170),true);
+    expect(title.showingNewGameConfirmation() && !title.newGameConfirmation() && title.board() == newGameBoard,
+        "New Game destroyed the board or constructed the dialog inside a widget callback");
+    title.handleEvent(key(SDLK_ESCAPE),true); // Must not cancel a not-yet-created dialog or toggle manual pause.
+    click(75,430);
+    expect(title.newGameConfirmation() && !title.showingExitConfirmation() && title.paused(),
+        "Pending New Game leaked input to the board");
+    const auto ngBounds = title.newGameConfirmation()->bounds();
+    expect(ngBounds.x == 220 && ngBounds.y == 150 && ngBounds.w == 368 && ngBounds.h == 196,
+        "New Game did not use the native confirmation geometry");
+    for (unsigned i = 0; i < 500; ++i) { title.update(); }
+    click(90,260); click(400,0); title.handleEvent(key(SDLK_p),true); title.handleEvent(key(SDLK_SPACE),true);
+    title.handleEvent(key(SDLK_RETURN),true); title.update();
+    expect(title.showingNewGameConfirmation() && !title.showingOptions() && title.board() == newGameBoard &&
+        title.board()->grid().cells == newGameGrid.cells && title.board()->grid().originY == newGameGrid.originY &&
+        title.board()->tank().idleTicks() == newGameTank && !title.board()->shotInFlight(),
+        "New Game confirmation changed the board, implicitly accepted Enter, or passed gameplay input through");
+    capture("new-game-confirmation-paused.bmp");
+    auto ngYes = title.newGameConfirmation()->yesBounds();
+    title.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,ngYes.x+20,ngYes.y+16),true);
+    title.handleEvent(SDL_Event{},false);
+    title.handleEvent(pointer(SDL_MOUSEBUTTONUP,ngYes.x+20,ngYes.y+16),true); title.update();
+    expect(title.showingNewGameConfirmation() && title.board() == newGameBoard,"Focus recovery confirmed New Game");
+    const auto ngNo = title.newGameConfirmation()->noBounds();
+    click(ngNo.x+20,ngNo.y+16);
+    expect(!title.showingNewGameConfirmation() && title.board() == newGameBoard && title.paused(),
+        "NO removed the current game or its manual pause");
+    click(110,297);
+    expect(!title.paused(),"Cancelling New Game left the manual pause stuck");
+    click(400,0);
+    expect(title.board()->shotInFlight(),"New Game cancellation fixture did not fire an egg");
+    click(60,170);
+    const auto flightGrid = title.board()->grid();
+    const auto flightCount = title.board()->flyingEggs();
+    const auto flightTank = title.board()->tank().idleTicks();
+    for (unsigned i = 0; i < 500; ++i) { title.update(); }
+    expect(title.board()->flyingEggs() == flightCount && title.board()->grid().cells == flightGrid.cells &&
+        title.board()->tank().idleTicks() == flightTank,"New Game did not freeze a shot already in flight");
+    capture("new-game-confirmation-flight.bmp");
+    title.handleEvent(key(SDLK_ESCAPE),true); title.update();
+    expect(!title.showingNewGameConfirmation() && !title.paused() && title.board() == newGameBoard &&
+        title.board()->flyingEggs() == flightCount,"Escape lost an in-flight shot or failed to resume the running game");
+    for (unsigned i = 0; i < 300 && title.board()->shotInFlight(); ++i) { title.update(); }
+    expect(!title.board()->shotInFlight(),"Cancelled New Game left a frozen flight");
+    click(60,170);
+    ngYes = title.newGameConfirmation()->yesBounds();
+    title.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,ngYes.x+20,ngYes.y+16),true); title.update();
+    expect(title.showingBoard(),"YES discarded the board before release");
+    title.handleEvent(pointer(SDL_MOUSEBUTTONUP,ngYes.x+20,ngYes.y+16),true);
+    title.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,480,430),true);
+    title.handleEvent(pointer(SDL_MOUSEBUTTONUP,480,430),true);
+    expect(title.showingBoard(),"YES discarded the board inside the callback");
+    title.update();
+    expect(!title.showingBoard() && !title.showingNewGameConfirmation() && !title.paused() && !title.quitRequested() &&
+        title.menuPage() == IntroPage::Main && title.menuSelection() == 0,"YES did not return to the initial menu");
+    title.update();
+    expect(title.menuPage() == IntroPage::Main,"Old-board input advanced the menu after New Game");
+
+    // Isolate a dangerous starting grid; never modify the original installation.
+    TestDirectory newGameLossDirectory(parent);
+    for (const auto* extension : {".jpg",".png",".gif",".txt",".xml"}) {
+        for (const auto& name : resources.namesWithExtension(extension)) {
+            const auto path = newGameLossDirectory.path/std::filesystem::u8path(name);
+            std::filesystem::create_directories(path.parent_path());
+            const auto bytes = resources.readText(name);
+            std::ofstream output(path,std::ios::binary);
+            output.write(bytes.data(),std::streamsize(bytes.size()));
+            expect(bool(output),"Could not copy isolated New Game fixture");
+        }
+    }
+    auto lossBytes = resources.readBinary("default.egg",32*1024*1024);
+    const auto& lossSource = originalLevels.rounds.front();
+    const auto lossGridOffset = lossSource.fileOffset+1+16+4+lossSource.title.size()+1+512;
+    const auto setLossWord = [&](std::size_t offset, std::uint32_t value) {
+        for (unsigned i = 0; i < 4; ++i) { lossBytes.at(offset+i) = std::uint8_t(value>>(i*8)); }
+    };
+    setLossWord(lossGridOffset,0); // originY = 0
+    for (std::size_t i = 0; i < 1500; ++i) { setLossWord(lossGridOffset+4+i*4,i == 13 ? 1 : 0); }
+    setLossWord(lossGridOffset+6004,0x41500000u); // lastRow = 13
+    setLossWord(lossGridOffset+6008+12,0); // Fresh danger clock.
+    expect(StompedLevels::parse(lossBytes,"loss-fixture").rounds.front().grid.lastRow == 13,
+        "New Game loss fixture has the wrong serialized grid offset");
+    {
+        std::ofstream output(newGameLossDirectory.path/"default.egg",std::ios::binary);
+        output.write(reinterpret_cast<const char*>(lossBytes.data()),std::streamsize(lossBytes.size()));
+        expect(bool(output),"Could not write isolated New Game loss fixture");
+    }
+    const ImageLoader newGameLossResources(newGameLossDirectory.path);
+    TitlePreview newGameLoss(renderer.get(),7,newGameLossResources,"properties/default.xml");
+    for (unsigned i = 0; i < 16 && !newGameLoss.ready(); ++i) { newGameLoss.update(); }
+    const auto lossClick = [&](int x, int y) {
+        newGameLoss.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,x,y),true);
+        newGameLoss.handleEvent(pointer(SDL_MOUSEBUTTONUP,x,y),true); newGameLoss.update();
+    };
+    lossClick(320,450); lossClick(480,430); lossClick(400,210); lossClick(480,430); lossClick(480,430);
+    expect(newGameLoss.showingBoard() && newGameLoss.board()->enteringRound(),"New Game loss fixture did not enter Stomped");
+    lossClick(60,170);
+    expect(newGameLoss.newGameConfirmation() && newGameLoss.board()->enteringRound(),"Round entrance bypassed New Game confirmation");
+    newGameLoss.handleEvent(key(SDLK_ESCAPE),true); newGameLoss.update();
+    for (unsigned i = 0; i < 2000 && newGameLoss.board()->pressure().phase() == StompedPressure::Phase::Playing; ++i) {
+        newGameLoss.update();
+    }
+    expect(newGameLoss.board()->pressure().phase() == StompedPressure::Phase::Crushing,"Loss fixture did not reach crushing");
+    lossClick(60,170);
+    expect(newGameLoss.newGameConfirmation() && newGameLoss.showingBoard(),"Crushing bypassed confirmation before game+305");
+    const float crushedY = newGameLoss.board()->grid().originY;
+    for (unsigned i = 0; i < 100; ++i) { newGameLoss.update(); }
+    expect(newGameLoss.board()->grid().originY == crushedY,"New Game did not freeze crushing");
+    newGameLoss.handleEvent(key(SDLK_ESCAPE),true); newGameLoss.update();
+    for (unsigned i = 0; i < 200 && newGameLoss.board()->pressure().phase() != StompedPressure::Phase::GameOver; ++i) {
+        newGameLoss.update();
+    }
+    expect(newGameLoss.board()->pressure().phase() == StompedPressure::Phase::GameOver,"Crushing did not resume after cancellation");
+    newGameLoss.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,60,170),true);
+    newGameLoss.handleEvent(pointer(SDL_MOUSEBUTTONUP,60,170),true);
+    expect(newGameLoss.showingBoard() && !newGameLoss.newGameConfirmation(),"Game Over discarded the board inside the callback");
+    newGameLoss.update();
+    expect(!newGameLoss.showingBoard() && !newGameLoss.showingNewGameConfirmation() && !newGameLoss.paused() &&
+        newGameLoss.menuPage() == IntroPage::Main,"Finished Game Over did not bypass New Game confirmation");
 
     // Body loading happens before initial charges and again on geometry readiness.
     auto randomLevels = originalLevels;
@@ -1245,7 +1366,7 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
         "Invalid later record partially replaced the current round");
     blocked.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,60,170),true);
     blocked.handleEvent(pointer(SDL_MOUSEBUTTONUP,60,170),true);
-    expect(blocked.returnRequested(),"New Game is blocked during a failed round transition");
+    expect(blocked.takeNewGameRequest(),"New Game is blocked during a failed round transition");
 
     // Temporary hatch marks appear without firing or a nearly full Mama Meter.
     auto ambientLevels = originalLevels;
@@ -1824,7 +1945,7 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
     expect(SDL_SaveBMP(surface.get(),(parent / "stomped-game-over.bmp").u8string().c_str()) == 0,SDL_GetError());
     lost.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,60,170),true);
     lost.handleEvent(pointer(SDL_MOUSEBUTTONUP,60,170),true);
-    expect(lost.returnRequested(),"Game Over blocked New Game");
+    expect(lost.takeNewGameRequest(),"Game Over blocked New Game");
 
     // A small geometry change unlocks input before the announcement finishes.
     auto shortArrivalLevels = originalLevels;

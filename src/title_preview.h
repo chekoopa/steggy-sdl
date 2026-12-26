@@ -31,10 +31,12 @@ public:
     std::size_t stompedSet() const { return menu_->stompedSet(); }
     std::string stompedResource() const { return menu_->stompedResource(); }
     bool showingBoard() const { return bool(board_); }
-    bool paused() const { return optionsPending_ || options_ || exitPending_ || exit_ || (board_ && board_->paused()); }
+    bool paused() const { return newGamePending_ || newGame_ || optionsPending_ || options_ || exitPending_ || exit_ || (board_ && board_->paused()); }
     bool showingOptions() const { return optionsPending_ || bool(options_); }
     bool showingCredits() const { return creditsPending_ || bool(credits_); }
     const CreditsDialog* credits() const { return credits_.get(); }
+    bool showingNewGameConfirmation() const { return newGamePending_ || bool(newGame_); }
+    const ConfirmationDialog* newGameConfirmation() const { return newGame_.get(); }
     bool showingExitConfirmation() const { return exitPending_ || bool(exit_); }
     const ConfirmationDialog* exitConfirmation() const { return exit_.get(); }
     bool quitRequested() const { return quitRequested_; }
@@ -46,6 +48,7 @@ public:
 private:
     void ButtonDepress(int id) override;
     void ensureCursors();
+    void returnToMenu();
     void drawCursor();
     SDL_Renderer* renderer_;
     Uint32 windowId_;
@@ -61,7 +64,8 @@ private:
     std::unique_ptr<MenuPreview> menu_;
     std::unique_ptr<StompedBoardPreview> board_;
     std::unique_ptr<OptionsDialog> options_;
-    std::unique_ptr<ConfirmationDialog> exit_;
+    std::unique_ptr<ConfirmationDialog> exit_, newGame_;
+    bool newGamePending_ = false;
     std::unique_ptr<CreditsDialog> credits_;
     bool creditsPending_ = false;
     std::array<std::unique_ptr<UiImage>,3> cursors_;
