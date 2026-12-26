@@ -73,8 +73,10 @@ void testNavigation()
     commit(state, IntroPage::Main);
     state.press(11);
     state.release(7);
-    expect(state.mainSelection() == 1 && state.takeContinueRequest() && state.page() == IntroPage::Main && !state.transitionPending(),
-        "Continue did not emit a load request while keeping the main page");
+    expect(state.mainSelection() == 1 && !state.takeContinueRequest() && state.page() == IntroPage::Main && state.transitionPending(),
+        "Continue did not defer entering slot selection");
+    commit(state,IntroPage::SavedGames);
+    state.release(9); commit(state,IntroPage::Main);
     state.press(12);
     state.release(7);
     expect(state.mainSelection() == 2 && !state.transitionPending(), "Tutorial takes a New Game route");
@@ -130,8 +132,28 @@ void testContinueRequest()
 {
     IntroMenuState continueMenu;
     continueMenu.press(11); continueMenu.release(7);
-    expect(continueMenu.transitionPending() && continueMenu.takeContinueRequest() && !continueMenu.takeContinueRequest() &&
-        continueMenu.page() == IntroPage::Main,"Continue request was lost or changed the page before loading");
+    expect(continueMenu.transitionPending() && !continueMenu.takeContinueRequest() &&
+        continueMenu.page() == IntroPage::Main,"Continue bypassed deferred slot selection");
+    continueMenu.chooseSaveGame(0); // Old-page input cannot choose a new-page slot.
+    commit(continueMenu,IntroPage::SavedGames);
+    continueMenu.setSaveGames(0); continueMenu.release(7);
+    expect(!continueMenu.transitionPending() && continueMenu.saveGame() == -1,"Empty catalog can launch");
+    continueMenu.setSaveGames(8); continueMenu.release(7);
+    expect(!continueMenu.takeContinueRequest(),"Let's Play accepts no selection");
+    continueMenu.chooseSaveGame(2);
+    expect(continueMenu.saveGame() == 2 && !continueMenu.transitionPending(),"Slot choice launches immediately");
+    continueMenu.chooseSaveGame(8);
+    expect(continueMenu.saveGame() == 2,"Missing slot can be selected");
+    continueMenu.release(7); continueMenu.chooseSaveGame(4); continueMenu.release(9);
+    expect(continueMenu.transitionPending() && continueMenu.saveGame() == 2 && continueMenu.takeContinueRequest() &&
+        !continueMenu.takeContinueRequest(),"Slot request duplicated or accepted stale input");
+    continueMenu.release(9); commit(continueMenu,IntroPage::Main);
+    expect(continueMenu.mainSelection() == 1,"Back lost Continue selection");
+    continueMenu.press(11); commit(continueMenu,IntroPage::SavedGames);
+    continueMenu.setSaveGames(9,8); continueMenu.release(7);
+    expect(continueMenu.takeContinueRequest() && continueMenu.saveGame() == 8,"F5 entry was not preferred");
+    continueMenu.newGame(); commit(continueMenu,IntroPage::Main);
+    expect(!continueMenu.takeContinueRequest() && continueMenu.mainSelection() == 0,"New Game retained a load request");
 }
 
 int main()

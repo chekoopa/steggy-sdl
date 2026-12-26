@@ -348,7 +348,7 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
         imported.handleEvent(saveEvent,true); imported.update(); imported.draw();
         expect(!imported.showingBoard() && imported.menuPage() == IntroPage::Main && readStomped(importedFile).state == snapshot.state,
             "F5 after import did not save exactly or return to a drawable menu");
-        for (const auto point : {SDL_Point{400,270},SDL_Point{480,430}}) {
+        for (const auto point : {SDL_Point{400,270},SDL_Point{480,430},SDL_Point{480,430}}) {
             imported.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,point.x,point.y),true);
             imported.handleEvent(pointer(SDL_MOUSEBUTTONUP,point.x,point.y),true); imported.update();
         }
@@ -383,6 +383,69 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
         try { auto rejected = importNativeStomped(renderer.get(),7,resources,unsupported); } catch (const std::exception&) { failed = true; }
         expect(failed,"An unsupported native flight was silently dropped");
         std::cout << name << ": native grid/score/queue import, portable reload and firing passed\n";
+    }
+    // Continue lists all native headers, even modes whose gameplay is not ported.
+    TitlePreview saveBrowser(renderer.get(),7,resources,"properties/default.xml");
+    for (unsigned i = 0; i < 16 && !saveBrowser.ready(); ++i) { saveBrowser.update(); }
+    const auto browserClick = [&](int x, int y) {
+        saveBrowser.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,x,y),true);
+        saveBrowser.handleEvent(pointer(SDL_MOUSEBUTTONUP,x,y),true); saveBrowser.update();
+    };
+    browserClick(320,450); browserClick(400,270);
+    saveBrowser.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,480,430),true);
+    saveBrowser.handleEvent(pointer(SDL_MOUSEBUTTONUP,480,430),true);
+    saveBrowser.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,380,175),true); // Stale input before Update.
+    saveBrowser.handleEvent(pointer(SDL_MOUSEBUTTONUP,380,175),true); saveBrowser.update();
+    expect(saveBrowser.menuPage() == IntroPage::SavedGames && saveBrowser.selectedSave() == -1 && !saveBrowser.showingBoard(),
+        "Entering Continue accepts old-page input or auto-loads a native save");
+    browserClick(480,430);
+    expect(!saveBrowser.showingBoard() && saveBrowser.selectedSave() == -1,"Let's Play accepted no slot");
+    const auto catalog = SaveGameCatalog::load(resources,{});
+    expect(saveBrowser.saves().entries.size() == catalog.entries.size(),"Menu lost native save headers");
+    saveBrowser.draw();
+    expect(SDL_SaveBMP(surface.get(),(parent/"saved-games-preview.bmp").u8string().c_str()) == 0,SDL_GetError());
+    std::vector<std::uint32_t> savePixels(640*480);
+    expect(SDL_RenderReadPixels(renderer.get(),nullptr,SDL_PIXELFORMAT_ARGB8888,savePixels.data(),640*4) == 0,SDL_GetError());
+    for (std::size_t i = 0; i < catalog.entries.size(); ++i) {
+        const auto& entry = catalog.entries[i];
+        const int x = 350+int(i%3)*90, y = 145+int(i/3)*90;
+        if (entry.thumbnail) {
+            for (int py = 0; py < 60; ++py) { for (int px = 0; px < 60; ++px) {
+                expect(savePixels[std::size_t((y+py)*640+x+px)] == (entry.thumbnail->pixels[std::size_t(py*60+px)]|0xff000000u),
+                    "Native thumbnail is misplaced or treated as an alpha image");
+            } }
+        }
+        if (entry.mode != "Stomped Puzzle") {
+            browserClick(x+30,y+30); browserClick(480,430);
+            expect(!saveBrowser.showingBoard() && saveBrowser.selectedSave() == int(i) && saveBrowser.menuPage() == IntroPage::SavedGames,
+                "Unsupported mode changed selection, loaded a fallback or left the picker");
+        }
+    }
+    browserClick(370,430);
+    expect(saveBrowser.menuPage() == IntroPage::Main && saveBrowser.menuSelection() == 1,"Back from saves lost the Main selection");
+    browserClick(480,430);
+    expect(saveBrowser.menuPage() == IntroPage::SavedGames && saveBrowser.selectedSave() == -1,"Reopening saves retained a stale native selection");
+    for (const auto* name : {"slot2.sav","slot4.sav"}) {
+        const auto found = std::find_if(catalog.entries.begin(),catalog.entries.end(),[&](const auto& entry) { return entry.resource == name; });
+        if (found == catalog.entries.end()) { continue; }
+        const auto i = std::size_t(found-catalog.entries.begin());
+        const int x = 380+int(i%3)*90, y = 175+int(i/3)*90;
+        browserClick(x,y); browserClick(x,y);
+        expect(saveBrowser.selectedSave() == int(i) && !saveBrowser.showingBoard(),"Thumbnail click bypassed Let's Play");
+        saveBrowser.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,480,430),true);
+        saveBrowser.handleEvent(SDL_Event{},false);
+        saveBrowser.handleEvent(pointer(SDL_MOUSEBUTTONUP,480,430),true); saveBrowser.update();
+        expect(!saveBrowser.showingBoard(),"Focus recovery replayed a cancelled save load");
+        browserClick(480,430);
+        const auto native = NativeStompedSave::parse(resources.readBinary(name,32*1024*1024));
+        expect(saveBrowser.showingBoard() && saveBrowser.board()->grid().cells == native.grid.cells &&
+            saveBrowser.board()->score() == unsigned(native.game.integer(568)) && saveBrowser.difficulty() == native.game.integer(120),
+            "Selected native slot loaded the wrong file, grid, score or difficulty");
+        // Return with New Game; a slot selection is never confused with the previous board.
+        browserClick(75,170);
+        const auto yes = saveBrowser.newGameConfirmation()->yesBounds(); browserClick(yes.x+yes.w/2,yes.y+yes.h/2);
+        browserClick(400,270); browserClick(480,430);
+        expect(saveBrowser.menuPage() == IntroPage::SavedGames && !saveBrowser.showingBoard(),"New Game did not return to native slot selection");
     }
     unsigned settingsApplyCalls = 0;
     bool rejectSettings = false;
@@ -757,8 +820,8 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
         "F5 did not save and return to the main menu");
     auto rawSnapshot = [&] { std::ifstream input(snapshotFile,std::ios::binary); return std::vector<std::uint8_t>(std::istreambuf_iterator<char>(input),{}); }();
     { auto damaged = rawSnapshot; damaged[20] ^= 1; std::ofstream out(snapshotFile,std::ios::binary); out.write(reinterpret_cast<const char*>(damaged.data()),std::streamsize(damaged.size())); }
-    click(400,270); click(480,430);
-    expect(!title.showingBoard() && title.menuPage() == IntroPage::Main,"Damaged Continue data entered gameplay");
+    click(400,270); click(480,430); click(480,430);
+    expect(!title.showingBoard() && title.menuPage() == IntroPage::SavedGames,"Damaged Continue data entered gameplay or discarded the selection page");
     { std::ofstream out(snapshotFile,std::ios::binary); out.write(reinterpret_cast<const char*>(rawSnapshot.data()),std::streamsize(rawSnapshot.size())); }
     click(480,430);
     expect(title.showingBoard() && title.boardRound() == 18 && title.difficulty() == 3 &&
@@ -777,7 +840,7 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
         coldContinue.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,x,y),true);
         coldContinue.handleEvent(pointer(SDL_MOUSEBUTTONUP,x,y),true); coldContinue.update();
     };
-    coldClick(320,450); coldClick(400,270); coldClick(480,430);
+    coldClick(320,450); coldClick(400,270); coldClick(480,430); coldClick(480,430);
     expect(coldContinue.showingBoard() && coldContinue.gameMode() == GameMode::Stomped && coldContinue.difficulty() == 3 &&
         coldContinue.stompedResource() == "default.egg" && captureStomped(*coldContinue.board(),resources,"default.egg",3).state == beforeQuickSave.state,
         "A fresh application did not Continue with the saved resource, difficulty and complete state");
@@ -2507,6 +2570,38 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
         SDL_GetError());
     emptyClick(480,430);
     expect(empty.menuPage() == IntroPage::StompedSets, "Empty catalog's Next control is active");
+    emptyClick(370,430); emptyClick(370,430); emptyClick(400,270); emptyClick(480,430);
+    expect(empty.menuPage() == IntroPage::SavedGames && empty.saves().entries.empty() && empty.selectedSave() == -1,
+        "Missing saves did not open the empty Continue page");
+    emptyClick(480,430); empty.draw();
+    expect(!empty.showingBoard() && empty.menuPage() == IntroPage::SavedGames,"Empty Continue accepted Let's Play");
+    expect(SDL_SaveBMP(surface.get(),(parent/"saved-games-empty-preview.bmp").u8string().c_str()) == 0,SDL_GetError());
+
+    // Header-only SAVs are enough for the picker; none may be published as gameplay.
+    std::string header = "Stomped Puzzle"; header.resize(20,0); header += "Fixture"; header.resize(40,0);
+    header.resize(NativeSaveHeader::byteSize,0);
+    for (unsigned i = 0; i < 8; ++i) { writeResource("slot"+std::to_string(i)+".sav",i == 0 ? "bad" : header); }
+    const auto badPortFile = customDirectory.path/"bad-port.dsv";
+    { std::ofstream out(badPortFile,std::ios::binary); out << "bad"; }
+    const ImageLoader damagedResources(customDirectory.path);
+    TitlePreview damagedBrowser(renderer.get(),7,damagedResources,"properties/default.xml",{}, {}, {}, {},badPortFile);
+    for (unsigned i = 0; i < 16 && !damagedBrowser.ready(); ++i) { damagedBrowser.update(); }
+    const auto damagedClick = [&](int x, int y) {
+        damagedBrowser.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,x,y),true);
+        damagedBrowser.handleEvent(pointer(SDL_MOUSEBUTTONUP,x,y),true); damagedBrowser.update();
+    };
+    damagedClick(320,450); damagedClick(400,270); damagedClick(480,430);
+    expect(damagedBrowser.saves().entries.size() == 9 && damagedBrowser.selectedSave() == 8,
+        "Eight originals and the port entry were not kept separate");
+    damagedBrowser.draw();
+    expect(SDL_SaveBMP(surface.get(),(parent/"saved-games-nine-preview.bmp").u8string().c_str()) == 0,SDL_GetError());
+    for (const int index : {0,2,7,8}) {
+        damagedClick(380+(index%3)*90,175+(index/3)*90); damagedClick(480,430);
+        expect(!damagedBrowser.showingBoard() && damagedBrowser.selectedSave() == index && damagedBrowser.menuPage() == IntroPage::SavedGames,
+            "A bad header/body/port file loaded a fallback or discarded the selected slot");
+    }
+    damagedClick(370,430);
+    expect(damagedBrowser.menuPage() == IntroPage::Main,"A failed load prevented Back");
     click(75,430);
     const auto finalYes = title.exitConfirmation()->yesBounds();
     title.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,finalYes.x+20,finalYes.y+16),true);

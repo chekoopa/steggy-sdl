@@ -3,6 +3,14 @@
 #include <map>
 #include <optional>
 
+// Common SLOTn.SAV header, also readable for modes not implemented by the port.
+struct NativeSaveHeader {
+    static constexpr std::size_t byteSize = 40+60*60*4;
+    std::string mode, description;
+    Image thumbnail;
+    static NativeSaveHeader parse(const std::vector<std::uint8_t>& bytes);
+};
+
 // Original x86 member offsets label fields whose on-disk order differs from layout.
 // No pointer values are dereferenced and no raw C++ object images are loaded.
 struct NativeSaveFields {

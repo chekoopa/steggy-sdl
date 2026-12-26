@@ -13,7 +13,7 @@ TitlePreview::TitlePreview(SDL_Renderer* renderer, Uint32 windowId, const ImageL
       lastScoreName_(loadLastScoreName(scoresDirectory_)),
       title_(renderer, resources.load("images/title")), greenbar_(renderer, resources.load("images/greenbar")),
       font_(renderer, BitmapFont::load(resources, "data/whitefont.txt")), play_(1, *this), host_(windowId),
-      menu_(std::make_unique<MenuPreview>(renderer, windowId, resources, properties_))
+      menu_(std::make_unique<MenuPreview>(renderer, windowId, resources, properties_,saveFile_))
 {
     if (title_.bounds().w != 640 || title_.bounds().h != 480) {
         throw std::runtime_error("Title preview requires the original 640x480 title image");
@@ -283,6 +283,16 @@ void TitlePreview::update()
         menu_->update();
         if (menu_->takeContinueRequest()) {
             try {
+                const int index = menu_->saveGame();
+                if (index < 0 || std::size_t(index) >= menu_->saves().entries.size()) { throw std::runtime_error("No save selected"); }
+                const auto& entry = menu_->saves().entries[std::size_t(index)];
+                if (entry.source == SaveGameEntry::Source::Native) {
+                    if (!entry.error.empty()) { throw std::runtime_error(entry.error); }
+                    if (entry.mode != "Stomped Puzzle") {
+                        menu_->suspendInput(); status_ = "This game mode is not available yet."; statusTicks_ = 200; return;
+                    }
+                    loadNativeSave(entry.resource); return;
+                }
                 const auto snapshot = readStomped(saveFile_);
                 auto board = restoreStomped(renderer_,windowId_,resources_,snapshot);
                 activeResource_ = snapshot.resource; activeDifficulty_ = snapshot.difficulty;

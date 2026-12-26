@@ -30,6 +30,8 @@ public:
     double progress() const { return menu_->progress(); }
     int menuSelection() const { return menu_->selection(); }
     IntroPage menuPage() const { return menu_->page(); }
+    const SaveGameCatalog& saves() const { return menu_->saves(); }
+    int selectedSave() const { return menu_->saveGame(); }
     GameMode gameMode() const { return board_ ? GameMode::Stomped : menu_->mode(); }
     int difficulty() const { return board_ ? activeDifficulty_ : menu_->difficulty(); }
     int fossilRule() const { return menu_->fossilRule(); }

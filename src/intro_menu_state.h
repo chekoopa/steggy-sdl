@@ -4,7 +4,7 @@
 #include <vector>
 #include <cstdint>
 
-enum class IntroPage { Main = 0, Modes = 1, Difficulty = 2, StompedSets = 5, FossilRules = 6 };
+enum class IntroPage { Main = 0, Modes = 1, Difficulty = 2, SavedGames = 3, StompedSets = 5, FossilRules = 6 };
 enum class GameMode { Stomped = 1, Endless = 2, Fossil = 3, TimeTrial = 4 };
 
 // Supported branches of IntroScreen::ButtonPress/Depress (0x424740/0x42AF50).
@@ -28,6 +28,9 @@ public:
     bool difficultyEnabled(int difficulty) const;
     bool takeStompedStart();
     bool takeContinueRequest() { const bool result = continueRequested_; continueRequested_ = false; return result; }
+    void setSaveGames(std::size_t count, int preferred = -1);
+    void chooseSaveGame(std::size_t index);
+    int saveGame() const { return saveGame_; }
 private:
     void next();
     void fixDifficulty();
@@ -41,4 +44,6 @@ private:
     std::vector<std::uint8_t> stompedMasks_;
     std::size_t stompedSet_ = 0;
     bool stompedStart_ = false, continueRequested_ = false;
+    std::size_t saveCount_ = 0;
+    int saveGame_ = -1;
 };

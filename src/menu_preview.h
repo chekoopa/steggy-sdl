@@ -4,6 +4,7 @@
 #include "properties.h"
 #include "intro_menu_state.h"
 #include "stomped_picker.h"
+#include "save_game_picker.h"
 
 #include <array>
 
@@ -11,7 +12,7 @@
 class MenuPreview : private Sexy::ButtonListener {
 public:
     MenuPreview(SDL_Renderer* renderer, Uint32 windowId, const ImageLoader& resources,
-        const Properties& properties);
+        const Properties& properties, std::filesystem::path portSave = {});
     MenuPreview(MenuPreview&&) = delete;
     MenuPreview& operator=(MenuPreview&&) = delete;
     bool ready() const { return loadStep_ == loadSteps; }
@@ -30,6 +31,8 @@ public:
     std::string stompedResource() const;
     bool takeStompedStart() { return state_.takeStompedStart(); }
     bool takeContinueRequest() { return state_.takeContinueRequest(); }
+    const SaveGameCatalog& saves() const { return saves_; }
+    int saveGame() const { return state_.saveGame(); }
     void returnToMain() { state_.newGame(); }
     bool takeOptionsRequest() { const bool value = optionsRequested_; optionsRequested_ = false; return value; }
     bool takeExitRequest() { const bool value = exitRequested_; exitRequested_ = false; return value; }
@@ -54,6 +57,9 @@ private:
     std::unique_ptr<SdlUiFont> white_, heading_, tiny_, emptyFont_;
     StompedCatalog catalog_;
     std::unique_ptr<StompedPicker> picker_;
+    SaveGameCatalog saves_;
+    std::filesystem::path portSave_;
+    std::unique_ptr<SaveGamePicker> savePicker_;
     std::vector<std::unique_ptr<Sexy::ButtonWidget>> buttons_;
     std::vector<Sexy::ButtonWidget*> choices_;
     AtlasButton* next_ = nullptr;

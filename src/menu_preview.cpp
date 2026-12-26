@@ -59,20 +59,22 @@ const PageSpec& pageSpec(IntroPage page)
             {"PANIC_MODE_DESC1","PANIC_MODE_DESC2","PANIC_MODE_DESC3"}}
     }};
     static const PageSpec stomped{"MULT_STOMPED_PUZZLE_DIALOG", {200,215,230,260,275,290,305}, {}};
+    static const PageSpec saved{"SAVED_GAME_SELECT", {200,215,245,260,275,290,305}, {}};
     switch (page) {
     case IntroPage::Main: return main;
     case IntroPage::Modes: return modes;
     case IntroPage::Difficulty: return difficulty;
     case IntroPage::FossilRules: return fossil;
     case IntroPage::StompedSets: return stomped;
+    case IntroPage::SavedGames: return saved;
     }
     throw std::runtime_error("Unsupported IntroScreen page");
 }
 }
 
 MenuPreview::MenuPreview(SDL_Renderer* renderer, Uint32 windowId, const ImageLoader& resources,
-    const Properties& properties)
-    : renderer_(renderer), resources_(resources), properties_(properties), host_(windowId) {}
+    const Properties& properties, std::filesystem::path portSave)
+    : renderer_(renderer), resources_(resources), properties_(properties), portSave_(std::move(portSave)), host_(windowId) {}
 
 void MenuPreview::loadNext()
 {
@@ -136,6 +138,8 @@ void MenuPreview::loadNext()
         picker_ = std::make_unique<StompedPicker>(renderer_, catalog_, state_, *tiny_, *emptyFont_,
             properties_.string("NO_PUZZLES"));
         host_.add(*picker_);
+        savePicker_ = std::make_unique<SaveGamePicker>(renderer_,saves_,state_,*tiny_,*emptyFont_,properties_.string("NO_GAMES"));
+        host_.add(*savePicker_);
         layout();
     }
 }
@@ -169,8 +173,10 @@ void MenuPreview::layout()
     }
     back_->mVisible = state_.page() != IntroPage::Main;
     picker_->mVisible = state_.page() == IntroPage::StompedSets;
+    savePicker_->mVisible = state_.page() == IntroPage::SavedGames;
     next_->mVisible = state_.page() != IntroPage::StompedSets || !catalog_.sets.empty();
-    const bool play = state_.page() == IntroPage::Difficulty || state_.page() == IntroPage::FossilRules;
+    if (state_.page() == IntroPage::SavedGames) { next_->mVisible = state_.saveGame() >= 0; }
+    const bool play = state_.page() == IntroPage::Difficulty || state_.page() == IntroPage::FossilRules || state_.page() == IntroPage::SavedGames;
     next_->setCrops(play ? SDL_Rect{280,66,101,31} : SDL_Rect{76,66,101,31},
         play ? SDL_Rect{280,99,101,30} : SDL_Rect{76,98,101,31});
 }
@@ -181,10 +187,16 @@ void MenuPreview::update()
     if (state_.commitTransition()) {
         // A release from the old page cannot activate a newly placed widget.
         host_.setFocused(false);
+        if (state_.page() == IntroPage::SavedGames) {
+            saves_ = SaveGameCatalog::load(resources_,portSave_);
+            state_.setSaveGames(saves_.entries.size(),saves_.preferredSelection());
+            savePicker_->refresh();
+        }
         layout();
         host_.setFocused(focused_);
     }
     host_.update();
+    if (state_.page() == IntroPage::SavedGames) { next_->mVisible = state_.saveGame() >= 0; }
 }
 
 void MenuPreview::handleEvent(const SDL_Event& event, bool focused)

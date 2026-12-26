@@ -6,7 +6,7 @@ namespace {
 void require(bool valid, const char* message) { if (!valid) { throw std::runtime_error(std::string("Invalid native Stomped save: ")+message); } }
 struct Reader {
     BinaryReader data;
-    explicit Reader(const std::vector<std::uint8_t>& bytes) : data(bytes) {}
+    explicit Reader(const std::vector<std::uint8_t>& bytes, std::size_t offset = 0) : data(bytes,offset) {}
     void words(NativeSaveFields& fields, std::initializer_list<unsigned> offsets) { for (auto offset : offsets) { fields.words[offset] = data.u32(); } }
     bool flag() { const auto value = data.u8(); require(value <= 1,"Boolean"); return value != 0; }
     void flags(NativeSaveFields& fields, std::initializer_list<unsigned> offsets) { for (auto offset : offsets) { fields.words[offset] = flag(); } }
@@ -50,13 +50,21 @@ float NativeSaveFields::number(unsigned offset) const {
     const auto value = words.at(offset); float result; std::memcpy(&result,&value,4);
     require(std::isfinite(result) && std::abs(result) <= 1e7f,"Float"); return result;
 }
-NativeStompedSave NativeStompedSave::parse(const std::vector<std::uint8_t>& bytes)
+NativeSaveHeader NativeSaveHeader::parse(const std::vector<std::uint8_t>& bytes)
 {
-    require(bytes.size() <= 32*1024*1024,"File size"); Reader r(bytes); NativeStompedSave s;
+    Reader r(bytes); NativeSaveHeader s;
     s.mode = fixedString(r.data.bytes<20>()); s.description = fixedString(r.data.bytes<20>());
-    require(s.mode == "Stomped Puzzle","Save mode is not Stomped");
     s.thumbnail = {60,60,std::vector<std::uint32_t>(3600)};
     for (auto& pixel : s.thumbnail.pixels) { pixel = r.data.u32(); }
+    return s;
+}
+NativeStompedSave NativeStompedSave::parse(const std::vector<std::uint8_t>& bytes)
+{
+    require(bytes.size() <= 32*1024*1024,"File size");
+    auto header = NativeSaveHeader::parse(bytes); NativeStompedSave s;
+    s.mode = std::move(header.mode); s.description = std::move(header.description); s.thumbnail = std::move(header.thumbnail);
+    require(s.mode == "Stomped Puzzle","Save mode is not Stomped");
+    Reader r(bytes,NativeSaveHeader::byteSize);
     s.selectionSeed = r.data.u32(); s.globalFlag = r.flag();
     auto& g = s.game;
     r.words(g,{576,568,120,124,100,104,108,112,116}); r.flags(g,{176,177});

@@ -11,13 +11,17 @@ int IntroMenuState::selectedButton() const
     case IntroPage::Difficulty: return difficulty_ - 1;
     case IntroPage::FossilRules: return fossilRule_;
     case IntroPage::StompedSets: return -1;
+    case IntroPage::SavedGames: return -1;
     }
     return -1;
 }
 
 void IntroMenuState::next()
 {
-    if (page_ == IntroPage::Main && mainSelection_ == 1) { continueRequested_ = true; }
+    if (page_ == IntroPage::Main && mainSelection_ == 1) { pending_ = IntroPage::SavedGames; }
+    else if (page_ == IntroPage::SavedGames && saveGame_ >= 0 && std::size_t(saveGame_) < saveCount_) {
+        continueRequested_ = true;
+    }
     else if (page_ == IntroPage::Main && mainSelection_ == 0) {
         pending_ = IntroPage::Modes;
     } else if (page_ == IntroPage::Modes) {
@@ -67,7 +71,7 @@ void IntroMenuState::release(int id)
     if (id == 7 || id == 8) {
         next();
     } else if (id == 9) {
-        if (page_ == IntroPage::Modes) { pending_ = IntroPage::Main; }
+        if (page_ == IntroPage::Modes || page_ == IntroPage::SavedGames) { pending_ = IntroPage::Main; }
         else if (page_ == IntroPage::Difficulty && mode_ == GameMode::Stomped && stompedMasks_.size() > 1) {
             pending_ = IntroPage::StompedSets;
         } else if (page_ == IntroPage::Difficulty || page_ == IntroPage::FossilRules ||
@@ -130,4 +134,17 @@ void IntroMenuState::chooseStompedSet(std::size_t index)
     if (transitionPending() || page_ != IntroPage::StompedSets || index >= stompedMasks_.size()) { return; }
     if (index == stompedSet_) { next(); }
     else { stompedSet_ = index; }
+}
+
+void IntroMenuState::setSaveGames(std::size_t count, int preferred)
+{
+    if (count > 9 || preferred < -1 || (preferred >= 0 && std::size_t(preferred) >= count)) {
+        throw std::invalid_argument("Invalid save catalog selection");
+    }
+    saveCount_ = count; saveGame_ = preferred;
+}
+void IntroMenuState::chooseSaveGame(std::size_t index)
+{
+    if (transitionPending() || page_ != IntroPage::SavedGames || index >= saveCount_) { return; }
+    saveGame_ = int(index);
 }
