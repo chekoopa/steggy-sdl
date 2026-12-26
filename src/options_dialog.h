@@ -9,6 +9,8 @@ public:
         const Properties& properties, GameSettings settings);
     void handleEvent(const SDL_Event& event, bool focused);
     void update() { host_.update(); }
+    bool takeCreditsRequest() { const bool result = credits_; credits_ = false; return result; }
+    void suspendInput() { host_.setFocused(false); dragging_ = false; }
     void draw();
     const GameSettings& settings() const { return settings_; }
     bool closeRequested() const { return close_; }
@@ -32,6 +34,6 @@ private:
     std::vector<std::unique_ptr<Sexy::ButtonWidget>> buttons_;
     WidgetHost host_;
     SDL_Rect bounds_{205,50,380,339};
-    bool close_ = false, error_ = false, dragging_ = false, cancelled_ = false;
+    bool credits_ = false, close_ = false, error_ = false, dragging_ = false, cancelled_ = false;
     int dragX_ = 0, dragY_ = 0;
 };

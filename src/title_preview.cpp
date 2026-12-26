@@ -5,9 +5,9 @@
 #include <algorithm>
 
 TitlePreview::TitlePreview(SDL_Renderer* renderer, Uint32 windowId, const ImageLoader& resources,
-    const std::string& propertiesFile, GameSettings settings, ApplySettings applySettings)
+    const std::string& propertiesFile, GameSettings settings, ApplySettings applySettings, OpenUrl openUrl)
     : renderer_(renderer), windowId_(windowId), resources_(resources),
-      properties_(Properties::parse(resources.readText(propertiesFile))), settings_(settings), applySettings_(std::move(applySettings)),
+      properties_(Properties::parse(resources.readText(propertiesFile))), settings_(settings), applySettings_(std::move(applySettings)), openUrl_(std::move(openUrl)),
       title_(renderer, resources.load("images/title")), greenbar_(renderer, resources.load("images/greenbar")),
       font_(renderer, BitmapFont::load(resources, "data/whitefont.txt")), play_(1, *this), host_(windowId),
       menu_(std::make_unique<MenuPreview>(renderer, windowId, resources, properties_))
@@ -36,9 +36,14 @@ void TitlePreview::handleEvent(const SDL_Event& event, bool focused)
     } else if (event.type == SDL_WINDOWEVENT && event.window.windowID == windowId_ && event.window.event == SDL_WINDOWEVENT_LEAVE) {
         pointerInside_ = false;
     }
-    if (optionsPending_ || exitPending_ || quitRequested_) { return; }
+    if (creditsPending_ || optionsPending_ || exitPending_ || quitRequested_) { return; }
+    if (credits_) { credits_->handleEvent(event,focused); return; }
     if (exit_) { exit_->handleEvent(event,focused); return; }
-    if (options_) { options_->handleEvent(event,focused); return; }
+    if (options_) {
+        options_->handleEvent(event,focused);
+        if (options_->takeCreditsRequest()) { creditsPending_ = true; options_->suspendInput(); }
+        return;
+    }
     if (board_) {
         board_->handleEvent(event, focused);
     } else if (showingMenu_) {
@@ -66,6 +71,22 @@ void TitlePreview::ButtonDepress(int id)
 void TitlePreview::update()
 {
     if (quitRequested_) { return; }
+    if (creditsPending_) {
+        try { credits_ = std::make_unique<CreditsDialog>(renderer_,windowId_,resources_); }
+        catch (const std::exception& e) { std::cerr << "Could not open Credits: " << e.what() << '\n'; }
+        creditsPending_ = false; return;
+    }
+    if (credits_) {
+        credits_->update();
+        const auto url = credits_->takeUrlRequest();
+        if (!url.empty()) {
+            try {
+                if (!openUrl_ || !openUrl_(url)) { std::cerr << "Could not open Credits link: " << url << '\n'; }
+            } catch (const std::exception& e) { std::cerr << "Could not open Credits link: " << e.what() << '\n'; }
+        }
+        if (credits_->closeRequested()) { credits_.reset(); options_->suspendInput(); }
+        return;
+    }
     if (exitPending_) {
         try {
             exit_ = std::make_unique<ConfirmationDialog>(renderer_,windowId_,resources_,properties_,
@@ -165,6 +186,7 @@ void TitlePreview::draw()
     }
     if (options_) { options_->draw(); }
     if (exit_) { exit_->draw(); }
+    if (credits_) { credits_->draw(); }
     drawCursor();
 }
 
@@ -178,7 +200,7 @@ void TitlePreview::ensureCursors()
 void TitlePreview::drawCursor()
 {
     if (!settings_.customCursors || !focused_ || !pointerInside_) { return; }
-    const int kind = exit_ ? exit_->cursorKind() : options_ ? options_->cursorKind() : board_ ? board_->cursorKind() : showingMenu_ ? menu_->cursorKind() : host_.cursorKind();
+    const int kind = credits_ ? credits_->cursorKind() : exit_ ? exit_->cursorKind() : options_ ? options_->cursorKind() : board_ ? board_->cursorKind() : showingMenu_ ? menu_->cursorKind() : host_.cursorKind();
     const auto& cursor = *cursors_[std::size_t(std::clamp(kind,0,2))];
     SdlUiGraphics g(renderer_);
     cursor.draw(g,pointer_.x-cursor.bounds().w/2,pointer_.y-cursor.bounds().h/2);

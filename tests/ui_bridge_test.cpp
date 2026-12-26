@@ -311,9 +311,10 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
     const ImageLoader resources(data);
     unsigned settingsApplyCalls = 0;
     bool rejectSettings = false;
+    std::vector<std::string> creditsUrls;
     TitlePreview title(renderer.get(), 7, resources, "properties/default.xml",{},[&](const GameSettings&) {
         ++settingsApplyCalls; return !rejectSettings;
-    });
+    },[&](const std::string& url) { creditsUrls.push_back(url); return true; });
     expect(title.progress() == 0 && !title.ready(), "Menu resources loaded before update");
     title.handleEvent(pointer(SDL_MOUSEBUTTONDOWN, 320, 450), true);
     title.handleEvent(pointer(SDL_MOUSEBUTTONUP, 320, 450), true);
@@ -459,6 +460,63 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
     title.handleEvent(key(SDLK_ESCAPE),true); title.update(); rejectSettings = false;
     expect(!title.showingOptions() && settingsApplyCalls == 4 && !title.paused(),
         "Escape after an application error did not discard the draft and release the modal pause");
+
+    click(90,260);
+    // Keep an unapplied draft and a moved Options window beneath Credits.
+    click(498,134);
+    title.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,225,95),true);
+    title.handleEvent(pointer(SDL_MOUSEMOTION,235,105),true);
+    title.handleEvent(pointer(SDL_MOUSEBUTTONUP,235,105),true);
+    const auto creditsParent = title.options()->bounds();
+    const auto creditsDraft = title.options()->settings().musicVolume;
+    expect(creditsDraft == 0.75 && title.settings().musicVolume == 0.5,"Credits fixture needs an unapplied volume change");
+    title.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,400,278),true);
+    expect(!title.showingCredits(),"Credits opened on press");
+    title.handleEvent(pointer(SDL_MOUSEBUTTONUP,400,278),true);
+    expect(title.showingCredits() && !title.credits(),"Credits was not deferred until Update");
+    title.handleEvent(key(SDLK_ESCAPE),true);
+    title.update();
+    expect(title.credits() && title.paused() && title.showingOptions() && settingsApplyCalls == 4,
+        "Pending Credits passed Escape to Options or applied its draft");
+    const auto creditsBounds = title.credits()->bounds();
+    expect(creditsBounds.x == 220 && creditsBounds.y == 60 && creditsBounds.w == 350 && creditsBounds.h == 350,
+        "Credits geometry differs from the native dialog");
+    capture("credits-menu.bmp");
+    expect(creditsUrls.empty(),"Credits opened a link without user input");
+    // Native link hit rectangles are wider than their labels.
+    title.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,390,155),true);
+    title.handleEvent(SDL_Event{},false);
+    title.handleEvent(pointer(SDL_MOUSEBUTTONUP,390,155),true); title.update();
+    expect(creditsUrls.empty(),"Focus recovery replayed a Credits link");
+    title.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,390,155),true);
+    title.handleEvent(pointer(SDL_MOUSEBUTTONUP,10,10),true); title.update();
+    expect(creditsUrls.empty(),"Release outside activated a Credits link");
+    title.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,390,155),true);
+    title.handleEvent(pointer(SDL_MOUSEBUTTONUP,390,155),true);
+    expect(creditsUrls.empty(),"Credits opened a URL inside its widget callback");
+    title.update();
+    expect(creditsUrls == std::vector<std::string>{"http://www.raptisoft.com"} && title.showingCredits(),
+        "Raptisoft link differs from the native URL or dismissed Credits");
+    click(390,235);
+    expect(creditsUrls == std::vector<std::string>{"http://www.raptisoft.com","http://www.futurecrew.com/skaven"},
+        "Skaven link differs from the native URL");
+    title.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,240,105),true);
+    title.handleEvent(pointer(SDL_MOUSEMOTION,250,115),true);
+    title.handleEvent(pointer(SDL_MOUSEBUTTONUP,250,115),true);
+    expect(title.credits()->bounds().x == 230 && title.credits()->bounds().y == 70,"Credits drag did not move the dialog");
+    click(400,165);
+    expect(creditsUrls.size() == 3 && creditsUrls.back() == "http://www.raptisoft.com","Credits drag left stale link hit rectangles");
+    capture("credits-dragged.bmp");
+    click(400,365);
+    expect(!title.showingCredits() && title.showingOptions() && title.paused() &&
+        title.options()->bounds().x == creditsParent.x && title.options()->bounds().y == creditsParent.y &&
+        title.options()->settings().musicVolume == creditsDraft && settingsApplyCalls == 4,
+        "DONE lost the parent Options position/draft, applied settings, or removed modal pause");
+    click(400,278);
+    title.handleEvent(key(SDLK_ESCAPE),true); title.update();
+    expect(!title.showingCredits() && title.showingOptions(),"Escape did not return from Credits to Options");
+    title.handleEvent(key(SDLK_ESCAPE),true); title.update();
+    expect(!title.showingOptions() && !title.paused() && settingsApplyCalls == 5,"Nested Credits left the menu paused");
 
     title.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,75,430),true);
     expect(!title.showingExitConfirmation(),"Exit dialog opened on press instead of release");
@@ -663,6 +721,17 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
         title.board()->grid().originY == modalGrid.originY && title.board()->tank().idleTicks() == modalTank,
         "Options advanced the paused game or passed New Game through");
     capture("options-paused-board.bmp");
+    click(400,268);
+    expect(title.showingCredits() && title.paused(),"Paused board did not open nested Credits");
+    for (unsigned i = 0; i < 500; ++i) { title.update(); }
+    click(60,170); title.handleEvent(key(SDLK_SPACE),true); title.handleEvent(key(SDLK_p),true);
+    expect(title.showingCredits() && title.showingOptions() && title.board()->tank().idleTicks() == modalTank &&
+        title.board()->grid().cells == modalGrid.cells && title.board()->grid().originY == modalGrid.originY,
+        "Credits advanced the board or passed gameplay input through");
+    capture("credits-paused-board.bmp");
+    title.handleEvent(key(SDLK_RETURN),true); title.update();
+    expect(!title.showingCredits() && title.showingOptions() && title.paused(),"Credits Enter removed parent modal pause");
+
     title.handleEvent(key(SDLK_ESCAPE),true); title.update();
     expect(!title.showingOptions() && title.paused(),"Closing Options removed the player's manual pause");
     click(110,297);
@@ -670,6 +739,11 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
     click(90,260);
     expect(title.paused() && title.showingOptions(),"Options did not pause a running game");
     const auto runningTank = title.board()->tank().idleTicks();
+    click(400,268);
+    for (unsigned i = 0; i < 100; ++i) { title.update(); }
+    expect(title.showingCredits() && title.board()->tank().idleTicks() == runningTank,"Running board updated beneath Credits");
+    title.handleEvent(key(SDLK_ESCAPE),true); title.update();
+    expect(title.showingOptions() && title.paused(),"Closing Credits resumed the board before Options closed");
     for (unsigned i = 0; i < 100; ++i) { title.update(); }
     expect(title.board()->tank().idleTicks() == runningTank,"Modal pause did not stop the simulation");
     title.handleEvent(key(SDLK_ESCAPE),true); title.update();

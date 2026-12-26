@@ -4,14 +4,16 @@
 #include "stomped_board_preview.h"
 #include "options_dialog.h"
 #include "confirmation_dialog.h"
+#include "credits_dialog.h"
 #include <functional>
 
 // Title -> IntroScreen -> Stomped, using the original resources.
 class TitlePreview : private Sexy::ButtonListener {
 public:
     using ApplySettings = std::function<bool(const GameSettings&)>;
+    using OpenUrl = std::function<bool(const std::string&)>;
     TitlePreview(SDL_Renderer* renderer, Uint32 windowId, const ImageLoader& resources,
-        const std::string& propertiesFile, GameSettings settings = {}, ApplySettings applySettings = {});
+        const std::string& propertiesFile, GameSettings settings = {}, ApplySettings applySettings = {}, OpenUrl openUrl = {});
     TitlePreview(TitlePreview&&) = delete;
     TitlePreview& operator=(TitlePreview&&) = delete;
     void handleEvent(const SDL_Event& event, bool focused);
@@ -31,6 +33,8 @@ public:
     bool showingBoard() const { return bool(board_); }
     bool paused() const { return optionsPending_ || options_ || exitPending_ || exit_ || (board_ && board_->paused()); }
     bool showingOptions() const { return optionsPending_ || bool(options_); }
+    bool showingCredits() const { return creditsPending_ || bool(credits_); }
+    const CreditsDialog* credits() const { return credits_.get(); }
     bool showingExitConfirmation() const { return exitPending_ || bool(exit_); }
     const ConfirmationDialog* exitConfirmation() const { return exit_.get(); }
     bool quitRequested() const { return quitRequested_; }
@@ -49,6 +53,7 @@ private:
     Properties properties_;
     GameSettings settings_;
     ApplySettings applySettings_;
+    OpenUrl openUrl_;
     UiImage title_, greenbar_;
     SdlUiFont font_;
     Sexy::HyperlinkWidget play_;
@@ -57,6 +62,8 @@ private:
     std::unique_ptr<StompedBoardPreview> board_;
     std::unique_ptr<OptionsDialog> options_;
     std::unique_ptr<ConfirmationDialog> exit_;
+    std::unique_ptr<CreditsDialog> credits_;
+    bool creditsPending_ = false;
     std::array<std::unique_ptr<UiImage>,3> cursors_;
     bool exitPending_ = false, quitRequested_ = false;
     bool optionsPending_ = false, focused_ = false, pointerInside_ = false;
