@@ -36,12 +36,14 @@ void TitlePreview::handleEvent(const SDL_Event& event, bool focused)
     } else if (event.type == SDL_WINDOWEVENT && event.window.windowID == windowId_ && event.window.event == SDL_WINDOWEVENT_LEAVE) {
         pointerInside_ = false;
     }
-    if (newGamePending_ || creditsPending_ || optionsPending_ || exitPending_ || quitRequested_) { return; }
+    if (highScoresPending_ || newGamePending_ || creditsPending_ || optionsPending_ || exitPending_ || quitRequested_) { return; }
     if (newGame_) { newGame_->handleEvent(event,focused); return; }
+    if (highScores_) { highScores_->handleEvent(event,focused); return; }
     if (credits_) { credits_->handleEvent(event,focused); return; }
     if (exit_) { exit_->handleEvent(event,focused); return; }
     if (options_) {
         options_->handleEvent(event,focused);
+        if (options_->takeHighScoresRequest()) { highScoresPending_ = true; options_->suspendInput(); }
         if (options_->takeCreditsRequest()) { creditsPending_ = true; options_->suspendInput(); }
         return;
     }
@@ -101,6 +103,16 @@ void TitlePreview::update()
             if (result == ConfirmationDialog::Result::Yes) { returnToMenu(); }
             else { board_->setModalPaused(false); }
         }
+        return;
+    }
+    if (highScoresPending_) {
+        try { highScores_ = std::make_unique<HighScoresDialog>(renderer_,windowId_,resources_,properties_); }
+        catch (const std::exception& e) { std::cerr << "Could not open High Scores: " << e.what() << '\n'; }
+        highScoresPending_ = false; return;
+    }
+    if (highScores_) {
+        highScores_->update();
+        if (highScores_->closeRequested()) { highScores_.reset(); options_->suspendInput(); }
         return;
     }
     if (creditsPending_) {
@@ -215,6 +227,7 @@ void TitlePreview::draw()
     if (exit_) { exit_->draw(); }
     if (newGame_) { newGame_->draw(); }
     if (credits_) { credits_->draw(); }
+    if (highScores_) { highScores_->draw(); }
     drawCursor();
 }
 
@@ -228,7 +241,7 @@ void TitlePreview::ensureCursors()
 void TitlePreview::drawCursor()
 {
     if (!settings_.customCursors || !focused_ || !pointerInside_) { return; }
-    const int kind = newGame_ ? newGame_->cursorKind() : credits_ ? credits_->cursorKind() : exit_ ? exit_->cursorKind() : options_ ? options_->cursorKind() : board_ ? board_->cursorKind() : showingMenu_ ? menu_->cursorKind() : host_.cursorKind();
+    const int kind = highScores_ ? highScores_->cursorKind() : newGame_ ? newGame_->cursorKind() : credits_ ? credits_->cursorKind() : exit_ ? exit_->cursorKind() : options_ ? options_->cursorKind() : board_ ? board_->cursorKind() : showingMenu_ ? menu_->cursorKind() : host_.cursorKind();
     const auto& cursor = *cursors_[std::size_t(std::clamp(kind,0,2))];
     SdlUiGraphics g(renderer_);
     cursor.draw(g,pointer_.x-cursor.bounds().w/2,pointer_.y-cursor.bounds().h/2);

@@ -470,6 +470,37 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
     const auto creditsParent = title.options()->bounds();
     const auto creditsDraft = title.options()->settings().musicVolume;
     expect(creditsDraft == 0.75 && title.settings().musicVolume == 0.5,"Credits fixture needs an unapplied volume change");
+    title.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,400,245),true);
+    expect(!title.showingHighScores(),"High Scores opened on press");
+    title.handleEvent(pointer(SDL_MOUSEBUTTONUP,400,245),true);
+    expect(title.showingHighScores() && !title.highScores(),"High Scores was not deferred until Update");
+    title.handleEvent(key(SDLK_ESCAPE),true); title.update();
+    expect(title.highScores() && title.paused() && title.showingOptions() && settingsApplyCalls == 4,
+        "Pending High Scores passed Escape to Options or applied its draft");
+    const auto hsBounds = title.highScores()->bounds();
+    expect(hsBounds.x == 181 && hsBounds.y == 50 && hsBounds.w == 428 && hsBounds.h == 400,
+        "High Scores geometry differs from the native dialog");
+    capture("high-scores-menu.bmp");
+    // The file loader has its own byte-format tests; check that the dialog retains all four table kinds.
+    expect(title.highScores()->scores().tables[0].mode == HighScoreMode::Stomped &&
+        title.highScores()->scores().tables[3].mode == HighScoreMode::TimeTrial,"High Scores lost a mode table");
+    title.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,395,396),true);
+    title.handleEvent(SDL_Event{},false);
+    title.handleEvent(pointer(SDL_MOUSEBUTTONUP,395,396),true); title.update();
+    expect(title.showingHighScores(),"Focus recovery replayed High Scores DONE");
+    title.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,201,90),true);
+    title.handleEvent(pointer(SDL_MOUSEMOTION,211,100),true);
+    title.handleEvent(pointer(SDL_MOUSEBUTTONUP,211,100),true);
+    expect(title.highScores()->bounds().x == 191 && title.highScores()->bounds().y == 60,"High Scores drag failed");
+    title.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,395,406),true); title.update();
+    expect(title.showingHighScores(),"High Scores DONE closed on press");
+    title.handleEvent(pointer(SDL_MOUSEBUTTONUP,395,406),true); title.update();
+    expect(!title.showingHighScores() && title.showingOptions() && title.paused() && settingsApplyCalls == 4 &&
+        title.options()->bounds().x == creditsParent.x && title.options()->bounds().y == creditsParent.y &&
+        title.options()->settings().musicVolume == creditsDraft,"High Scores lost parent position/draft or modal pause");
+    click(400,245);
+    title.handleEvent(key(SDLK_ESCAPE),true); title.update();
+    expect(!title.showingHighScores() && title.showingOptions(),"High Scores Escape dismissed Options");
     title.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,400,278),true);
     expect(!title.showingCredits(),"Credits opened on press");
     title.handleEvent(pointer(SDL_MOUSEBUTTONUP,400,278),true);
@@ -731,6 +762,18 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
     capture("credits-paused-board.bmp");
     title.handleEvent(key(SDLK_RETURN),true); title.update();
     expect(!title.showingCredits() && title.showingOptions() && title.paused(),"Credits Enter removed parent modal pause");
+    click(400,235);
+    expect(title.showingHighScores() && title.paused(),"Paused board did not open High Scores");
+    for (unsigned i = 0; i < 500; ++i) { title.update(); }
+    click(60,170); click(75,430); click(400,0); title.handleEvent(key(SDLK_SPACE),true); title.handleEvent(key(SDLK_p),true);
+    expect(title.showingHighScores() && title.showingOptions() && !title.showingExitConfirmation() && !title.showingNewGameConfirmation() &&
+        title.board()->tank().idleTicks() == modalTank && title.board()->grid().cells == modalGrid.cells &&
+        title.board()->grid().originY == modalGrid.originY && !title.board()->shotInFlight(),
+        "High Scores advanced the board or passed gameplay input through");
+    capture("high-scores-paused-board.bmp");
+    title.handleEvent(key(SDLK_RETURN),true); title.update();
+    expect(!title.showingHighScores() && title.showingOptions() && title.paused(),"High Scores Enter removed parent modal pause");
+
 
     title.handleEvent(key(SDLK_ESCAPE),true); title.update();
     expect(!title.showingOptions() && title.paused(),"Closing Options removed the player's manual pause");
@@ -744,6 +787,11 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
     expect(title.showingCredits() && title.board()->tank().idleTicks() == runningTank,"Running board updated beneath Credits");
     title.handleEvent(key(SDLK_ESCAPE),true); title.update();
     expect(title.showingOptions() && title.paused(),"Closing Credits resumed the board before Options closed");
+    click(400,235);
+    for (unsigned i = 0; i < 100; ++i) { title.update(); }
+    expect(title.showingHighScores() && title.board()->tank().idleTicks() == runningTank,"Running board updated beneath High Scores");
+    title.handleEvent(key(SDLK_ESCAPE),true); title.update();
+    expect(title.showingOptions() && title.paused(),"Closing High Scores resumed the board before Options closed");
     for (unsigned i = 0; i < 100; ++i) { title.update(); }
     expect(title.board()->tank().idleTicks() == runningTank,"Modal pause did not stop the simulation");
     title.handleEvent(key(SDLK_ESCAPE),true); title.update();
@@ -894,6 +942,27 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
     newGameLoss.update();
     expect(!newGameLoss.showingBoard() && !newGameLoss.showingNewGameConfirmation() && !newGameLoss.paused() &&
         newGameLoss.menuPage() == IntroPage::Main,"Finished Game Over did not bypass New Game confirmation");
+
+    // Reuse the isolated resource copy to exercise .HS import in the rendered dialog.
+    std::vector<std::uint8_t> importedScoreBytes(140,0);
+    for (unsigned row = 0; row < 5; ++row) {
+        importedScoreBytes[row*28+4] = 'B'; importedScoreBytes[row*28+5] = 'Y'; importedScoreBytes[row*28+6] = 'O';
+        const auto value = 123456u-row;
+        for (unsigned byte = 0; byte < 4; ++byte) { importedScoreBytes[row*28+24+byte] = std::uint8_t(value>>(byte*8)); }
+    }
+    {
+        std::ofstream output(newGameLossDirectory.path/"STOMPED.HS",std::ios::binary);
+        output.write(reinterpret_cast<const char*>(importedScoreBytes.data()),std::streamsize(importedScoreBytes.size()));
+        expect(bool(output),"Could not write imported score fixture");
+    }
+    const ImageLoader importedScoreResources(newGameLossDirectory.path);
+    const auto importedScoreProperties = Properties::parse(importedScoreResources.readText("properties/default.xml"));
+    HighScoresDialog importedScores(renderer.get(),7,importedScoreResources,importedScoreProperties);
+    expect(importedScores.scores().tables[0].entries[0].name == "BYO" &&
+        importedScores.scores().tables[0].valueText(0) == "123456","High Scores dialog did not import the provided .HS file");
+    importedScores.draw();
+    expect(SDL_SaveBMP(surface.get(),(parent/"high-scores-imported.bmp").u8string().c_str()) == 0,SDL_GetError());
+    expect(importedScoreResources.readBinary("stomped.hs",140) == importedScoreBytes,"High Scores drawing changed the imported file");
 
     // Body loading happens before initial charges and again on geometry readiness.
     auto randomLevels = originalLevels;

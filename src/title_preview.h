@@ -5,6 +5,7 @@
 #include "options_dialog.h"
 #include "confirmation_dialog.h"
 #include "credits_dialog.h"
+#include "high_scores_dialog.h"
 #include <functional>
 
 // Title -> IntroScreen -> Stomped, using the original resources.
@@ -33,6 +34,8 @@ public:
     bool showingBoard() const { return bool(board_); }
     bool paused() const { return newGamePending_ || newGame_ || optionsPending_ || options_ || exitPending_ || exit_ || (board_ && board_->paused()); }
     bool showingOptions() const { return optionsPending_ || bool(options_); }
+    bool showingHighScores() const { return highScoresPending_ || bool(highScores_); }
+    const HighScoresDialog* highScores() const { return highScores_.get(); }
     bool showingCredits() const { return creditsPending_ || bool(credits_); }
     const CreditsDialog* credits() const { return credits_.get(); }
     bool showingNewGameConfirmation() const { return newGamePending_ || bool(newGame_); }
@@ -67,7 +70,8 @@ private:
     std::unique_ptr<ConfirmationDialog> exit_, newGame_;
     bool newGamePending_ = false;
     std::unique_ptr<CreditsDialog> credits_;
-    bool creditsPending_ = false;
+    bool creditsPending_ = false, highScoresPending_ = false;
+    std::unique_ptr<HighScoresDialog> highScores_;
     std::array<std::unique_ptr<UiImage>,3> cursors_;
     bool exitPending_ = false, quitRequested_ = false;
     bool optionsPending_ = false, focused_ = false, pointerInside_ = false;

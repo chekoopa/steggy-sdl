@@ -26,7 +26,7 @@ OptionsDialog::OptionsDialog(SDL_Renderer* renderer, Uint32 windowId, const Imag
     for (const auto& spec : std::vector<std::pair<int,std::string>>{{2,properties.string("HIGH_SCORES")},
         {100,"Credits"},{101,"Check for Updates"},{2002,properties.string("DONE")}}) {
         auto button = std::make_unique<DialogButton>(spec.first,static_cast<Sexy::ButtonListener&>(*this),button_,bodyFont_,spec.second);
-        button->mDisabled = spec.first != 2002 && spec.first != 100;
+        button->mDisabled = spec.first == 101;
         host_.add(*button); buttons_.push_back(std::move(button));
     }
     layout();
@@ -42,7 +42,7 @@ void OptionsDialog::handleEvent(const SDL_Event& event, bool focused)
 {
     host_.setFocused(focused);
     if (!focused) { dragging_ = false; return; }
-    if (close_ || credits_) { return; }
+    if (close_ || credits_ || highScores_) { return; }
     if (event.type == SDL_KEYDOWN && event.key.windowID == windowId_ && !event.key.repeat &&
         (event.key.keysym.sym == SDLK_ESCAPE || event.key.keysym.sym == SDLK_RETURN || event.key.keysym.sym == SDLK_KP_ENTER)) {
         cancelled_ = error_ && event.key.keysym.sym == SDLK_ESCAPE;
@@ -66,7 +66,7 @@ void OptionsDialog::handleEvent(const SDL_Event& event, bool focused)
     }
     host_.handleEvent(event);
 }
-void OptionsDialog::ButtonDepress(int id) { if (id == 2002) { close_ = true; } else if (id == 100) { credits_ = true; } }
+void OptionsDialog::ButtonDepress(int id) { if (id == 2002) { close_ = true; } else if (id == 100) { credits_ = true; } else if (id == 2) { highScores_ = true; } }
 void OptionsDialog::SliderVal(int id, double value) { (id == 0 ? settings_.musicVolume : settings_.soundVolume) = value; }
 void OptionsDialog::CheckboxChecked(int id, bool value) { (id == 0 ? settings_.fullscreen : settings_.customCursors) = value; }
 void OptionsDialog::draw()

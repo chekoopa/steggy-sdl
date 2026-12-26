@@ -125,7 +125,7 @@ add_library(game_settings STATIC src/game_settings.cpp)
 target_compile_features(game_settings PUBLIC cxx_std_17)
 target_include_directories(game_settings PUBLIC src)
 
-add_library(ui_bridge STATIC src/credits_dialog.cpp src/confirmation_dialog.cpp src/options_dialog.cpp src/ui_bridge.cpp src/title_preview.cpp src/menu_preview.cpp src/stomped_picker.cpp
+add_library(ui_bridge STATIC src/high_scores.cpp src/high_scores_dialog.cpp src/credits_dialog.cpp src/confirmation_dialog.cpp src/options_dialog.cpp src/ui_bridge.cpp src/title_preview.cpp src/menu_preview.cpp src/stomped_picker.cpp
     src/stomped_board_preview.cpp)
 target_link_libraries(ui_bridge PUBLIC sexy_ui text_resources game_settings)
 target_link_libraries(ui_bridge PUBLIC intro_menu_state stomped_catalog egg_flight egg_resolution egg_effects slingshot aim_guide tank mama_warning grid_objects egg_feeder egg_queue stomped_progress round_arrival timed_bonuses stomped_score stomped_pressure)
@@ -215,6 +215,10 @@ if(BUILD_TESTING)
     add_test(NAME ui-bridge COMMAND ui-bridge-test
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures" "${CMAKE_CURRENT_BINARY_DIR}")
     set_tests_properties(ui-bridge PROPERTIES TIMEOUT 15)
+    add_executable(high-scores-test tests/high_scores_test.cpp)
+    target_link_libraries(high-scores-test PRIVATE ui_bridge)
+    add_test(NAME high-scores COMMAND high-scores-test "${CMAKE_CURRENT_BINARY_DIR}")
+    set_tests_properties(high-scores PROPERTIES TIMEOUT 15)
     add_executable(intro-menu-state-test tests/intro_menu_state_test.cpp)
     target_link_libraries(intro-menu-state-test PRIVATE intro_menu_state)
     add_test(NAME intro-menu-state COMMAND intro-menu-state-test)
