@@ -1,9 +1,12 @@
 #pragma once
 
+struct StompedSnapshotCodec;
+
 #include "stomped_levels.h"
 
 // Round sequencing and the 0x411630 clearing clock, one update per 10 ms.
 class StompedProgress {
+    friend struct StompedSnapshotCodec;
 public:
     StompedProgress(const StompedLevels& levels, int difficulty);
     static unsigned countOrdinaryEggs(StompedGrid& grid, int boardWidth);

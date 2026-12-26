@@ -1,10 +1,13 @@
 #pragma once
 
+struct StompedSnapshotCodec;
+
 #include "stomped_levels.h"
 #include <functional>
 
 // Completed-shot pressure and the loss branch, one update per 10 ms.
 class StompedPressure {
+    friend struct StompedSnapshotCodec;
 public:
     enum class Phase { Playing, Crushing, GameOver };
     using OnCrush = std::function<void(EggCellPosition,std::uint32_t)>;

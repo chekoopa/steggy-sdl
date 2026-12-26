@@ -1,10 +1,13 @@
 #pragma once
 
+struct StompedSnapshotCodec;
+
 #include "egg_flight.h"
 #include "slingshot.h"
 
 // 0x401ED0/0x4022F0/0x402C10: short arrow and animated reflected lightbulb strip.
 class AimGuide {
+    friend struct StompedSnapshotCodec;
 public:
     void update(bool lightbulb);
     int extension() const { return extension_; }

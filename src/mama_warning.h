@@ -1,7 +1,10 @@
 #pragma once
 
+struct StompedSnapshotCodec;
+
 // Stomped game+1444, distinct from the meter fill and unsafe-grid flash.
 class MamaWarning {
+    friend struct StompedSnapshotCodec;
 public:
     void update(int remaining);
     void reset() { ticks_ = 0; }

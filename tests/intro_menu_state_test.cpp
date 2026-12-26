@@ -73,7 +73,8 @@ void testNavigation()
     commit(state, IntroPage::Main);
     state.press(11);
     state.release(7);
-    expect(state.mainSelection() == 1 && !state.transitionPending(), "Continue takes a New Game route");
+    expect(state.mainSelection() == 1 && state.takeContinueRequest() && state.page() == IntroPage::Main && !state.transitionPending(),
+        "Continue did not emit a load request while keeping the main page");
     state.press(12);
     state.release(7);
     expect(state.mainSelection() == 2 && !state.transitionPending(), "Tutorial takes a New Game route");
@@ -125,8 +126,16 @@ void testStomped()
 }
 }
 
+void testContinueRequest()
+{
+    IntroMenuState continueMenu;
+    continueMenu.press(11); continueMenu.release(7);
+    expect(continueMenu.transitionPending() && continueMenu.takeContinueRequest() && !continueMenu.takeContinueRequest() &&
+        continueMenu.page() == IntroPage::Main,"Continue request was lost or changed the page before loading");
+}
+
 int main()
 {
-    try { testNavigation(); testStomped(); std::cout << "IntroScreen navigation checks passed\n"; return 0; }
+    try { testNavigation(); testStomped(); testContinueRequest(); std::cout << "IntroScreen navigation checks passed\n"; return 0; }
     catch (const std::exception& error) { std::cerr << error.what() << '\n'; return 1; }
 }

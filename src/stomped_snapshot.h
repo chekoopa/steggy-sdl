@@ -1,0 +1,17 @@
+#pragma once
+#include "stomped_board_preview.h"
+#include <filesystem>
+
+// Port format; deliberately distinct from the original SLOTn.SAV files.
+struct StompedSnapshot {
+    std::string resource;
+    int difficulty = 1;
+    std::uint64_t resourceStamp = 0;
+    std::vector<std::uint8_t> state;
+};
+StompedSnapshot captureStomped(const StompedBoardPreview& board, const ImageLoader& resources,
+    const std::string& resource, int difficulty);
+std::unique_ptr<StompedBoardPreview> restoreStomped(SDL_Renderer* renderer, Uint32 windowId,
+    const ImageLoader& resources, const StompedSnapshot& snapshot);
+void saveStomped(const std::filesystem::path& path, const StompedSnapshot& snapshot);
+StompedSnapshot readStomped(const std::filesystem::path& path);

@@ -1,5 +1,7 @@
 #pragma once
 
+struct StompedSnapshotCodec;
+
 #include "stomped_levels.h"
 
 struct RemovedEgg {
@@ -19,6 +21,7 @@ std::vector<RemovedEgg> detachUnanchoredEggs(StompedGrid& grid);
 
 // 0x4147F0 / 0x414840: detached egg, one update per 10 ms.
 class FallingEgg {
+    friend struct StompedSnapshotCodec;
 public:
     FallingEgg(const RemovedEgg& egg, const StompedGrid& grid, int boardWidth);
     bool update(); // false after passing Y=650

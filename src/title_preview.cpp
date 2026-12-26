@@ -5,10 +5,10 @@
 #include <algorithm>
 
 TitlePreview::TitlePreview(SDL_Renderer* renderer, Uint32 windowId, const ImageLoader& resources,
-    const std::string& propertiesFile, GameSettings settings, ApplySettings applySettings, OpenUrl openUrl, std::filesystem::path scoresDirectory)
+    const std::string& propertiesFile, GameSettings settings, ApplySettings applySettings, OpenUrl openUrl, std::filesystem::path scoresDirectory, std::filesystem::path saveFile)
     : renderer_(renderer), windowId_(windowId), resources_(resources),
       properties_(Properties::parse(resources.readText(propertiesFile))), settings_(settings), applySettings_(std::move(applySettings)), openUrl_(std::move(openUrl)),
-      scoresDirectory_(std::move(scoresDirectory)), scores_(HighScores::load(resources,scoresDirectory_)),
+      scoresDirectory_(std::move(scoresDirectory)), saveFile_(std::move(saveFile)), scores_(HighScores::load(resources,scoresDirectory_)),
       lastScoreName_(loadLastScoreName(scoresDirectory_)),
       title_(renderer, resources.load("images/title")), greenbar_(renderer, resources.load("images/greenbar")),
       font_(renderer, BitmapFont::load(resources, "data/whitefont.txt")), play_(1, *this), host_(windowId),
@@ -38,7 +38,7 @@ void TitlePreview::handleEvent(const SDL_Event& event, bool focused)
     } else if (event.type == SDL_WINDOWEVENT && event.window.windowID == windowId_ && event.window.event == SDL_WINDOWEVENT_LEAVE) {
         pointerInside_ = false;
     }
-    if (replayPending_ || highScoresPending_ || newGamePending_ || creditsPending_ || optionsPending_ || exitPending_ || quitRequested_) { return; }
+    if (savePending_ || replayPending_ || highScoresPending_ || newGamePending_ || creditsPending_ || optionsPending_ || exitPending_ || quitRequested_) { return; }
     if (scoreName_) { scoreName_->handleEvent(event,focused); return; }
     if (newGame_) { newGame_->handleEvent(event,focused); return; }
     if (highScores_) { highScores_->handleEvent(event,focused); return; }
@@ -48,6 +48,13 @@ void TitlePreview::handleEvent(const SDL_Event& event, bool focused)
         options_->handleEvent(event,focused);
         if (options_->takeHighScoresRequest()) { highScoresPending_ = true; options_->suspendInput(); }
         if (options_->takeCreditsRequest()) { creditsPending_ = true; options_->suspendInput(); }
+        return;
+    }
+    if (board_ && focused && event.type == SDL_KEYDOWN && event.key.windowID == windowId_ &&
+        event.key.keysym.sym == SDLK_F5 && !event.key.repeat) {
+        if (!endScreen_ && !board_->pressure().lost()) {
+            savePending_ = true; board_->setModalPaused(true); menu_->suspendInput();
+        } else { status_ = "Cannot save a finished game."; statusTicks_ = 200; }
         return;
     }
     if (board_) {
@@ -86,10 +93,13 @@ void TitlePreview::returnToMenu()
     endScreen_.reset(); board_.reset(); menu_->suspendInput(); menu_->returnToMain(); menu_->update();
 }
 
-void TitlePreview::startBoard()
+void TitlePreview::startBoard(bool replay)
 {
+    const auto resource = replay ? activeResource_ : menu_->stompedResource();
+    const int difficulty = replay ? activeDifficulty_ : menu_->difficulty();
     auto board = std::make_unique<StompedBoardPreview>(renderer_,windowId_,resources_,
-        StompedLevels::load(resources_,menu_->stompedResource()),menu_->difficulty());
+        StompedLevels::load(resources_,resource),difficulty);
+    activeResource_ = resource; activeDifficulty_ = difficulty;
     menu_->suspendInput(); endScreen_.reset(); board_ = std::move(board);
     gameOverTicks_ = 0; scoreChecked_ = false;
 }
@@ -97,8 +107,19 @@ void TitlePreview::startBoard()
 void TitlePreview::update()
 {
     if (quitRequested_) { return; }
+    if (statusTicks_ && !--statusTicks_) { status_.clear(); }
+    if (savePending_) {
+        try {
+            saveStomped(saveFile_,captureStomped(*board_,resources_,activeResource_,activeDifficulty_));
+            returnToMenu(); status_ = "Game saved."; statusTicks_ = 200;
+        } catch (const std::exception& e) {
+            std::cerr << "Could not save Stomped: " << e.what() << '\n';
+            board_->setModalPaused(false); status_ = "Could not save game."; statusTicks_ = 200;
+        }
+        savePending_ = false; return;
+    }
     if (replayPending_) {
-        try { startBoard(); }
+        try { startBoard(true); }
         catch (const std::exception& e) { std::cerr << "Could not replay Stomped: " << e.what() << '\n'; board_->setModalPaused(false); }
         replayPending_ = false; return;
     }
@@ -247,6 +268,19 @@ void TitlePreview::update()
     }
     if (showingMenu_) {
         menu_->update();
+        if (menu_->takeContinueRequest()) {
+            try {
+                const auto snapshot = readStomped(saveFile_);
+                auto board = restoreStomped(renderer_,windowId_,resources_,snapshot);
+                activeResource_ = snapshot.resource; activeDifficulty_ = snapshot.difficulty;
+                menu_->suspendInput(); endScreen_.reset(); board_ = std::move(board);
+                gameOverTicks_ = 0; scoreChecked_ = false; status_ = "Game restored."; statusTicks_ = 200;
+            } catch (const std::exception& e) {
+                menu_->suspendInput(); std::cerr << "Could not continue Stomped: " << e.what() << '\n';
+                status_ = "Could not open saved game."; statusTicks_ = 200;
+            }
+            return;
+        }
         if (menu_->takeStompedStart()) {
             try {
                 startBoard();
@@ -282,6 +316,9 @@ void TitlePreview::draw()
     if (credits_) { credits_->draw(); }
     if (highScores_) { highScores_->draw(); }
     if (scoreName_) { scoreName_->draw(); }
+    if (!status_.empty()) {
+        SdlUiGraphics g(renderer_); g.SetFont(&font_); g.SetColor({255,255,255,255}); g.DrawString(status_,160,468);
+    }
     drawCursor();
 }
 

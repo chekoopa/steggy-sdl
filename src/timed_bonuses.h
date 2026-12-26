@@ -1,5 +1,7 @@
 #pragma once
 
+struct StompedSnapshotCodec;
+
 #include "egg_resolution.h"
 #include <utility>
 
@@ -20,6 +22,7 @@ struct BonusScoreAward {
 };
 // Shared collection/effect path for bonus IDs 1..10. Width flags are inert in Stomped.
 class TimedBonuses {
+    friend struct StompedSnapshotCodec;
 public:
     static constexpr bool supports(unsigned type) { return type <= 10; } // Includes ordinary eggs (0).
     void collect(const RemovedEgg& egg, const StompedGrid& grid, int width, std::uint64_t drawOrder = 0);

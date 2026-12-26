@@ -20,13 +20,14 @@ public:
     void press(int id);
     void release(int id);
     void newGame();
-    bool transitionPending() const { return pending_.has_value() || stompedStart_; }
+    bool transitionPending() const { return pending_.has_value() || stompedStart_ || continueRequested_; }
     bool commitTransition();
     void setStompedSets(std::vector<std::uint8_t> masks);
     void chooseStompedSet(std::size_t index);
     std::size_t stompedSet() const { return stompedSet_; }
     bool difficultyEnabled(int difficulty) const;
     bool takeStompedStart();
+    bool takeContinueRequest() { const bool result = continueRequested_; continueRequested_ = false; return result; }
 private:
     void next();
     void fixDifficulty();
@@ -39,5 +40,5 @@ private:
     bool resetMain_ = false;
     std::vector<std::uint8_t> stompedMasks_;
     std::size_t stompedSet_ = 0;
-    bool stompedStart_ = false;
+    bool stompedStart_ = false, continueRequested_ = false;
 };

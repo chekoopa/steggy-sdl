@@ -218,7 +218,7 @@ int runPlatform(const Options& options)
                 }
                 SDL_ShowCursor(proposed.customCursors ? SDL_DISABLE : SDL_ENABLE);
                 return true;
-            },[](const std::string& url) { return SDL_OpenURL(url.c_str()) == 0; },settingsPath.parent_path()/"dynomite-sdl-scores");
+            },[](const std::string& url) { return SDL_OpenURL(url.c_str()) == 0; },settingsPath.parent_path()/"dynomite-sdl-scores",settingsPath.parent_path()/"dynomite-sdl-save"/"stomped.dsv");
         SDL_ShowCursor(settings.customCursors ? SDL_DISABLE : SDL_ENABLE);
         std::cout << "Title -> IntroScreen preview (loading, modes, difficulty, Fossil rules)\n";
     }

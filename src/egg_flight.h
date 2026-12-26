@@ -1,5 +1,7 @@
 #pragma once
 
+struct StompedSnapshotCodec;
+
 #include "stomped_levels.h"
 #include <optional>
 #include <vector>
@@ -14,6 +16,7 @@ struct EggAimTrace {
 // Egg/bomb flight and impact mapping, before match/bonus callbacks.
 // Coordinates are local to the 490x480 game field. One update is 10 ms.
 class EggFlight {
+    friend struct StompedSnapshotCodec;
 public:
     enum class State { Flying, Attached, Detonated, Stopped };
     static int aimAngle(int centerX, int pointerX, int pointerY);

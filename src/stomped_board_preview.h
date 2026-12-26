@@ -1,5 +1,7 @@
 #pragma once
 
+struct StompedSnapshotCodec;
+
 #include "stomped_levels.h"
 #include "egg_flight.h"
 #include "egg_resolution.h"
@@ -21,6 +23,7 @@
 
 // Stomped simulation and drawing; snapshots can skip the initial entrance.
 class StompedBoardPreview : private Sexy::ButtonListener {
+    friend struct StompedSnapshotCodec;
 public:
     enum class Start { Arrival, SettledSnapshot };
     StompedBoardPreview(SDL_Renderer* renderer, Uint32 windowId, const ImageLoader& resources,

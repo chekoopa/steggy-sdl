@@ -1,9 +1,12 @@
 #pragma once
 
+struct StompedSnapshotCodec;
+
 #include "stomped_levels.h"
 
 // 0x411740: geometry settling, title fade/hold and the one-time grid reload.
 class RoundArrival {
+    friend struct StompedSnapshotCodec;
 public:
     RoundArrival(int width, int offset) : width_(width), offset_(offset) {}
     void beginInitial(StompedGrid& grid);
@@ -26,6 +29,7 @@ private:
 
 // 0x4014F0/0x402C10: replace on tick 56, then raise the new charge for another 56 ticks.
 class ChargeSwap {
+    friend struct StompedSnapshotCodec;
 public:
     void begin() { active_ = pending_ = true; offset_ = 0; }
     bool update(); // True on the replacement tick.

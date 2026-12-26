@@ -1,5 +1,7 @@
 #pragma once
 
+struct StompedSnapshotCodec;
+
 #include <optional>
 #include <utility>
 #include <vector>
@@ -10,6 +12,7 @@ struct SlingHand { int x, y; unsigned frame; };
 
 // 0x401A10 and 0x401D30: stretched bands, hand frame and release tracking.
 class SlingshotMotion {
+    friend struct StompedSnapshotCodec;
 public:
     using EggPosition = std::pair<float,float>;
     void aim(int angle);

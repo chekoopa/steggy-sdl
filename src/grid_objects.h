@@ -1,5 +1,7 @@
 #pragma once
 
+struct StompedSnapshotCodec;
+
 #include "egg_queue.h"
 #include "scene_effect_order.h"
 #include <functional>
@@ -19,6 +21,7 @@ struct FallingDynamite : SceneEffectOrder {
     unsigned frame;
 };
 class GridDynamites {
+    friend struct StompedSnapshotCodec;
 public:
     using NextRandom = std::function<std::uint32_t()>;
     GridDynamites() { lookup_.fill(-1); }
@@ -43,6 +46,7 @@ struct GridHatchMark { EggCellPosition cell; int remaining; };
 
 // 0x4174C0/0x4349D0/0x434B40: temporary baby flags, using the app MT stream.
 class GridHatchMarks {
+    friend struct StompedSnapshotCodec;
 public:
     using NextRandom = GridDynamites::NextRandom;
     static unsigned period(float parameter);
@@ -57,6 +61,7 @@ private:
 
 // 0x4D9992: a separate CRT draw stream; never advances either gameplay RNG.
 class EggShake {
+    friend struct StompedSnapshotCodec;
 public:
     explicit EggShake(std::uint32_t seed) : state_(seed) {}
     std::pair<int,int> nextOffset();

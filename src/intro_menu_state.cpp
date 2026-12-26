@@ -17,7 +17,8 @@ int IntroMenuState::selectedButton() const
 
 void IntroMenuState::next()
 {
-    if (page_ == IntroPage::Main && mainSelection_ == 0) {
+    if (page_ == IntroPage::Main && mainSelection_ == 1) { continueRequested_ = true; }
+    else if (page_ == IntroPage::Main && mainSelection_ == 0) {
         pending_ = IntroPage::Modes;
     } else if (page_ == IntroPage::Modes) {
         if (mode_ == GameMode::Fossil) {
@@ -78,7 +79,7 @@ void IntroMenuState::release(int id)
 
 void IntroMenuState::newGame()
 {
-    stompedStart_ = false;
+    stompedStart_ = continueRequested_ = false;
     pending_ = IntroPage::Main;
     resetMain_ = true;
 }

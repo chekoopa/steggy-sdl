@@ -1,5 +1,7 @@
 #pragma once
 
+struct StompedSnapshotCodec;
+
 #include "egg_queue.h"
 #include <functional>
 #include <optional>
@@ -11,6 +13,7 @@ struct CarriedEgg {
 
 // 0x437AA0/0x437B20/0x438010: held egg, throw, hide/select/rise cycle.
 class EggFeeder {
+    friend struct StompedSnapshotCodec;
 public:
     using NextEgg = std::function<std::optional<QueuedEgg>()>;
     void reset(int centerX, std::optional<QueuedEgg> held);

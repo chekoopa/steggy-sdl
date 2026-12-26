@@ -1,11 +1,14 @@
 #pragma once
 
+struct StompedSnapshotCodec;
+
 #include <array>
 #include <cstdint>
 #include <functional>
 
 // 0x438400/0x438440/0x4384D0: Tank's idle eyes and reaction sequence.
 class Tank {
+    friend struct StompedSnapshotCodec;
 public:
     enum class Pose { Idle, Blink, Speaking };
     using NextRandom = std::function<std::uint32_t()>;

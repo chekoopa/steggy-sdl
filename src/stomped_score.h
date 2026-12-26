@@ -1,5 +1,7 @@
 #pragma once
 
+struct StompedSnapshotCodec;
+
 #include "egg_resolution.h"
 #include <string>
 
@@ -14,6 +16,7 @@ struct ScoreAward {
 
 // Ordinary Stomped awards, 0x417BD0 -> 0x404F40 -> 0x40F0C0.
 class StompedScore {
+    friend struct StompedSnapshotCodec;
 public:
     explicit StompedScore(int difficulty);
     static std::uint64_t calculate(unsigned base, unsigned detached, int comboIndex,

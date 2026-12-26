@@ -315,9 +315,11 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
     unsigned settingsApplyCalls = 0;
     bool rejectSettings = false;
     std::vector<std::string> creditsUrls;
+    TestDirectory snapshotDirectory(parent);
+    const auto snapshotFile = snapshotDirectory.path/"stomped.dsv";
     TitlePreview title(renderer.get(), 7, resources, "properties/default.xml",{},[&](const GameSettings&) {
         ++settingsApplyCalls; return !rejectSettings;
-    },[&](const std::string& url) { creditsUrls.push_back(url); return true; });
+    },[&](const std::string& url) { creditsUrls.push_back(url); return true; },{},snapshotFile);
     expect(title.progress() == 0 && !title.ready(), "Menu resources loaded before update");
     title.handleEvent(pointer(SDL_MOUSEBUTTONDOWN, 320, 450), true);
     title.handleEvent(pointer(SDL_MOUSEBUTTONUP, 320, 450), true);
@@ -675,6 +677,80 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
         std::equal(title.board()->grid().cells.begin(),title.board()->grid().cells.end(),originalRound.grid.cells.begin(),
             [](auto a, auto b) { return (a&~0x100u) == (b&~0x100u); }),"Menu-started field did not settle with its source cells intact");
     capture("stomped-board-preview.bmp");
+    const auto beforeQuickSave = captureStomped(*title.board(),resources,"default.egg",3);
+    title.handleEvent(key(SDLK_F5),true);
+    expect(title.showingBoard() && title.paused() && !std::filesystem::exists(snapshotFile),"F5 wrote inside an input callback");
+    title.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,400,0),true); title.update();
+    expect(!title.showingBoard() && title.menuPage() == IntroPage::Main && std::filesystem::exists(snapshotFile),
+        "F5 did not save and return to the main menu");
+    auto rawSnapshot = [&] { std::ifstream input(snapshotFile,std::ios::binary); return std::vector<std::uint8_t>(std::istreambuf_iterator<char>(input),{}); }();
+    { auto damaged = rawSnapshot; damaged[20] ^= 1; std::ofstream out(snapshotFile,std::ios::binary); out.write(reinterpret_cast<const char*>(damaged.data()),std::streamsize(damaged.size())); }
+    click(400,270); click(480,430);
+    expect(!title.showingBoard() && title.menuPage() == IntroPage::Main,"Damaged Continue data entered gameplay");
+    { std::ofstream out(snapshotFile,std::ios::binary); out.write(reinterpret_cast<const char*>(rawSnapshot.data()),std::streamsize(rawSnapshot.size())); }
+    click(480,430);
+    expect(title.showingBoard() && title.boardRound() == 18 && title.difficulty() == 3 &&
+        captureStomped(*title.board(),resources,"default.egg",3).state == beforeQuickSave.state,
+        "Continue did not restore the exact saved simulation or accepted stale input after F5");
+    const auto* boardBeforeSaveFailure = title.board();
+    std::filesystem::create_directory(snapshotFile.u8string()+".tmp");
+    title.handleEvent(key(SDLK_F5),true); title.update();
+    expect(title.board() == boardBeforeSaveFailure && !title.paused() &&
+        captureStomped(*title.board(),resources,"default.egg",3).state == beforeQuickSave.state &&
+        readStomped(snapshotFile).state == beforeQuickSave.state,"Failed save replaced the board or the previous file");
+
+    TitlePreview coldContinue(renderer.get(),7,resources,"properties/default.xml",{}, {}, {}, {},snapshotFile);
+    for (unsigned i = 0; i < 16 && !coldContinue.ready(); ++i) { coldContinue.update(); }
+    const auto coldClick = [&](int x, int y) {
+        coldContinue.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,x,y),true);
+        coldContinue.handleEvent(pointer(SDL_MOUSEBUTTONUP,x,y),true); coldContinue.update();
+    };
+    coldClick(320,450); coldClick(400,270); coldClick(480,430);
+    expect(coldContinue.showingBoard() && coldContinue.gameMode() == GameMode::Stomped && coldContinue.difficulty() == 3 &&
+        coldContinue.stompedResource() == "default.egg" && captureStomped(*coldContinue.board(),resources,"default.egg",3).state == beforeQuickSave.state,
+        "A fresh application did not Continue with the saved resource, difficulty and complete state");
+
+    // Continue an active shot through matching, particles, Cleared and the next round.
+    StompedBoardPreview uninterrupted(renderer.get(),7,resources,originalLevels,1,24690);
+    settleRound(uninterrupted);
+    uninterrupted.handleEvent(pointer(SDL_MOUSEMOTION,151,0),true);
+    uninterrupted.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,151,0),true);
+    const auto flightSnapshot = captureStomped(uninterrupted,resources,"default.egg",1);
+    auto resumed = restoreStomped(renderer.get(),7,resources,flightSnapshot);
+    expect(resumed->shotInFlight() && captureStomped(*resumed,resources,"default.egg",1).state == flightSnapshot.state,
+        "Snapshot did not preserve the in-flight shot, queue and simulation clocks");
+    std::vector<std::uint32_t> snapshotPixels(640*480), resumedPixels(640*480);
+    for (unsigned tick = 0; tick < 900; ++tick) {
+        uninterrupted.update(); resumed->update();
+        if (tick%20 == 0) {
+            uninterrupted.draw();
+            expect(SDL_RenderReadPixels(renderer.get(),nullptr,SDL_PIXELFORMAT_ARGB8888,snapshotPixels.data(),640*4) == 0,SDL_GetError());
+            resumed->draw();
+            expect(SDL_RenderReadPixels(renderer.get(),nullptr,SDL_PIXELFORMAT_ARGB8888,resumedPixels.data(),640*4) == 0,SDL_GetError());
+            expect(snapshotPixels == resumedPixels,"Restored drawing diverged from uninterrupted simulation");
+            expect(captureStomped(uninterrupted,resources,"default.egg",1).state == captureStomped(*resumed,resources,"default.egg",1).state,
+                "Restored RNG, bonus, particle or round state diverged after updates and drawing");
+        }
+        if (tick == 50 || tick == 500) { resumed = restoreStomped(renderer.get(),7,resources,captureStomped(*resumed,resources,"default.egg",1)); }
+    }
+    expect(uninterrupted.roundNumber() == 2 && resumed->roundNumber() == 2,"Snapshot evolution did not exercise a round transition");
+    uninterrupted.handleEvent(key(SDLK_p),true);
+    const auto pausedSnapshot = captureStomped(uninterrupted,resources,"default.egg",1);
+    resumed = restoreStomped(renderer.get(),7,resources,pausedSnapshot);
+    for (unsigned tick = 0; tick < 30; ++tick) { resumed->update(); }
+    expect(resumed->paused() && captureStomped(*resumed,resources,"default.egg",1).state == pausedSnapshot.state,
+        "Continue dropped manual pause or advanced the restored simulation");
+    for (unsigned invalid = 0; invalid < 3; ++invalid) {
+        auto bad = pausedSnapshot;
+        if (invalid == 0) { bad.state.pop_back(); }
+        else if (invalid == 1) { bad.state.push_back(0); }
+        else { bad.resourceStamp ^= 1; }
+        bool failed = false;
+        try { auto rejected = restoreStomped(renderer.get(),7,resources,bad); }
+        catch (const std::exception&) { failed = true; }
+        expect(failed,"Malformed or mismatched snapshot entered a board");
+    }
+    title.draw();
     const auto eggAtlas = resources.load("images/eggsheet");
     std::vector<std::uint32_t> boardPixels(640 * 480);
     expect(SDL_RenderReadPixels(renderer.get(), nullptr, SDL_PIXELFORMAT_ARGB8888,
@@ -1118,6 +1194,42 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
     TitlePreview reloadedScores(renderer.get(),7,scoreEntryResources,"properties/default.xml",{}, {}, {},scoreSaveDirectory);
     expect(reloadedScores.scores().tables[0].entries[0].name == "Tank" && reloadedScores.scores().tables[0].entries[0].tag == savedTag &&
         loadLastScoreName(scoreSaveDirectory) == "Tank","Score and last name did not survive a fresh application instance");
+
+    // A native EGG fixture on disk also exercises active bonuses, a hatchling and Tank speech.
+    auto bonusSnapshotBytes = lossBytes;
+    const auto setBonusWord = [&](std::size_t offset, std::uint32_t value) {
+        for (unsigned i = 0; i < 4; ++i) { bonusSnapshotBytes.at(offset+i) = std::uint8_t(value>>(i*8)); }
+    };
+    setBonusWord(lossGridOffset,0x41c80000u); // originY = 25
+    setBonusWord(lossGridOffset+6004,0x3f800000u); // lastRow = 1
+    for (unsigned i = 0; i < 1500; ++i) { setBonusWord(lossGridOffset+4+i*4,0); }
+    for (unsigned i : {400u,401u,500u,501u}) { setBonusWord(lossGridOffset+4+i*4,i == 401 ? 0x101 : 1); }
+    setBonusWord(lossGridOffset+4,5); setBonusWord(lossGridOffset+4+600*4,2); setBonusWord(lossGridOffset+4+601*4,2);
+    const auto sequenceOffset = lossGridOffset-512;
+    std::fill_n(bonusSnapshotBytes.begin()+sequenceOffset,256,1);
+    std::fill_n(bonusSnapshotBytes.begin()+sequenceOffset+256,256,0); bonusSnapshotBytes[sequenceOffset+256] = 1;
+    { std::ofstream out(newGameLossDirectory.path/"default.egg",std::ios::binary);
+      out.write(reinterpret_cast<const char*>(bonusSnapshotBytes.data()),std::streamsize(bonusSnapshotBytes.size())); }
+    const ImageLoader bonusSnapshotResources(newGameLossDirectory.path);
+    StompedBoardPreview bonusSnapshotBoard(renderer.get(),7,bonusSnapshotResources,StompedLevels::load(bonusSnapshotResources,"default.egg"),1,24690,
+        StompedBoardPreview::Start::SettledSnapshot);
+    bonusSnapshotBoard.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,400,0),true);
+    for (unsigned tick = 0; tick < 200 && bonusSnapshotBoard.shotInFlight(); ++tick) { bonusSnapshotBoard.update(); }
+    expect(bonusSnapshotBoard.babiesHatched() == 1 && !bonusSnapshotBoard.bonuses().collections().empty() &&
+        bonusSnapshotBoard.tank().pose() == Tank::Pose::Speaking,"Active snapshot fixture did not produce bonus, hatchling and Tank reaction");
+    auto activeRestored = restoreStomped(renderer.get(),7,bonusSnapshotResources,captureStomped(bonusSnapshotBoard,bonusSnapshotResources,"default.egg",1));
+    for (unsigned tick = 0; tick < 100; ++tick) {
+        bonusSnapshotBoard.update(); activeRestored->update();
+        if (tick%10 == 0) {
+            bonusSnapshotBoard.draw(); activeRestored->draw();
+            expect(captureStomped(bonusSnapshotBoard,bonusSnapshotResources,"default.egg",1).state ==
+                captureStomped(*activeRestored,bonusSnapshotResources,"default.egg",1).state,"Active object/bonus snapshot diverged");
+        }
+        if (tick == 30) {
+            expect(activeRestored->bonuses().active(1),"Restored bonus did not activate after collection");
+            activeRestored = restoreStomped(renderer.get(),7,bonusSnapshotResources,captureStomped(*activeRestored,bonusSnapshotResources,"default.egg",1));
+        }
+    }
 
     // Body loading happens before initial charges and again on geometry readiness.
     auto randomLevels = originalLevels;

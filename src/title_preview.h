@@ -8,6 +8,7 @@
 #include "high_scores_dialog.h"
 #include "score_name_dialog.h"
 #include "stomped_end_screen.h"
+#include "stomped_snapshot.h"
 #include <functional>
 
 // Title -> IntroScreen -> Stomped, using the original resources.
@@ -16,7 +17,7 @@ public:
     using ApplySettings = std::function<bool(const GameSettings&)>;
     using OpenUrl = std::function<bool(const std::string&)>;
     TitlePreview(SDL_Renderer* renderer, Uint32 windowId, const ImageLoader& resources,
-        const std::string& propertiesFile, GameSettings settings = {}, ApplySettings applySettings = {}, OpenUrl openUrl = {}, std::filesystem::path scoresDirectory = {});
+        const std::string& propertiesFile, GameSettings settings = {}, ApplySettings applySettings = {}, OpenUrl openUrl = {}, std::filesystem::path scoresDirectory = {}, std::filesystem::path saveFile = {});
     TitlePreview(TitlePreview&&) = delete;
     TitlePreview& operator=(TitlePreview&&) = delete;
     void handleEvent(const SDL_Event& event, bool focused);
@@ -27,14 +28,14 @@ public:
     double progress() const { return menu_->progress(); }
     int menuSelection() const { return menu_->selection(); }
     IntroPage menuPage() const { return menu_->page(); }
-    GameMode gameMode() const { return menu_->mode(); }
-    int difficulty() const { return menu_->difficulty(); }
+    GameMode gameMode() const { return board_ ? GameMode::Stomped : menu_->mode(); }
+    int difficulty() const { return board_ ? activeDifficulty_ : menu_->difficulty(); }
     int fossilRule() const { return menu_->fossilRule(); }
     std::size_t stompedCount() const { return menu_->stompedCount(); }
     std::size_t stompedSet() const { return menu_->stompedSet(); }
-    std::string stompedResource() const { return menu_->stompedResource(); }
+    std::string stompedResource() const { return board_ ? activeResource_ : menu_->stompedResource(); }
     bool showingBoard() const { return bool(board_); }
-    bool paused() const { return replayPending_ || scoreName_ || newGamePending_ || newGame_ || optionsPending_ || options_ || exitPending_ || exit_ || (board_ && board_->paused()); }
+    bool paused() const { return savePending_ || replayPending_ || scoreName_ || newGamePending_ || newGame_ || optionsPending_ || options_ || exitPending_ || exit_ || (board_ && board_->paused()); }
     bool showingOptions() const { return optionsPending_ || bool(options_); }
     const StompedEndScreen* endScreen() const { return endScreen_.get(); }
     bool showingScoreName() const { return bool(scoreName_); }
@@ -58,7 +59,7 @@ private:
     void ButtonDepress(int id) override;
     void ensureCursors();
     void returnToMenu();
-    void startBoard();
+    void startBoard(bool replay = false);
     void drawCursor();
     SDL_Renderer* renderer_;
     Uint32 windowId_;
@@ -67,7 +68,11 @@ private:
     GameSettings settings_;
     ApplySettings applySettings_;
     OpenUrl openUrl_;
-    std::filesystem::path scoresDirectory_;
+    std::filesystem::path scoresDirectory_, saveFile_;
+    std::string activeResource_, status_;
+    int activeDifficulty_ = 1;
+    unsigned statusTicks_ = 0;
+    bool savePending_ = false;
     HighScores scores_;
     std::string lastScoreName_;
     std::unique_ptr<ScoreNameDialog> scoreName_;

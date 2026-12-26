@@ -1,5 +1,7 @@
 #pragma once
 
+struct StompedSnapshotCodec;
+
 #include "stomped_levels.h"
 #include "LegacyMTRand.h"
 
@@ -12,6 +14,7 @@ public:
 
 // EXE 0x431D50/0x431DA0/0x431E00, plus the separate app MTRand fallback.
 class EggRandom : public EggRandomSource {
+    friend struct StompedSnapshotCodec;
 public:
     EggRandom(std::uint32_t selectionSeed, std::uint32_t fallbackSeed);
     unsigned range(unsigned bound) override;
@@ -26,6 +29,7 @@ private:
 struct QueuedEgg { unsigned type, bonus; };
 
 class EggQueue {
+    friend struct StompedSnapshotCodec;
 public:
     explicit EggQueue(const StompedRound& round);
     void reset(const StompedRound& round); // Round loading retains previous/excluded fired types.

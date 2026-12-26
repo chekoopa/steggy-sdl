@@ -29,6 +29,7 @@ public:
     std::size_t stompedSet() const { return state_.stompedSet(); }
     std::string stompedResource() const;
     bool takeStompedStart() { return state_.takeStompedStart(); }
+    bool takeContinueRequest() { return state_.takeContinueRequest(); }
     void returnToMain() { state_.newGame(); }
     bool takeOptionsRequest() { const bool value = optionsRequested_; optionsRequested_ = false; return value; }
     bool takeExitRequest() { const bool value = exitRequested_; exitRequested_ = false; return value; }
