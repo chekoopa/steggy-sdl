@@ -74,6 +74,9 @@ SDL_Event key(SDL_Keycode symbol, Uint32 windowId = 7, Uint8 repeat = 0)
 
 void testInput()
 {
+    expect(StompedEndStats::rank(1500) == 0 && StompedEndStats::rank(1501) == 1 &&
+        StompedEndStats::rank(150000) == 18 && StompedEndStats::rank(150001) == 19,
+        "Stomped rank thresholds are not strict or differ from the native table");
     Listener listener;
     Sexy::HyperlinkWidget widget(2, listener);
     widget.Resize(10, 20, 40, 30);
@@ -1015,7 +1018,16 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
     const auto frozenScoreTank = scoreEntry.board()->tank().idleTicks();
     for (unsigned i = 0; i < 500; ++i) { scoreEntry.update(); }
     expect(scoreEntry.board()->tank().idleTicks() == frozenScoreTank,"Name editor advanced gameplay");
+    expect(scoreEntry.endScreen() && scoreEntry.endScreen()->offset() == -480,"Record prompt advanced the hidden results panel");
     scoreEntry.handleEvent(key(SDLK_ESCAPE),true); scoreEntry.update();
+    scoreEntry.update();
+    expect(scoreEntry.endScreen()->offset() == -431,"Results slide did not truncate the native 0.89999998 step");
+    scoreEntry.draw();
+    expect(SDL_SaveBMP(surface.get(),(parent/"stomped-results-entering.bmp").u8string().c_str()) == 0,SDL_GetError());
+    scoreEntry.handleEvent(key(SDLK_p),true); const int heldEndY = scoreEntry.endScreen()->offset();
+    for (unsigned i = 0; i < 100; ++i) { scoreEntry.update(); }
+    expect(scoreEntry.endScreen()->offset() == heldEndY,"Manual pause advanced the results panel");
+    scoreEntry.handleEvent(key(SDLK_p),true);
     for (unsigned i = 0; i < 400; ++i) { scoreEntry.update(); }
     expect(!scoreEntry.showingScoreName() && !scoreEntry.paused() && !std::filesystem::exists(scoreSaveDirectory),
         "Cancel saved a record, repeated the prompt or retained modal pause");
@@ -1062,6 +1074,47 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
     scoreEntry.handleEvent(key(SDLK_ESCAPE),true); scoreEntry.update(); scoreEntry.handleEvent(key(SDLK_ESCAPE),true); scoreEntry.update();
     for (unsigned i = 0; i < 400; ++i) { scoreEntry.update(); }
     expect(!scoreEntry.showingScoreName(),"A saved result reopened its name editor");
+    expect(scoreEntry.endScreen() && scoreEntry.endScreen()->offset() == 0,"Results panel did not finish its native slide");
+    const auto endStats = scoreEntry.endScreen()->stats();
+    expect(endStats.score == 0 && endStats.rounds == 0 && endStats.babies == 0 && endStats.combo == 0 && endStats.time > 0,
+        "Results snapshot did not capture the completed game");
+    scoreEntry.draw();
+    expect(SDL_SaveBMP(surface.get(),(parent/"stomped-results.bmp").u8string().c_str()) == 0,SDL_GetError());
+    const auto oldEndTank = scoreEntry.board()->tank().idleTicks();
+    const auto oldEndTime = scoreEntry.board()->gameTime();
+    for (unsigned i = 0; i < 500; ++i) { scoreEntry.update(); }
+    expect(scoreEntry.board()->tank().idleTicks() == oldEndTank && scoreEntry.board()->gameTime() == oldEndTime,
+        "Results kept the gameplay characters or active clock running");
+    auto replay = scoreEntry.endScreen()->replayBounds();
+    expect(replay.x == 209 && replay.y == 370 && replay.w == 382 && replay.h == 65,"Replay button geometry differs");
+    scoreEntry.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,replay.x+20,replay.y+20),true);
+    scoreEntry.handleEvent(SDL_Event{},false);
+    scoreEntry.handleEvent(pointer(SDL_MOUSEBUTTONUP,replay.x+20,replay.y+20),true); scoreEntry.update();
+    expect(scoreEntry.endScreen(),"Focus recovery restarted the completed game");
+    scoreClick(90,260);
+    const int pausedEndY = scoreEntry.endScreen()->offset();
+    for (unsigned i = 0; i < 100; ++i) { scoreEntry.update(); }
+    scoreClick(replay.x+20,replay.y+20);
+    expect(scoreEntry.showingOptions() && scoreEntry.endScreen()->offset() == pausedEndY,"Options passed Replay through");
+    scoreEntry.handleEvent(key(SDLK_ESCAPE),true); scoreEntry.update();
+    const auto savedRecordBeforeReplay = scoreEntry.scores().tables[0].serialize();
+    // Break the next load without touching the old board; a failed Replay must remain retryable.
+    { std::ofstream output(newGameLossDirectory.path/"default.egg",std::ios::binary); output << "broken"; }
+    scoreClick(replay.x+20,replay.y+20);
+    expect(scoreEntry.endScreen() && !scoreEntry.paused(),"A failed Replay discarded the results or left modal pause set");
+    { std::ofstream output(newGameLossDirectory.path/"default.egg",std::ios::binary);
+      output.write(reinterpret_cast<const char*>(lossBytes.data()),std::streamsize(lossBytes.size())); }
+    scoreEntry.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,replay.x+20,replay.y+20),true); scoreEntry.update();
+    expect(scoreEntry.endScreen(),"Replay restarted on press");
+    scoreEntry.handleEvent(pointer(SDL_MOUSEBUTTONUP,replay.x+20,replay.y+20),true);
+    expect(scoreEntry.endScreen(),"Replay destroyed the old board inside its widget callback");
+    scoreEntry.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,400,0),true);
+    scoreEntry.handleEvent(pointer(SDL_MOUSEBUTTONUP,400,0),true); scoreEntry.update();
+    expect(!scoreEntry.endScreen() && !scoreEntry.paused() && scoreEntry.showingBoard() && scoreEntry.board()->enteringRound() &&
+        scoreEntry.boardRound() == 0 && scoreEntry.board()->roundNumber() == 1 && scoreEntry.board()->score() == 0 &&
+        scoreEntry.board()->gameTime() == 0 && scoreEntry.board()->babiesHatched() == 0 && !scoreEntry.board()->shotInFlight() &&
+        scoreEntry.scores().tables[0].serialize() == savedRecordBeforeReplay,
+        "Replay did not reset the same starting game, leaked stale input, or lost the saved record");
     TitlePreview reloadedScores(renderer.get(),7,scoreEntryResources,"properties/default.xml",{}, {}, {},scoreSaveDirectory);
     expect(reloadedScores.scores().tables[0].entries[0].name == "Tank" && reloadedScores.scores().tables[0].entries[0].tag == savedTag &&
         loadLastScoreName(scoreSaveDirectory) == "Tank","Score and last name did not survive a fresh application instance");
@@ -1648,7 +1701,7 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
     auto babyBoard = settledBoard(renderer.get(),7,resources,std::move(babyLevels),1,24690);
     babyBoard.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,400,0),true);
     for (unsigned i = 0; i < 200 && babyBoard.shotInFlight(); ++i) { babyBoard.update(); }
-    expect(babyBoard.score() == 130 && babyBoard.debris().hatchlings.size() == 1 && babyBoard.debris().yolks.size() == 2,
+    expect(babyBoard.score() == 130 && babyBoard.babiesHatched() == 1 && babyBoard.debris().hatchlings.size() == 1 && babyBoard.debris().yolks.size() == 2,
         "Baby triple did not award 120+10 or replace exactly one yolk with a hatchling");
     expect(babyBoard.scorePopups().size() == 2 && babyBoard.scorePopups()[0].text == "+120" &&
         babyBoard.scorePopups()[1].text == "+10" && std::abs(babyBoard.scorePopups()[0].y-48.7f) < 0.0001f,

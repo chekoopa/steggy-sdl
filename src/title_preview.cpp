@@ -38,7 +38,7 @@ void TitlePreview::handleEvent(const SDL_Event& event, bool focused)
     } else if (event.type == SDL_WINDOWEVENT && event.window.windowID == windowId_ && event.window.event == SDL_WINDOWEVENT_LEAVE) {
         pointerInside_ = false;
     }
-    if (highScoresPending_ || newGamePending_ || creditsPending_ || optionsPending_ || exitPending_ || quitRequested_) { return; }
+    if (replayPending_ || highScoresPending_ || newGamePending_ || creditsPending_ || optionsPending_ || exitPending_ || quitRequested_) { return; }
     if (scoreName_) { scoreName_->handleEvent(event,focused); return; }
     if (newGame_) { newGame_->handleEvent(event,focused); return; }
     if (highScores_) { highScores_->handleEvent(event,focused); return; }
@@ -52,6 +52,10 @@ void TitlePreview::handleEvent(const SDL_Event& event, bool focused)
     }
     if (board_) {
         board_->handleEvent(event, focused);
+        if (endScreen_) {
+            endScreen_->handleEvent(event,focused && !board_->paused());
+            if (endScreen_->takeReplayRequest()) { replayPending_ = true; endScreen_->suspendInput(); board_->setModalPaused(true); return; }
+        }
     } else if (showingMenu_) {
         menu_->handleEvent(event, focused);
     } else {
@@ -59,15 +63,15 @@ void TitlePreview::handleEvent(const SDL_Event& event, bool focused)
         host_.handleEvent(event);
     }
     if (board_ && board_->takeNewGameRequest()) {
-        newGamePending_ = true; menu_->suspendInput(); board_->setModalPaused(true); return;
+        newGamePending_ = true; if (endScreen_) { endScreen_->suspendInput(); } menu_->suspendInput(); board_->setModalPaused(true); return;
     }
     if ((board_ && board_->takeExitRequest()) || (showingMenu_ && menu_->takeExitRequest())) {
-        exitPending_ = true; menu_->suspendInput();
+        exitPending_ = true; if (endScreen_) { endScreen_->suspendInput(); } menu_->suspendInput();
         if (board_) { board_->setModalPaused(true); }
         return;
     }
     if ((board_ && board_->takeOptionsRequest()) || (showingMenu_ && menu_->takeOptionsRequest())) {
-        optionsPending_ = true; menu_->suspendInput();
+        optionsPending_ = true; if (endScreen_) { endScreen_->suspendInput(); } menu_->suspendInput();
         if (board_) { board_->setModalPaused(true); }
     }
 }
@@ -79,12 +83,25 @@ void TitlePreview::ButtonDepress(int id)
 
 void TitlePreview::returnToMenu()
 {
-    board_.reset(); menu_->suspendInput(); menu_->returnToMain(); menu_->update();
+    endScreen_.reset(); board_.reset(); menu_->suspendInput(); menu_->returnToMain(); menu_->update();
+}
+
+void TitlePreview::startBoard()
+{
+    auto board = std::make_unique<StompedBoardPreview>(renderer_,windowId_,resources_,
+        StompedLevels::load(resources_,menu_->stompedResource()),menu_->difficulty());
+    menu_->suspendInput(); endScreen_.reset(); board_ = std::move(board);
+    gameOverTicks_ = 0; scoreChecked_ = false;
 }
 
 void TitlePreview::update()
 {
     if (quitRequested_) { return; }
+    if (replayPending_) {
+        try { startBoard(); }
+        catch (const std::exception& e) { std::cerr << "Could not replay Stomped: " << e.what() << '\n'; board_->setModalPaused(false); }
+        replayPending_ = false; return;
+    }
     if (scoreName_) {
         scoreName_->update();
         if (scoreName_->result() == ScoreNameDialog::Result::Okay) {
@@ -94,8 +111,9 @@ void TitlePreview::update()
                 const auto raw = std::uint32_t(board_->score());
                 const auto value = std::int32_t(raw <= 0x7fffffffu ? std::int64_t(raw) : std::int64_t(raw)-0x100000000ll);
                 if (!table.insert({board_->scoreTag(),scoreName_->name(),value})) { throw std::runtime_error("Result no longer qualifies"); }
+                auto displayTable = table;
                 saveHighScoreTable(scoresDirectory_,table);
-                scores_.tables[0] = std::move(table); lastScoreName_ = std::move(name);
+                scores_.tables[0] = std::move(table); if (endScreen_) { endScreen_->setScores(std::move(displayTable)); } lastScoreName_ = std::move(name);
                 try { saveLastScoreName(scoresDirectory_,lastScoreName_); }
                 catch (const std::exception& e) { std::cerr << "Could not save last score name: " << e.what() << '\n'; }
                 scoreName_.reset(); board_->setModalPaused(false);
@@ -198,8 +216,14 @@ void TitlePreview::update()
     if (board_) {
         const bool endedTick = !board_->paused() && board_->pressure().phase() == StompedPressure::Phase::GameOver;
         board_->update();
+        if (endScreen_ && !board_->paused()) { endScreen_->update(); }
         if (endedTick && !scoreChecked_ && ++gameOverTicks_ >= 350) {
             scoreChecked_ = true;
+            try {
+                endScreen_ = std::make_unique<StompedEndScreen>(renderer_,windowId_,resources_,properties_,
+                    StompedEndStats{board_->gameTime(),board_->babiesHatched(),board_->roundNumber()-1,board_->score(),board_->bestCombo()},scores_.tables[0]);
+                board_->showEndScreen();
+            } catch (const std::exception& e) { std::cerr << "Could not open Stomped results: " << e.what() << '\n'; }
             const auto raw = std::uint32_t(board_->score());
             const auto value = std::int32_t(raw <= 0x7fffffffu ? std::int64_t(raw) : std::int64_t(raw)-0x100000000ll);
             if (scores_.tables[0].qualifies(value,board_->scoreTag())) {
@@ -225,12 +249,7 @@ void TitlePreview::update()
         menu_->update();
         if (menu_->takeStompedStart()) {
             try {
-                auto board = std::make_unique<StompedBoardPreview>(renderer_, windowId_, resources_,
-                    StompedLevels::load(resources_, menu_->stompedResource()), menu_->difficulty());
-                menu_->suspendInput();
-                std::cout << "Stomped preview: round " << board->roundIndex() << ", " << board->round().title
-                          << ", " << board->visibleEggs() << " eggs (shot diagnostic)\n";
-                board_ = std::move(board); gameOverTicks_ = 0; scoreChecked_ = false;
+                startBoard();
             } catch (const std::exception& error) {
                 menu_->suspendInput();
                 std::cerr << "Could not open Stomped snapshot: " << error.what() << '\n';
@@ -256,6 +275,7 @@ void TitlePreview::draw()
         }
         host_.draw(renderer_);
     }
+    if (endScreen_) { endScreen_->draw(); }
     if (options_) { options_->draw(); }
     if (exit_) { exit_->draw(); }
     if (newGame_) { newGame_->draw(); }
@@ -275,7 +295,7 @@ void TitlePreview::ensureCursors()
 void TitlePreview::drawCursor()
 {
     if (!settings_.customCursors || !focused_ || !pointerInside_) { return; }
-    const int kind = scoreName_ ? scoreName_->cursorKind() : highScores_ ? highScores_->cursorKind() : newGame_ ? newGame_->cursorKind() : credits_ ? credits_->cursorKind() : exit_ ? exit_->cursorKind() : options_ ? options_->cursorKind() : board_ ? board_->cursorKind() : showingMenu_ ? menu_->cursorKind() : host_.cursorKind();
+    const int kind = scoreName_ ? scoreName_->cursorKind() : highScores_ ? highScores_->cursorKind() : newGame_ ? newGame_->cursorKind() : credits_ ? credits_->cursorKind() : exit_ ? exit_->cursorKind() : options_ ? options_->cursorKind() : endScreen_ && endScreen_->cursorKind() ? endScreen_->cursorKind() : board_ ? board_->cursorKind() : showingMenu_ ? menu_->cursorKind() : host_.cursorKind();
     const auto& cursor = *cursors_[std::size_t(std::clamp(kind,0,2))];
     SdlUiGraphics g(renderer_);
     cursor.draw(g,pointer_.x-cursor.bounds().w/2,pointer_.y-cursor.bounds().h/2);

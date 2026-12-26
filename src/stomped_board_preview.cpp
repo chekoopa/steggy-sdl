@@ -255,6 +255,7 @@ void StompedBoardPreview::update()
 {
     host_.update();
     if (newGameRequested_ || paused()) { return; }
+    if (!endScreen_ && !arrival_.active() && !progress_.clearing() && pressure_.phase() != StompedPressure::Phase::GameOver) { ++gameTime_; }
     launcher_.update();
     if (chargeSwap_.update() && pendingSwap_) {
         loaded_ = EggFlight::launch(250+horizontalOffset(),angle_,pendingSwap_->type,pendingSwap_->bonus);
@@ -273,6 +274,7 @@ void StompedBoardPreview::update()
         [](FallingEgg& egg) { return !egg.update(); }),falling_.end());
     fallingDynamites_.erase(std::remove_if(fallingDynamites_.begin(),fallingDynamites_.end(),
         [](FallingDynamite& d) { return !d.update(); }),fallingDynamites_.end());
+    if (endScreen_) { return; }
     if (progress_.clearing()) {
         aimGuide_.update((bonuses_.mask()&1) != 0);
         updateFeeder();
@@ -314,6 +316,7 @@ void StompedBoardPreview::update()
             pressure_.descendTo(round().grid.originY);
         }
         pressure_.finishArrivalTick(grid_);
+        if (!arrival_.active()) { ++gameTime_; }
         bonuses_.updateScene();
         return;
     }
@@ -460,6 +463,7 @@ void StompedBoardPreview::addDestructionEffects(std::optional<EggCellPosition> b
 
 void StompedBoardPreview::addEggEffects(EggCellPosition cell, std::uint32_t word, bool destroyed)
 {
+    if (word&0x100u) { ++babiesHatched_; }
     const int x = 250-boardWidth()/2+cell.column*33+(cell.row%2 ? 16 : 0)+16;
     const int y = int(double(grid_.originY)+cell.row*33)+16;
     debris_.destroy(x,y,word,bonuses_.mask(),[&] { return random_.nextVisual(); },[&] { return nextSceneOrder_++; },[&] {
@@ -706,7 +710,7 @@ void StompedBoardPreview::draw()
             };
             title(caption,110); title(round().title,135);
         }
-        if (pressure_.phase() == StompedPressure::Phase::GameOver && pressure_.gameOverAlpha()) {
+        if (!endScreen_ && pressure_.phase() == StompedPressure::Phase::GameOver && pressure_.gameOverAlpha()) {
             const auto alpha = static_cast<Uint8>(pressure_.gameOverAlpha());
             const int x = 250-gameOver_.bounds().w/2, y = 240-gameOver_.bounds().h/2;
             gameOver_.drawRegion(field,gameOver_.bounds(),x+3,y+3,{0,0,0,alpha});

@@ -35,6 +35,10 @@ public:
     void setModalPaused(bool paused);
     bool takeOptionsRequest() { const bool value = optionsRequested_; optionsRequested_ = false; return value; }
     bool takeExitRequest() { const bool value = exitRequested_; exitRequested_ = false; return value; }
+    void showEndScreen() { endScreen_ = true; host_.setFocused(false); }
+    std::uint64_t gameTime() const { return gameTime_; }
+    std::uint64_t babiesHatched() const { return babiesHatched_; }
+    int bestCombo() const { return scoring_.bestCombo(); }
     int cursorKind() const { return host_.cursorKind(); }
     std::size_t roundIndex() const { return progress_.index(); }
     const StompedRound& round() const { return levels_.rounds.at(roundIndex()); }
@@ -141,6 +145,8 @@ private:
     int mouseX_ = 250;
     int mouseY_ = 382;
     bool newGameRequested_ = false;
+    bool endScreen_ = false;
+    std::uint64_t gameTime_ = 0, babiesHatched_ = 0;
     bool transitionFailed_ = false;
     bool paused_ = false, modalPaused_ = false, optionsRequested_ = false, exitRequested_ = false;
 };

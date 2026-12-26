@@ -7,6 +7,7 @@
 #include "credits_dialog.h"
 #include "high_scores_dialog.h"
 #include "score_name_dialog.h"
+#include "stomped_end_screen.h"
 #include <functional>
 
 // Title -> IntroScreen -> Stomped, using the original resources.
@@ -33,8 +34,9 @@ public:
     std::size_t stompedSet() const { return menu_->stompedSet(); }
     std::string stompedResource() const { return menu_->stompedResource(); }
     bool showingBoard() const { return bool(board_); }
-    bool paused() const { return scoreName_ || newGamePending_ || newGame_ || optionsPending_ || options_ || exitPending_ || exit_ || (board_ && board_->paused()); }
+    bool paused() const { return replayPending_ || scoreName_ || newGamePending_ || newGame_ || optionsPending_ || options_ || exitPending_ || exit_ || (board_ && board_->paused()); }
     bool showingOptions() const { return optionsPending_ || bool(options_); }
+    const StompedEndScreen* endScreen() const { return endScreen_.get(); }
     bool showingScoreName() const { return bool(scoreName_); }
     const ScoreNameDialog* scoreName() const { return scoreName_.get(); }
     const HighScores& scores() const { return scores_; }
@@ -56,6 +58,7 @@ private:
     void ButtonDepress(int id) override;
     void ensureCursors();
     void returnToMenu();
+    void startBoard();
     void drawCursor();
     SDL_Renderer* renderer_;
     Uint32 windowId_;
@@ -69,7 +72,8 @@ private:
     std::string lastScoreName_;
     std::unique_ptr<ScoreNameDialog> scoreName_;
     unsigned gameOverTicks_ = 0;
-    bool scoreChecked_ = false;
+    bool scoreChecked_ = false, replayPending_ = false;
+    std::unique_ptr<StompedEndScreen> endScreen_;
     UiImage title_, greenbar_;
     SdlUiFont font_;
     Sexy::HyperlinkWidget play_;
