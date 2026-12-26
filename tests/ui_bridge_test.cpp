@@ -2,6 +2,7 @@
 #include "title_preview.h"
 #include "platform_loop.h"
 #include "native_stomped_save.h"
+#include "native_save_fixture.h"
 
 #include <chrono>
 #include <algorithm>
@@ -304,6 +305,120 @@ void testDrawing(const std::filesystem::path& fixtures, const std::filesystem::p
     expect(picker.scrollOffset() == 160, "Inactive picker accepts wheel input");
 }
 
+void testNativeActive(SDL_Renderer* renderer, const ImageLoader& resources, const NativeStompedSave& source,
+    const std::filesystem::path& parent)
+{
+    using namespace native_fixture;
+    const auto canonical = NativeStompedSave::parse(encode(source));
+    expect(canonical.game.words == source.game.words && canonical.sling.words == source.sling.words && canonical.grid.cells == source.grid.cells,
+        "Controlled native fixture did not preserve the source fields");
+    TestDirectory directory(parent);
+    auto idle = importNativeStomped(renderer,7,resources,source);
+    const auto legacy = captureStomped(*idle.board,resources,idle.resource,idle.difficulty,1);
+    const auto current = captureStomped(*idle.board,resources,idle.resource,idle.difficulty);
+    expect(current.state.size() == legacy.state.size()+1,"Legacy feeder layout changed");
+    saveStomped(directory.path/"legacy.dsv",legacy);
+    auto legacyBoard = restoreStomped(renderer,7,resources,readStomped(directory.path/"legacy.dsv"));
+    expect(captureStomped(*legacyBoard,resources,idle.resource,idle.difficulty).state == current.state,
+        "Version 1 simulation did not migrate to the current model");
+    std::vector<std::uint32_t> pixels(640*480), restoredPixels(640*480);
+    for (unsigned kind = 0; kind < 8; ++kind) {
+        auto s = source; s.game.words[1460] = 1;
+        if (kind == 0) {
+            s.flights.push_back(flight(s.loaded->type,s.loaded->bonus,251,400,-.6f,-.8f));
+            s.game.words[348] = s.game.words[352] = s.loaded->type;
+            s.loaded.reset(); s.thrown = s.held; s.held.reset();
+            number(s.feeder,16,0); number(s.feeder,24,4); number(s.feeder,28,-8);
+        } else if (kind == 1) {
+            s.flights = {flight(1,2,203,400,0,-1,false),flight(0,0,280,330,0,-1)};
+        } else if (kind == 2) {
+            s.loaded.reset(); s.thrown = NativeSavedEgg{0,0,1.1f,265.5f,445};
+            number(s.feeder,24,4); number(s.feeder,28,2.25f);
+        } else if (kind == 3 || kind == 4 || kind == 5) {
+            number(s.feeder,16,kind == 4 ? 0.f : 160.f);
+            s.game.words[1436] = 0;
+            if (kind != 5) { s.held.reset(); }
+            s.feeder.words[57] = kind == 4; s.feeder.words[58] = kind == 5;
+        } else {
+            s.sling.words[2724] = 1; s.sling.words[2732] = kind == 6 ? 55 : 2;
+            if (kind == 6) { s.replacing = NativeSavedEgg{0,0,0,123,456}; }
+            else { s.loaded = NativeSavedEgg{0,0,2.6f,260,450}; }
+        }
+        const auto bytes = encode(s);
+        auto imported = importNativeStomped(renderer,7,resources,NativeStompedSave::parse(bytes));
+        auto& board = *imported.board;
+        if (kind == 1) {
+            auto front = s; front.flights[0].words[32] = 1;
+            auto frontGame = importNativeStomped(renderer,7,resources,NativeStompedSave::parse(encode(front)));
+            frontGame.board->draw();
+            expect(SDL_RenderReadPixels(renderer,nullptr,SDL_PIXELFORMAT_ARGB8888,pixels.data(),640*4) == 0,SDL_GetError());
+            board.draw();
+            expect(SDL_RenderReadPixels(renderer,nullptr,SDL_PIXELFORMAT_ARGB8888,restoredPixels.data(),640*4) == 0,SDL_GetError());
+            expect(pixels != restoredPixels,"Native projectile foreground flag did not change sling occlusion");
+        }
+        expect(board.flyingEggs() == s.flights.size() && board.hasLoadedEgg() == bool(s.loaded) &&
+            bool(board.feeder().held()) == bool(s.held) && bool(board.feeder().thrown()) == bool(s.thrown) &&
+            board.changingCharge() == s.sling.flag(2724),"An active native object disappeared on import");
+        const auto snapshot = captureStomped(board,resources,imported.resource,imported.difficulty);
+        saveStomped(directory.path/"active.dsv",snapshot);
+        auto resumed = restoreStomped(renderer,7,resources,readStomped(directory.path/"active.dsv"));
+        if (kind == 0) {
+            const auto v1Flight = captureStomped(board,resources,imported.resource,imported.difficulty,1);
+            expect(snapshot.state.size() == v1Flight.state.size()+2,"Legacy projectile layout changed");
+            resumed = restoreStomped(renderer,7,resources,v1Flight);
+        }
+        if (kind == 1 || kind == 4) {
+            bool failed = false;
+            try { captureStomped(board,resources,imported.resource,imported.difficulty,1); } catch (const std::exception&) { failed = true; }
+            expect(failed,"Legacy export silently dropped a new simulation field");
+        }
+        for (unsigned tick = 0; tick <= 200; ++tick) {
+            if (tick%25 == 0) {
+                board.draw();
+                expect(SDL_RenderReadPixels(renderer,nullptr,SDL_PIXELFORMAT_ARGB8888,pixels.data(),640*4) == 0,SDL_GetError());
+                resumed->draw();
+                expect(SDL_RenderReadPixels(renderer,nullptr,SDL_PIXELFORMAT_ARGB8888,restoredPixels.data(),640*4) == 0,SDL_GetError());
+                expect(pixels == restoredPixels,"Native projectile/feeder/replacement drawing diverged after portable reload");
+                expect(captureStomped(board,resources,imported.resource,imported.difficulty).state ==
+                    captureStomped(*resumed,resources,imported.resource,imported.difficulty).state,
+                    "Native projectile/feeder/replacement simulation diverged after portable reload");
+            }
+            if (tick == 200) { break; }
+            board.update(); resumed->update();
+            if (tick == 0) {
+                if (kind == 0) {
+                    expect(board.feeder().thrown() && board.feeder().thrown()->x == s.thrown->x+4 &&
+                        board.feeder().thrown()->y == s.thrown->y-8 && board.feeder().hidden() == 8,"Native throw did not resume at its saved position and velocity");
+                    bool failed = false;
+                    try { captureStomped(board,resources,imported.resource,imported.difficulty,1); } catch (const std::exception&) { failed = true; }
+                    expect(failed,"Crossing the board center did not move the projectile behind the sling");
+                } else if (kind == 2) {
+                    expect(board.hasLoadedEgg() && board.loadedType() == 0 && !board.feeder().thrown(),"Native thrown bomb did not reach the sling on the next tick");
+                } else if (kind >= 3 && kind <= 5) {
+                    expect(board.feeder().held() && board.feeder().hidden() == (kind == 4 ? 0.f : 168.f),"Native hide/select/invalidation clock was reset");
+                    if (s.sequence[0] != 20) { expect(board.feeder().held()->egg.type == s.sequence[0],"Native deferred selection consumed the wrong queue entry"); }
+                } else if (kind == 6) { expect(board.loadedType() == 0 && board.changingCharge(),"Pending native replacement did not switch on tick 56"); }
+                else if (kind == 7) { expect(board.changingCharge(),"Native replacement ascent ended early"); }
+            }
+            if (kind == 7 && tick == 1) { expect(!board.changingCharge(),"Native replacement ascent did not end after two ticks"); }
+            if (kind == 6 && tick == 56) { expect(!board.changingCharge(),"Native replacement did not complete its ascent"); }
+        }
+    }
+    for (unsigned kind = 0; kind < 6; ++kind) {
+        auto bad = source; bad.flights.push_back(flight(1,0,250,330,0,-1));
+        if (kind == 0) { bad.flights[0].words[44] = 1; }
+        else if (kind == 1) { number(bad.flights[0],40,1); }
+        else if (kind == 2) { number(bad.flights[0],12,3); }
+        else if (kind == 3) { bad.sling.words[2732] = 2; }
+        else if (kind == 4) { bad.thrown = bad.held; number(bad.feeder,24,3); }
+        else { bad.feeder.words[48] = 1; }
+        bool failed = false;
+        try { auto rejected = importNativeStomped(renderer,7,resources,NativeStompedSave::parse(encode(bad))); }
+        catch (const std::exception&) { failed = true; }
+        expect(failed,"An unsupported native projectile/feeder state entered the simulation");
+    }
+}
+
 void originalTitleCapture(const std::filesystem::path& data, const std::filesystem::path& parent)
 {
     std::unique_ptr<SDL_Surface, decltype(&SDL_FreeSurface)> surface(
@@ -381,7 +496,8 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
         auto unsupported = native; unsupported.flights.push_back({});
         bool failed = false;
         try { auto rejected = importNativeStomped(renderer.get(),7,resources,unsupported); } catch (const std::exception&) { failed = true; }
-        expect(failed,"An unsupported native flight was silently dropped");
+        expect(failed,"A malformed native flight was silently dropped");
+        testNativeActive(renderer.get(),resources,native,parent);
         std::cout << name << ": native grid/score/queue import, portable reload and firing passed\n";
     }
     // Continue lists all native headers, even modes whose gameplay is not ported.

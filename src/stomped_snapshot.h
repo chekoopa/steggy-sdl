@@ -17,9 +17,10 @@ struct StompedSnapshot {
     int difficulty = 1;
     std::uint64_t resourceStamp = 0;
     std::vector<std::uint8_t> state;
+    unsigned stateVersion = 2;
 };
 StompedSnapshot captureStomped(const StompedBoardPreview& board, const ImageLoader& resources,
-    const std::string& resource, int difficulty);
+    const std::string& resource, int difficulty, unsigned stateVersion = 2);
 std::unique_ptr<StompedBoardPreview> restoreStomped(SDL_Renderer* renderer, Uint32 windowId,
     const ImageLoader& resources, const StompedSnapshot& snapshot);
 void saveStomped(const std::filesystem::path& path, const StompedSnapshot& snapshot);

@@ -127,7 +127,7 @@ private:
     std::optional<QueuedEgg> pendingSwap_;
     std::string roundCaptionTemplate_;
     std::string pausedCaption_;
-    struct FlyingEgg { EggFlight egg; float spark = 0; std::uint64_t id; };
+    struct FlyingEgg { EggFlight egg; float spark = 0; std::uint64_t id; bool foreground = true; };
     std::vector<FlyingEgg> flights_;
     std::uint64_t nextFlightId_ = 0;
     std::optional<std::uint64_t> bandFlight_;

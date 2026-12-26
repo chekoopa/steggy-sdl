@@ -366,7 +366,12 @@ void StompedBoardPreview::updateFlights()
 {
     for (std::size_t i = 0; i < flights_.size();) {
         auto& flight = flights_[i];
+        const int previousX = int(flight.egg.x());
         flight.egg.update(grid_,boardWidth());
+        // 0x4150B0: crossing the fixed board center moves the projectile behind the sling.
+        if ((previousX > 250 && flight.egg.x() < 250) || (previousX < 250 && flight.egg.x() > 250)) {
+            flight.foreground = false;
+        }
         if (flight.egg.state() == EggFlight::State::Flying) { ++i; continue; }
         if (flight.egg.state() == EggFlight::State::Stopped) {
             std::cerr << "Stomped shot stopped outside supported flight geometry\n";
@@ -603,6 +608,7 @@ void StompedBoardPreview::draw()
                 drawBonus(egg.bonus(),int(egg.x()),int(egg.y()));
             }
         }
+        for (auto& flight : flights_) { if (!flight.foreground) { drawEgg(field,flight.egg,flight.spark); } }
         const int slingCenter = 250+horizontalOffset();
         const double gridBottom = double(grid.originY)+sling_.bounds().h/2;
         const int slingClip = gridBottom > 432.0 ? int(gridBottom) : 0;
@@ -613,7 +619,7 @@ void StompedBoardPreview::draw()
             if (loaded_) { drawEgg(slingGraphics,*loaded_,loadedSpark_); }
         }
         // 0x4044A0: the released front projectile is above the sling body/loaded egg.
-        for (auto& flight : flights_) { drawEgg(field,flight.egg,flight.spark); }
+        for (auto& flight : flights_) { if (flight.foreground) { drawEgg(field,flight.egg,flight.spark); } }
         if (slingClip < 480) {
             SdlUiGraphics slingGraphics(renderer_,150,0);
             slingGraphics.ClipRect(0,slingClip,490,480-slingClip);

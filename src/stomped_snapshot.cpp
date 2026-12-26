@@ -73,6 +73,8 @@ struct StompedSnapshotCodec {
     }
     template<class A> static void visit(A& a, EggFeeder& t) {
         a(t.held_,t.thrown_,t.hidden_,t.bob_,t.throwVy_,t.phase_,t.blocked_,t.invalid_,t.alertTicks_,t.alertVisible_);
+        if (a.version >= 2) { a(t.selectPending_); }
+        else { check(!t.selectPending_,"Pending feeder selection needs version 2"); }
     }
     template<class A> static void visit(A& a, Tank& t) {
         a(t.pose_,t.eyes_,t.phrase_,t.syllable_,t.count_,t.idleTicks_,t.blinkTicks_,t.frames_,t.durations_);
@@ -180,6 +182,8 @@ struct StompedSnapshotCodec {
     }
     template<class A> static void visit(A& a, StompedBoardPreview::FlyingEgg& t) {
         a(t.egg,t.spark,t.id);
+        if (a.version >= 2) { a(t.foreground); }
+        else { check(t.foreground,"Background projectile needs version 2"); }
     }
     template<class A> static void visit(A& a, StompedBoardPreview& t) {
         a(t.scoreTag_,t.progress_,t.scoring_,t.grid_,t.gridDynamites_,t.hatchMarks_,t.eggShake_,t.fallingDynamites_,t.pressure_,t.mamaWarning_,t.arrival_,t.queue_,t.random_,t.loaded_,t.chargeSwap_,t.pendingSwap_,t.flights_,t.nextFlightId_,t.bandFlight_,t.feeder_,t.tank_,t.resolution_,t.falling_,t.explosions_,t.shells_,t.nextSceneOrder_,t.debris_,t.popups_,t.bonuses_,t.launcher_,t.aimGuide_,t.loadedSpark_,t.angle_,t.mouseX_,t.mouseY_,t.gameTime_,t.babiesHatched_,t.transitionFailed_,t.paused_);
@@ -188,6 +192,7 @@ struct StompedSnapshotCodec {
     template<class A> static void visit(A& a, StompedSnapshot& t) {
         a(t.resource,t.difficulty,t.resourceStamp,t.state);
         check(t.difficulty >= 1 && t.difficulty <= 3 && !t.resource.empty() && t.resource.size() <= 512,"Save metadata");
+        check(t.stateVersion == 1 || t.stateVersion == 2,"Unsupported version");
     }
     template<class A> static void visit(A& a, Image& t) { a(t.width,t.height,t.pixels); }
     template<class A> static void visit(A& a, StompedSet& t) { a(t.resource,t.name,t.difficultyEntries,t.difficultyMask,t.thumbnail,t.bodyOffset); }
@@ -215,6 +220,7 @@ template<> FallingEgg makeValue() { return FallingEgg({{0,0},1},StompedGrid{},49
 
 struct WriteArchive {
     std::vector<std::uint8_t> bytes;
+    unsigned version = 2;
     void word(std::uint64_t value, unsigned size = 8) { for (unsigned i = 0; i < size; ++i) { bytes.push_back(std::uint8_t(value>>(i*8))); } }
     template<class... T> void operator()(const T&... values) { (one(values),...); }
     void one(bool value) { word(value,1); }
@@ -234,6 +240,7 @@ struct WriteArchive {
 struct ReadArchive {
     const std::vector<std::uint8_t>& bytes;
     std::size_t offset = 0;
+    unsigned version = 2;
     std::uint64_t word(unsigned size = 8) {
         check(size <= bytes.size()-offset,"Truncated field"); std::uint64_t value = 0;
         for (unsigned i = 0; i < size; ++i) { value |= std::uint64_t(bytes[offset++])<<(i*8); } return value;
@@ -275,15 +282,25 @@ void StompedSnapshotCodec::importNative(StompedBoardPreview& b, const NativeStom
     const auto& g = s.game;
     const auto& sling = s.sling;
     const auto& feeder = s.feeder;
-    // Refuse states whose native objects have not yet been mapped. Never silently
-    // turn a mid-shot save into a fresh round. Both supplied Stomped saves are idle.
-    check(s.flights.empty() && s.effects.empty() && s.scene.empty() && s.popups.empty() && !s.flash,
-        "Native flights, effects or scene objects are not supported yet");
+    check(s.effects.empty() && s.scene.empty() && s.popups.empty() && !s.flash,
+        "Native effects or scene objects are not supported yet");
     check(!g.flag(304) && !g.flag(305) && !g.flag(306) && !g.flag(364) && g.flag(176) &&
         !g.flag(912) && g.flag(913) && !g.flag(914) && !g.flag(1568) && !g.integer(1576),
         "Native save must be in an active, settled round");
-    check(s.loaded && s.held && !s.replacing && !s.thrown && !sling.flag(2724) && !sling.integer(2732) &&
-        !feeder.flag(48) && !feeder.flag(57) && !feeder.flag(58),"Native charge handoff is not supported yet");
+    check(!feeder.flag(48),"Native special feeder alert is not supported yet");
+    const auto carried = [](const std::optional<NativeSavedEgg>& egg) -> std::optional<CarriedEgg> {
+        if (!egg) { return {}; }
+        check(egg->type <= 19 && egg->bonus <= 10 && (std::isfinite)(egg->spark) && egg->spark >= 0 && egg->spark < 3 &&
+            (std::isfinite)(egg->x) && (std::isfinite)(egg->y) && std::abs(egg->x) <= 10000 && std::abs(egg->y) <= 10000,"Native carried egg");
+        return CarriedEgg{{egg->type,egg->bonus},egg->x,egg->y,egg->spark};
+    };
+    const auto loaded = carried(s.loaded), held = carried(s.held), thrown = carried(s.thrown), replacing = carried(s.replacing);
+    const int swapOffset = sling.integer(2732);
+    const bool swapping = sling.flag(2724);
+    check((!swapping && !replacing && swapOffset == 0) ||
+        (swapping && swapOffset >= 0 && swapOffset <= 56 && (replacing ? swapOffset <= 55 : swapOffset > 0)),"Native charge replacement phase");
+    check(!replacing || replacing->spark == 0,"Native pending replacement spark");
+    check(!thrown || feeder.number(24) == 4.f,"Native feeder horizontal velocity");
     check(g.integer(112) == 250 && g.integer(116) == 352 && g.integer(108) == g.integer(104)/2 &&
         sling.integer(2644) == 250+g.integer(344) && sling.integer(2648) == 432,"Native coordinate system");
     const auto nonnegative = [&](unsigned offset) -> unsigned {
@@ -304,7 +321,7 @@ void StompedSnapshotCodec::importNative(StompedBoardPreview& b, const NativeStom
         "Native round metadata differs from EGG");
     b.grid_ = s.grid; // The saved grid, including removed cells, flags and attachments.
     b.validateRound(StompedRound{0,g.integer(104),g.integer(344),g.integer(916),round.parameter,"",{}, {},b.grid_});
-    check(b.grid_.eggTypeLimit() >= 1 && b.grid_.eggTypeLimit() <= 20 && s.loaded->type < 20 && s.held->type < 20,
+    check(b.grid_.eggTypeLimit() >= 1 && b.grid_.eggTypeLimit() <= 20,
         "Native egg type range");
     b.random_ = EggRandom(s.selectionSeed,s.selectionSeed);
     b.eggShake_ = EggShake(s.selectionSeed);
@@ -344,23 +361,39 @@ void StompedSnapshotCodec::importNative(StompedBoardPreview& b, const NativeStom
     b.scoring_.clearing_ = b.scoring_.bonusGiven_ = false;
     b.scoreTag_ = g.words.at(576); b.gameTime_ = nonnegative(460); b.babiesHatched_ = nonnegative(468);
     b.angle_ = sling.integer(20); b.mouseX_ = sling.integer(2636); b.mouseY_ = sling.integer(2640);
-    b.loaded_ = EggFlight::launch(250+b.horizontalOffset(),b.angle_,s.loaded->type,s.loaded->bonus);
-    b.loaded_->placeLoaded(s.loaded->x,s.loaded->y); b.loadedSpark_ = s.loaded->spark;
-    b.pendingSwap_.reset(); b.chargeSwap_ = ChargeSwap{};
+    b.loaded_.reset(); b.loadedSpark_ = 0;
+    if (loaded) {
+        b.loaded_ = EggFlight::launch(250+b.horizontalOffset(),b.angle_,loaded->egg.type,loaded->egg.bonus);
+        b.loaded_->placeLoaded(loaded->x,loaded->y); b.loadedSpark_ = loaded->spark;
+    }
+    b.pendingSwap_ = replacing ? std::optional<QueuedEgg>{replacing->egg} : std::nullopt;
+    b.chargeSwap_.offset_ = swapOffset; b.chargeSwap_.active_ = swapping; b.chargeSwap_.pending_ = bool(replacing);
     b.launcher_.angle_ = b.angle_; b.launcher_.handX_ = sling.integer(32); b.launcher_.handY_ = sling.integer(36);
-    b.launcher_.vertical_ = 0; b.launcher_.recoilX_ = sling.number(40); b.launcher_.recoilY_ = sling.number(44);
+    b.launcher_.vertical_ = swapOffset; b.launcher_.recoilX_ = sling.number(40); b.launcher_.recoilY_ = sling.number(44);
     b.launcher_.following_ = false;
     b.aimGuide_.extension_ = sling.integer(2656); b.aimGuide_.terminalOffset_ = sling.integer(2664);
     b.aimGuide_.red_ = unsigned(sling.integer(2668)); b.aimGuide_.cyan_ = unsigned(sling.integer(2672));
-    b.feeder_.held_ = CarriedEgg{{s.held->type,s.held->bonus},s.held->x,s.held->y,s.held->spark};
-    b.feeder_.thrown_.reset(); b.feeder_.hidden_ = feeder.number(16); b.feeder_.bob_ = feeder.number(12);
+    b.feeder_.held_ = held; b.feeder_.thrown_ = thrown; b.feeder_.hidden_ = feeder.number(16); b.feeder_.bob_ = feeder.number(12);
     b.feeder_.phase_ = unsigned(feeder.integer(20)); b.feeder_.throwVy_ = feeder.number(28);
-    b.feeder_.blocked_ = b.feeder_.invalid_ = false;
+    b.feeder_.blocked_ = false; b.feeder_.invalid_ = feeder.flag(58); b.feeder_.selectPending_ = feeder.flag(57);
     b.feeder_.alertTicks_ = feeder.integer(52); b.feeder_.alertVisible_ = feeder.flag(56);
     check(b.feeder_.phase_ < 360,"Native feeder phase");
     b.bonuses_ = TimedBonuses{}; b.bonuses_.angle_ = nonnegative(296); b.bonuses_.nextOffset_ = nonnegative(292);
     check(!g.integer(300),"Native bonus mask without active effects");
-    b.flights_.clear(); b.nextFlightId_ = 1; b.bandFlight_.reset(); b.resolution_ = {};
+    b.flights_.clear(); b.nextFlightId_ = 0; b.bandFlight_.reset(); b.resolution_ = {};
+    check(s.flights.size() <= 1024,"Native projectile count");
+    for (const auto& f : s.flights) {
+        check(f.integer(4) >= 0 && f.integer(4) <= 19 && f.integer(8) >= 0 && f.integer(8) <= 10 &&
+            !f.flag(44) && f.words.at(32) <= 1,"Native projectile type, bonus or preview flag");
+        const float vx = f.number(36), vy = f.number(40), length = vx*vx+vy*vy, spark = f.number(12);
+        check(std::abs(vx) <= 1.00001f && vy >= -1.00001f && vy <= 0.00001f && length >= .99f && length <= 1.01f &&
+            spark >= 0 && spark < 3,"Native projectile velocity or spark");
+        auto egg = EggFlight::launch(250+b.horizontalOffset(),b.angle_,unsigned(f.integer(4)),unsigned(f.integer(8)));
+        egg.placeLoaded(f.number(24),f.number(28)); egg.vx_ = vx; egg.vy_ = vy;
+        // SAV has no lifetime counter. +48/+52 are only assigned on impact,
+        // when the original removes the projectile; pre-impact bytes are ignored.
+        b.flights_.push_back({egg,spark,b.nextFlightId_++,f.flag(32)});
+    }
     b.falling_.clear(); b.fallingDynamites_.clear(); b.explosions_.clear(); b.shells_.clear();
     b.debris_ = {}; b.popups_.clear(); b.nextSceneOrder_ = 1;
     b.tank_ = Tank{}; b.paused_ = b.transitionFailed_ = false;
@@ -382,29 +415,31 @@ ImportedStompedGame importNativeStomped(SDL_Renderer* renderer, Uint32 windowId,
     return {resource,difficulty,std::move(board)};
 }
 
-StompedSnapshot captureStomped(const StompedBoardPreview& board, const ImageLoader& resources, const std::string& resource, int difficulty)
+StompedSnapshot captureStomped(const StompedBoardPreview& board, const ImageLoader& resources, const std::string& resource, int difficulty, unsigned stateVersion)
 {
+    check(stateVersion == 1 || stateVersion == 2,"Unsupported version");
     check(!board.pressure().lost(),"Finished game");
     check(StompedSnapshotCodec::difficulty(board) == difficulty,"Difficulty metadata");
     WriteArchive actualLevels, expectedLevels;
     actualLevels.one(StompedSnapshotCodec::levels(board)); expectedLevels.one(StompedLevels::load(resources,resource));
     check(actualLevels.bytes == expectedLevels.bytes,"The EGG data changed during play");
-    WriteArchive writer; writer.one(board);
-    return {resource,difficulty,stamp(resources.readBinary(resource,32*1024*1024)),std::move(writer.bytes)};
+    WriteArchive writer; writer.version = stateVersion; writer.one(board);
+    return {resource,difficulty,stamp(resources.readBinary(resource,32*1024*1024)),std::move(writer.bytes),stateVersion};
 }
 std::unique_ptr<StompedBoardPreview> restoreStomped(SDL_Renderer* renderer, Uint32 windowId, const ImageLoader& resources, const StompedSnapshot& snapshot)
 {
     check(snapshot.difficulty >= 1 && snapshot.difficulty <= 3,"Difficulty");
+    check(snapshot.stateVersion == 1 || snapshot.stateVersion == 2,"Unsupported version");
     check(stamp(resources.readBinary(snapshot.resource,32*1024*1024)) == snapshot.resourceStamp,"The EGG data changed");
     auto board = std::make_unique<StompedBoardPreview>(renderer,windowId,resources,StompedLevels::load(resources,snapshot.resource),snapshot.difficulty,0);
-    ReadArchive reader{snapshot.state}; reader.one(*board); check(reader.offset == snapshot.state.size(),"Trailing simulation data");
+    ReadArchive reader{snapshot.state,0,snapshot.stateVersion}; reader.one(*board); check(reader.offset == snapshot.state.size(),"Trailing simulation data");
     check(!board->pressure().lost() && StompedSnapshotCodec::difficulty(*board) == snapshot.difficulty,"Finished game or difficulty metadata");
     StompedSnapshotCodec::finish(*board); return board;
 }
 void saveStomped(const std::filesystem::path& path, const StompedSnapshot& snapshot)
 {
     check(!path.empty(),"Save path");
-    WriteArchive writer; writer.bytes = {'D','Y','N','S','T','P','0','1'}; writer.word(1); writer.one(snapshot);
+    WriteArchive writer; writer.bytes = {'D','Y','N','S','T','P','0','1'}; writer.word(snapshot.stateVersion); writer.one(snapshot);
     check(writer.bytes.size() < 8*1024*1024,"Save size"); writer.word(stamp(writer.bytes));
     std::filesystem::create_directories(path.parent_path());
     auto temporary = path; temporary += ".tmp";
@@ -425,6 +460,7 @@ StompedSnapshot readStomped(const std::filesystem::path& path)
     ReadArchive checksum{bytes,std::size_t(size)-8}; const auto stored = checksum.word(); bytes.resize(bytes.size()-8);
     check(stamp(bytes) == stored,"Integrity stamp");
     check(std::string(bytes.begin(),bytes.begin()+8) == "DYNSTP01","File type");
-    ReadArchive reader{bytes,8}; check(reader.word() == 1,"Unsupported version"); StompedSnapshot snapshot; reader.one(snapshot);
+    ReadArchive reader{bytes,8}; const auto version = reader.word(); check(version == 1 || version == 2,"Unsupported version");
+    StompedSnapshot snapshot; snapshot.stateVersion = unsigned(version); reader.one(snapshot);
     check(reader.offset == bytes.size(),"Trailing save data"); return snapshot;
 }
