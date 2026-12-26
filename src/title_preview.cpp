@@ -5,9 +5,11 @@
 #include <algorithm>
 
 TitlePreview::TitlePreview(SDL_Renderer* renderer, Uint32 windowId, const ImageLoader& resources,
-    const std::string& propertiesFile, GameSettings settings, ApplySettings applySettings, OpenUrl openUrl)
+    const std::string& propertiesFile, GameSettings settings, ApplySettings applySettings, OpenUrl openUrl, std::filesystem::path scoresDirectory)
     : renderer_(renderer), windowId_(windowId), resources_(resources),
       properties_(Properties::parse(resources.readText(propertiesFile))), settings_(settings), applySettings_(std::move(applySettings)), openUrl_(std::move(openUrl)),
+      scoresDirectory_(std::move(scoresDirectory)), scores_(HighScores::load(resources,scoresDirectory_)),
+      lastScoreName_(loadLastScoreName(scoresDirectory_)),
       title_(renderer, resources.load("images/title")), greenbar_(renderer, resources.load("images/greenbar")),
       font_(renderer, BitmapFont::load(resources, "data/whitefont.txt")), play_(1, *this), host_(windowId),
       menu_(std::make_unique<MenuPreview>(renderer, windowId, resources, properties_))
@@ -37,6 +39,7 @@ void TitlePreview::handleEvent(const SDL_Event& event, bool focused)
         pointerInside_ = false;
     }
     if (highScoresPending_ || newGamePending_ || creditsPending_ || optionsPending_ || exitPending_ || quitRequested_) { return; }
+    if (scoreName_) { scoreName_->handleEvent(event,focused); return; }
     if (newGame_) { newGame_->handleEvent(event,focused); return; }
     if (highScores_) { highScores_->handleEvent(event,focused); return; }
     if (credits_) { credits_->handleEvent(event,focused); return; }
@@ -82,6 +85,24 @@ void TitlePreview::returnToMenu()
 void TitlePreview::update()
 {
     if (quitRequested_) { return; }
+    if (scoreName_) {
+        scoreName_->update();
+        if (scoreName_->result() == ScoreNameDialog::Result::Okay) {
+            try {
+                auto name = scoreName_->name().substr(0,15);
+                auto table = scores_.tables[0];
+                const auto raw = std::uint32_t(board_->score());
+                const auto value = std::int32_t(raw <= 0x7fffffffu ? std::int64_t(raw) : std::int64_t(raw)-0x100000000ll);
+                if (!table.insert({board_->scoreTag(),scoreName_->name(),value})) { throw std::runtime_error("Result no longer qualifies"); }
+                saveHighScoreTable(scoresDirectory_,table);
+                scores_.tables[0] = std::move(table); lastScoreName_ = std::move(name);
+                try { saveLastScoreName(scoresDirectory_,lastScoreName_); }
+                catch (const std::exception& e) { std::cerr << "Could not save last score name: " << e.what() << '\n'; }
+                scoreName_.reset(); board_->setModalPaused(false);
+            } catch (const std::exception& e) { std::cerr << "Could not save high score: " << e.what() << '\n'; scoreName_->saveFailed(); }
+        } else if (scoreName_->result() == ScoreNameDialog::Result::Cancel) { scoreName_.reset(); board_->setModalPaused(false); }
+        return;
+    }
     if (newGamePending_) {
         // 0x41E770 bypasses confirmation only once game+305 is set.
         if (board_->pressure().phase() == StompedPressure::Phase::GameOver) { returnToMenu(); }
@@ -106,7 +127,7 @@ void TitlePreview::update()
         return;
     }
     if (highScoresPending_) {
-        try { highScores_ = std::make_unique<HighScoresDialog>(renderer_,windowId_,resources_,properties_); }
+        try { highScores_ = std::make_unique<HighScoresDialog>(renderer_,windowId_,resources_,properties_,scores_); }
         catch (const std::exception& e) { std::cerr << "Could not open High Scores: " << e.what() << '\n'; }
         highScoresPending_ = false; return;
     }
@@ -175,7 +196,19 @@ void TitlePreview::update()
         return;
     }
     if (board_) {
+        const bool endedTick = !board_->paused() && board_->pressure().phase() == StompedPressure::Phase::GameOver;
         board_->update();
+        if (endedTick && !scoreChecked_ && ++gameOverTicks_ >= 350) {
+            scoreChecked_ = true;
+            const auto raw = std::uint32_t(board_->score());
+            const auto value = std::int32_t(raw <= 0x7fffffffu ? std::int64_t(raw) : std::int64_t(raw)-0x100000000ll);
+            if (scores_.tables[0].qualifies(value,board_->scoreTag())) {
+                try {
+                    scoreName_ = std::make_unique<ScoreNameDialog>(renderer_,windowId_,resources_,properties_,lastScoreName_);
+                    board_->setModalPaused(true); menu_->suspendInput();
+                } catch (const std::exception& e) { std::cerr << "Could not open score name dialog: " << e.what() << '\n'; }
+            }
+        }
         return;
     }
     if (!ready()) {
@@ -197,7 +230,7 @@ void TitlePreview::update()
                 menu_->suspendInput();
                 std::cout << "Stomped preview: round " << board->roundIndex() << ", " << board->round().title
                           << ", " << board->visibleEggs() << " eggs (shot diagnostic)\n";
-                board_ = std::move(board);
+                board_ = std::move(board); gameOverTicks_ = 0; scoreChecked_ = false;
             } catch (const std::exception& error) {
                 menu_->suspendInput();
                 std::cerr << "Could not open Stomped snapshot: " << error.what() << '\n';
@@ -228,6 +261,7 @@ void TitlePreview::draw()
     if (newGame_) { newGame_->draw(); }
     if (credits_) { credits_->draw(); }
     if (highScores_) { highScores_->draw(); }
+    if (scoreName_) { scoreName_->draw(); }
     drawCursor();
 }
 
@@ -241,7 +275,7 @@ void TitlePreview::ensureCursors()
 void TitlePreview::drawCursor()
 {
     if (!settings_.customCursors || !focused_ || !pointerInside_) { return; }
-    const int kind = highScores_ ? highScores_->cursorKind() : newGame_ ? newGame_->cursorKind() : credits_ ? credits_->cursorKind() : exit_ ? exit_->cursorKind() : options_ ? options_->cursorKind() : board_ ? board_->cursorKind() : showingMenu_ ? menu_->cursorKind() : host_.cursorKind();
+    const int kind = scoreName_ ? scoreName_->cursorKind() : highScores_ ? highScores_->cursorKind() : newGame_ ? newGame_->cursorKind() : credits_ ? credits_->cursorKind() : exit_ ? exit_->cursorKind() : options_ ? options_->cursorKind() : board_ ? board_->cursorKind() : showingMenu_ ? menu_->cursorKind() : host_.cursorKind();
     const auto& cursor = *cursors_[std::size_t(std::clamp(kind,0,2))];
     SdlUiGraphics g(renderer_);
     cursor.draw(g,pointer_.x-cursor.bounds().w/2,pointer_.y-cursor.bounds().h/2);

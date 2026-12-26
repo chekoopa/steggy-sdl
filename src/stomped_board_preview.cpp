@@ -11,7 +11,7 @@
 
 StompedBoardPreview::StompedBoardPreview(SDL_Renderer* renderer, Uint32 windowId,
     const ImageLoader& resources, StompedLevels levels, int difficulty, std::uint32_t randomSeed, Start start)
-    : renderer_(renderer), windowId_(windowId), levels_(std::move(levels)),
+    : renderer_(renderer), windowId_(windowId), scoreTag_(randomSeed), levels_(std::move(levels)),
       progress_(levels_,difficulty), scoring_(difficulty), grid_(round().grid), eggShake_(randomSeed),
       pressure_(progress_.interval(round().intervalParameter),grid_),
       arrival_(round().targetWidth,round().horizontalOffset),

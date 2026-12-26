@@ -69,6 +69,7 @@ public:
     const std::vector<ScorePopup>& scorePopups() const { return popups_; }
     const SlingshotMotion& slingshotMotion() const { return launcher_; }
     const AimGuide& aimGuide() const { return aimGuide_; }
+    std::int32_t scoreTag() const { return std::int32_t(scoreTag_ <= 0x7fffffffu ? std::int64_t(scoreTag_) : std::int64_t(scoreTag_)-0x100000000ll); }
     std::uint64_t score() const { return scoring_.total(); }
     const StompedPressure& pressure() const { return pressure_; }
     const MamaWarning& mamaWarning() const { return mamaWarning_; }
@@ -89,7 +90,7 @@ private:
     static void validateRound(const StompedRound& round);
     void ButtonDepress(int id) override;
     SDL_Renderer* renderer_;
-    Uint32 windowId_;
+    Uint32 windowId_, scoreTag_;
     StompedLevels levels_;
     StompedProgress progress_;
     StompedScore scoring_;

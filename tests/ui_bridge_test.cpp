@@ -964,6 +964,108 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
     expect(SDL_SaveBMP(surface.get(),(parent/"high-scores-imported.bmp").u8string().c_str()) == 0,SDL_GetError());
     expect(importedScoreResources.readBinary("stomped.hs",140) == importedScoreBytes,"High Scores drawing changed the imported file");
 
+    // A real Game Over qualifies against an isolated low-score table without modifying gameplay state.
+    auto lowScores = HighScoreTable::defaults(HighScoreMode::Stomped);
+    for (unsigned row = 0; row < 5; ++row) { lowScores.entries[row].score = -10-int(row); }
+    const auto lowScoreBytes = lowScores.serialize();
+    {
+        std::ofstream output(newGameLossDirectory.path/"STOMPED.HS",std::ios::binary);
+        output.write(reinterpret_cast<const char*>(lowScoreBytes.data()),std::streamsize(lowScoreBytes.size()));
+    }
+    const ImageLoader scoreEntryResources(newGameLossDirectory.path);
+    const auto scoreSaveDirectory = newGameLossDirectory.path/"port-scores";
+    TitlePreview scoreEntry(renderer.get(),7,scoreEntryResources,"properties/default.xml",{}, {}, {},scoreSaveDirectory);
+    for (unsigned i = 0; i < 16 && !scoreEntry.ready(); ++i) { scoreEntry.update(); }
+    const auto scoreClick = [&](int x, int y) {
+        scoreEntry.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,x,y),true);
+        scoreEntry.handleEvent(pointer(SDL_MOUSEBUTTONUP,x,y),true); scoreEntry.update();
+    };
+    const auto scoreText = [&](const char* value, bool focused = true, Uint32 windowId = 7) {
+        SDL_Event event{}; event.type = SDL_TEXTINPUT; event.text.windowID = windowId;
+        SDL_strlcpy(event.text.text,value,sizeof(event.text.text)); scoreEntry.handleEvent(event,focused);
+    };
+    const auto selectScoreName = [&] { auto event = key(SDLK_a); event.key.keysym.mod = KMOD_CTRL; scoreEntry.handleEvent(event,true); };
+    const auto startScoreGame = [&] {
+        scoreClick(480,430); scoreClick(400,210); scoreClick(480,430); scoreClick(480,430);
+        expect(scoreEntry.showingBoard(),"Score entry fixture did not start a board");
+        for (unsigned i = 0; i < 2000 && scoreEntry.board()->pressure().phase() != StompedPressure::Phase::GameOver; ++i) { scoreEntry.update(); }
+        expect(scoreEntry.board()->pressure().phase() == StompedPressure::Phase::GameOver,"Score entry fixture did not finish its game");
+    };
+    scoreClick(320,450); startScoreGame();
+    for (unsigned i = 0; i < 349; ++i) { scoreEntry.update(); }
+    expect(!scoreEntry.showingScoreName(),"Score name opened before the native 350-tick delay");
+    scoreEntry.handleEvent(key(SDLK_p),true);
+    for (unsigned i = 0; i < 100; ++i) { scoreEntry.update(); }
+    expect(!scoreEntry.showingScoreName(),"Manual pause advanced the record countdown");
+    scoreEntry.handleEvent(key(SDLK_p),true); scoreEntry.update();
+    expect(scoreEntry.showingScoreName() && scoreEntry.paused(),"Qualifying Game Over did not open the name editor");
+    const auto nameBounds = scoreEntry.scoreName()->bounds();
+    expect(nameBounds.x == 211 && nameBounds.y == 225 && nameBounds.w == 375 && nameBounds.h == 200,
+        "Score name dialog geometry differs from EXE");
+    scoreEntry.handleEvent(key(SDLK_RETURN,7,1),true); scoreEntry.handleEvent(key(SDLK_RETURN,8),true); scoreEntry.update();
+    expect(scoreEntry.showingScoreName(),"Repeated/foreign-window Enter accepted a record");
+    scoreEntry.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,350,369),true); scoreEntry.handleEvent(SDL_Event{},false);
+    scoreEntry.handleEvent(pointer(SDL_MOUSEBUTTONUP,350,369),true); scoreEntry.update();
+    expect(scoreEntry.showingScoreName() && !std::filesystem::exists(scoreSaveDirectory),"Focus recovery replayed Okay");
+    scoreEntry.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,231,265),true);
+    scoreEntry.handleEvent(pointer(SDL_MOUSEMOTION,241,275),true);
+    scoreEntry.handleEvent(pointer(SDL_MOUSEBUTTONUP,241,275),true);
+    expect(scoreEntry.scoreName()->bounds().x == 221 && scoreEntry.scoreName()->editBounds().x == 268,
+        "Score name drag left the text input rectangle behind");
+    const auto frozenScoreTank = scoreEntry.board()->tank().idleTicks();
+    for (unsigned i = 0; i < 500; ++i) { scoreEntry.update(); }
+    expect(scoreEntry.board()->tank().idleTicks() == frozenScoreTank,"Name editor advanced gameplay");
+    scoreEntry.handleEvent(key(SDLK_ESCAPE),true); scoreEntry.update();
+    for (unsigned i = 0; i < 400; ++i) { scoreEntry.update(); }
+    expect(!scoreEntry.showingScoreName() && !scoreEntry.paused() && !std::filesystem::exists(scoreSaveDirectory),
+        "Cancel saved a record, repeated the prompt or retained modal pause");
+    scoreClick(60,170); startScoreGame();
+    for (unsigned i = 0; i < 350; ++i) { scoreEntry.update(); }
+    expect(scoreEntry.showingScoreName(),"A second game did not get its own score prompt");
+    scoreText("Tak"); scoreEntry.handleEvent(key(SDLK_LEFT),true); scoreText("n");
+    expect(scoreEntry.scoreName()->name() == "Tank","Score editor lost insertion at the caret");
+    scoreEntry.handleEvent(key(SDLK_HOME),true); scoreEntry.handleEvent(key(SDLK_DELETE),true); scoreText("T");
+    expect(scoreEntry.scoreName()->name() == "Tank","Score editor Home/Delete differs");
+    scoreEntry.handleEvent(key(SDLK_HOME),true);
+    auto shiftRight = key(SDLK_RIGHT); shiftRight.key.keysym.mod = KMOD_SHIFT;
+    scoreEntry.handleEvent(shiftRight,true); scoreEntry.handleEvent(key(SDLK_BACKSPACE),true); scoreText("T");
+    expect(scoreEntry.scoreName()->name() == "Tank","Score editor Shift selection/Backspace differs");
+    selectScoreName(); scoreText("iiiiiiiiiiiiiiiiiiii"); scoreText("i");
+    expect(scoreEntry.scoreName()->name().size() == 20,"Score editor did not enforce 20 characters");
+    selectScoreName(); scoreText("MMMMMMMMMMMMMMMMMMMM");
+    const auto entryFont = BitmapFont::load(resources,"data/whitefontsmall.txt");
+    expect(scoreEntry.scoreName()->name().size() < 20 && entryFont.layout(scoreEntry.scoreName()->name()).width <= 115,
+        "Score editor did not enforce the native pixel limit");
+    selectScoreName(); scoreText("Tank");
+    scoreText("Ignored",false); scoreText("Ignored",true,8); scoreText("\xd0\xa2",true);
+    expect(scoreEntry.scoreName()->name() == "Tank","Name editor accepted unfocused/foreign-window/unsupported text");
+    scoreEntry.draw();
+    expect(SDL_SaveBMP(surface.get(),(parent/"score-name-entry.bmp").u8string().c_str()) == 0,SDL_GetError());
+    std::filesystem::create_directories(scoreSaveDirectory/"stomped.hs.tmp");
+    scoreEntry.handleEvent(key(SDLK_RETURN),true);
+    expect(!std::filesystem::exists(scoreSaveDirectory/"stomped.hs"),"Record was written inside an input callback");
+    scoreEntry.update();
+    expect(scoreEntry.showingScoreName() && scoreEntry.scores().tables[0].entries[0].score == -10,
+        "A failed score write committed memory or dismissed the editor");
+    scoreEntry.draw();
+    expect(SDL_SaveBMP(surface.get(),(parent/"score-name-save-error.bmp").u8string().c_str()) == 0,SDL_GetError());
+    const auto savedTag = scoreEntry.board()->scoreTag();
+    scoreEntry.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,350,369),true); scoreEntry.update();
+    expect(scoreEntry.showingScoreName(),"Okay saved on press");
+    scoreEntry.handleEvent(pointer(SDL_MOUSEBUTTONUP,350,369),true); scoreEntry.update();
+    expect(!scoreEntry.showingScoreName() && !scoreEntry.paused() && scoreEntry.scores().tables[0].entries[0].score == 0 &&
+        scoreEntry.scores().tables[0].entries[0].tag == savedTag,"Retry did not save the game result and session id");
+    expect(scoreEntryResources.readBinary("stomped.hs",140) == lowScoreBytes,"Recording changed the provided .HS file");
+    scoreClick(90,260); scoreClick(400,235);
+    expect(scoreEntry.highScores() && scoreEntry.highScores()->scores().tables[0].entries[0].name == "Tank" &&
+        scoreEntry.highScores()->scores().tables[0].entries[0].score == 0,"Options did not show the newly saved record");
+    scoreEntry.handleEvent(key(SDLK_ESCAPE),true); scoreEntry.update(); scoreEntry.handleEvent(key(SDLK_ESCAPE),true); scoreEntry.update();
+    for (unsigned i = 0; i < 400; ++i) { scoreEntry.update(); }
+    expect(!scoreEntry.showingScoreName(),"A saved result reopened its name editor");
+    TitlePreview reloadedScores(renderer.get(),7,scoreEntryResources,"properties/default.xml",{}, {}, {},scoreSaveDirectory);
+    expect(reloadedScores.scores().tables[0].entries[0].name == "Tank" && reloadedScores.scores().tables[0].entries[0].tag == savedTag &&
+        loadLastScoreName(scoreSaveDirectory) == "Tank","Score and last name did not survive a fresh application instance");
+
     // Body loading happens before initial charges and again on geometry readiness.
     auto randomLevels = originalLevels;
     auto& randomRound = randomLevels.rounds[0];

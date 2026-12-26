@@ -6,6 +6,7 @@
 class HighScoresDialog : private Sexy::ButtonListener {
 public:
     HighScoresDialog(SDL_Renderer* renderer, Uint32 windowId, const ImageLoader& resources, const Properties& properties);
+    HighScoresDialog(SDL_Renderer* renderer, Uint32 windowId, const ImageLoader& resources, const Properties& properties, HighScores scores);
     void handleEvent(const SDL_Event& event, bool focused);
     void update() { host_.update(); }
     void draw();

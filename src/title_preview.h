@@ -6,6 +6,7 @@
 #include "confirmation_dialog.h"
 #include "credits_dialog.h"
 #include "high_scores_dialog.h"
+#include "score_name_dialog.h"
 #include <functional>
 
 // Title -> IntroScreen -> Stomped, using the original resources.
@@ -14,7 +15,7 @@ public:
     using ApplySettings = std::function<bool(const GameSettings&)>;
     using OpenUrl = std::function<bool(const std::string&)>;
     TitlePreview(SDL_Renderer* renderer, Uint32 windowId, const ImageLoader& resources,
-        const std::string& propertiesFile, GameSettings settings = {}, ApplySettings applySettings = {}, OpenUrl openUrl = {});
+        const std::string& propertiesFile, GameSettings settings = {}, ApplySettings applySettings = {}, OpenUrl openUrl = {}, std::filesystem::path scoresDirectory = {});
     TitlePreview(TitlePreview&&) = delete;
     TitlePreview& operator=(TitlePreview&&) = delete;
     void handleEvent(const SDL_Event& event, bool focused);
@@ -32,8 +33,11 @@ public:
     std::size_t stompedSet() const { return menu_->stompedSet(); }
     std::string stompedResource() const { return menu_->stompedResource(); }
     bool showingBoard() const { return bool(board_); }
-    bool paused() const { return newGamePending_ || newGame_ || optionsPending_ || options_ || exitPending_ || exit_ || (board_ && board_->paused()); }
+    bool paused() const { return scoreName_ || newGamePending_ || newGame_ || optionsPending_ || options_ || exitPending_ || exit_ || (board_ && board_->paused()); }
     bool showingOptions() const { return optionsPending_ || bool(options_); }
+    bool showingScoreName() const { return bool(scoreName_); }
+    const ScoreNameDialog* scoreName() const { return scoreName_.get(); }
+    const HighScores& scores() const { return scores_; }
     bool showingHighScores() const { return highScoresPending_ || bool(highScores_); }
     const HighScoresDialog* highScores() const { return highScores_.get(); }
     bool showingCredits() const { return creditsPending_ || bool(credits_); }
@@ -60,6 +64,12 @@ private:
     GameSettings settings_;
     ApplySettings applySettings_;
     OpenUrl openUrl_;
+    std::filesystem::path scoresDirectory_;
+    HighScores scores_;
+    std::string lastScoreName_;
+    std::unique_ptr<ScoreNameDialog> scoreName_;
+    unsigned gameOverTicks_ = 0;
+    bool scoreChecked_ = false;
     UiImage title_, greenbar_;
     SdlUiFont font_;
     Sexy::HyperlinkWidget play_;

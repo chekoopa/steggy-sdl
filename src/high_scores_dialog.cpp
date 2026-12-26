@@ -4,7 +4,9 @@
 #include <stdexcept>
 
 HighScoresDialog::HighScoresDialog(SDL_Renderer* renderer, Uint32 windowId, const ImageLoader& resources, const Properties& properties)
-    : renderer_(renderer), windowId_(windowId), properties_(properties), scores_(HighScores::load(resources)),
+    : HighScoresDialog(renderer,windowId,resources,properties,HighScores::load(resources)) {}
+HighScoresDialog::HighScoresDialog(SDL_Renderer* renderer, Uint32 windowId, const ImageLoader& resources, const Properties& properties, HighScores scores)
+    : renderer_(renderer), windowId_(windowId), properties_(properties), scores_(std::move(scores)),
       background_(renderer,resources.load("images/dialog")), button_(renderer,resources.load("images/dbutton")),
       headerFont_(renderer,BitmapFont::load(resources,"data/whitefont.txt")),
       bodyFont_(renderer,BitmapFont::load(resources,"data/whitefontsmall.txt")),
