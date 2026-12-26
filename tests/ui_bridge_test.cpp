@@ -1,6 +1,7 @@
 #include "ui_bridge.h"
 #include "title_preview.h"
 #include "platform_loop.h"
+#include "native_stomped_save.h"
 
 #include <chrono>
 #include <algorithm>
@@ -312,6 +313,77 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
         SDL_CreateSoftwareRenderer(surface.get()), SDL_DestroyRenderer);
     expect(bool(renderer), SDL_GetError());
     const ImageLoader resources(data);
+    // Optional, user-provided SAV fixtures never become part of the repository.
+    for (const auto* name : {"SLOT2.SAV","SLOT4.SAV"}) {
+        if (!std::filesystem::exists(data/name)) { continue; }
+        const auto bytes = resources.readBinary(name,32*1024*1024);
+        const auto native = NativeStompedSave::parse(bytes);
+        TestDirectory importedDirectory(parent);
+        const auto importedFile = importedDirectory.path/"imported.dsv";
+        TitlePreview imported(renderer.get(),7,resources,"properties/default.xml",{}, {}, {}, {},importedFile);
+        imported.loadNativeSave(name);
+        const auto* b = imported.board();
+        const auto importedResource = imported.stompedResource();
+        const auto importedDifficulty = imported.difficulty();
+        expect(imported.ready() && imported.showingBoard() && b && !b->enteringRound() && !b->pressure().lost(),
+            "Native save did not enter a ready, active board");
+        expect(b->grid().cells == native.grid.cells && b->grid().attachments.size() == native.grid.attachments.size() &&
+            b->grid().originY == native.grid.originY && b->grid().lastRow == native.grid.lastRow &&
+            b->grid().serializedTail == native.grid.serializedTail,"Import rebuilt the source grid instead of restoring the saved one");
+        expect(b->roundIndex() == native.roundIndex && b->score() == unsigned(native.game.integer(568)) &&
+            b->gameTime() == unsigned(native.game.integer(460)) && b->bestCombo() == native.game.integer(464) &&
+            b->loadedType() == native.loaded->type && b->loadedBonus() == native.loaded->bonus &&
+            b->feeder().held()->egg.type == native.held->type && b->pressure().remaining() == native.game.integer(920),
+            "Native score, timer, charge or pressure was reset");
+        expect((name[4] == '2' && b->roundIndex() == 11 && b->score() == 4130 && imported.difficulty() == 2 && b->roundNumber() == 3) ||
+            (name[4] == '4' && b->roundIndex() == 1 && b->score() == 620 && imported.difficulty() == 1 && b->roundNumber() == 2),
+            "Native fixtures disagree with independently inspected metadata");
+        const auto snapshot = captureStomped(*b,resources,imported.stompedResource(),imported.difficulty());
+        auto resumed = restoreStomped(renderer.get(),7,resources,snapshot);
+        expect(captureStomped(*resumed,resources,imported.stompedResource(),imported.difficulty()).state == snapshot.state,
+            "Imported state failed the portable snapshot round-trip");
+        imported.draw();
+        expect(SDL_SaveBMP(surface.get(),(parent/(std::string("imported-")+name+".bmp")).u8string().c_str()) == 0,SDL_GetError());
+        SDL_Event saveEvent{}; saveEvent.type = SDL_KEYDOWN; saveEvent.key.windowID = 7; saveEvent.key.keysym.sym = SDLK_F5;
+        imported.handleEvent(saveEvent,true); imported.update(); imported.draw();
+        expect(!imported.showingBoard() && imported.menuPage() == IntroPage::Main && readStomped(importedFile).state == snapshot.state,
+            "F5 after import did not save exactly or return to a drawable menu");
+        for (const auto point : {SDL_Point{400,270},SDL_Point{480,430}}) {
+            imported.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,point.x,point.y),true);
+            imported.handleEvent(pointer(SDL_MOUSEBUTTONUP,point.x,point.y),true); imported.update();
+        }
+        expect(imported.showingBoard() && imported.difficulty() == importedDifficulty && imported.stompedResource() == importedResource &&
+            captureStomped(*imported.board(),resources,importedResource,importedDifficulty).state == snapshot.state,
+            "Continue after native import lost the resource, difficulty or simulation");
+        auto running = restoreStomped(renderer.get(),7,resources,readStomped(importedFile));
+        for (unsigned tick = 0; tick < 200; ++tick) {
+            if (tick == 0 || tick == 70) {
+                const auto shot = pointer(SDL_MOUSEBUTTONDOWN,400,0);
+                running->handleEvent(shot,true); resumed->handleEvent(shot,true);
+            }
+            running->update(); resumed->update();
+            if (tick%25 == 0) {
+                expect(captureStomped(*running,resources,importedResource,importedDifficulty).state ==
+                    captureStomped(*resumed,resources,importedResource,importedDifficulty).state,
+                    "Imported game diverged after file reload and firing");
+            }
+        }
+        for (unsigned kind = 0; kind < 4; ++kind) {
+            auto damaged = bytes;
+            if (kind == 0) { damaged.resize(14442); }
+            else if (kind == 1) { damaged.pop_back(); }
+            else if (kind == 2) { damaged[0] = 'X'; }
+            else { damaged[14444] = 2; } // Invalid original boolean.
+            bool failed = false;
+            try { NativeStompedSave::parse(damaged); } catch (const std::exception&) { failed = true; }
+            expect(failed,"Malformed native save was accepted");
+        }
+        auto unsupported = native; unsupported.flights.push_back({});
+        bool failed = false;
+        try { auto rejected = importNativeStomped(renderer.get(),7,resources,unsupported); } catch (const std::exception&) { failed = true; }
+        expect(failed,"An unsupported native flight was silently dropped");
+        std::cout << name << ": native grid/score/queue import, portable reload and firing passed\n";
+    }
     unsigned settingsApplyCalls = 0;
     bool rejectSettings = false;
     std::vector<std::string> creditsUrls;

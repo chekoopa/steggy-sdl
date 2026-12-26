@@ -2,6 +2,15 @@
 #include "stomped_board_preview.h"
 #include <filesystem>
 
+struct NativeStompedSave;
+struct ImportedStompedGame {
+    std::string resource;
+    int difficulty;
+    std::unique_ptr<StompedBoardPreview> board;
+};
+ImportedStompedGame importNativeStomped(SDL_Renderer* renderer, Uint32 windowId,
+    const ImageLoader& resources, const NativeStompedSave& save);
+
 // Port format; deliberately distinct from the original SLOTn.SAV files.
 struct StompedSnapshot {
     std::string resource;

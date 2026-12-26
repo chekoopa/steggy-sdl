@@ -1,0 +1,40 @@
+#pragma once
+#include "stomped_levels.h"
+#include <map>
+#include <optional>
+
+// Original x86 member offsets label fields whose on-disk order differs from layout.
+// No pointer values are dereferenced and no raw C++ object images are loaded.
+struct NativeSaveFields {
+    std::map<unsigned,std::uint32_t> words;
+    std::map<unsigned,std::string> strings;
+    std::int32_t integer(unsigned offset) const;
+    float number(unsigned offset) const;
+    bool flag(unsigned offset) const { return integer(offset) != 0; }
+};
+struct NativeSavedEgg {
+    unsigned type = 0, bonus = 0;
+    float spark = 0, x = 0, y = 0;
+};
+struct NativeSavedObject {
+    unsigned kind = 0;
+    NativeSaveFields fields;
+};
+struct NativeStompedSave {
+    std::string mode, description;
+    Image thumbnail;
+    std::uint32_t selectionSeed = 0;
+    bool globalFlag = false; // Original global byte 0x5304A0, not grid state.
+    NativeSaveFields game, sling, feeder, caption;
+    StompedGrid grid;
+    std::vector<NativeSaveFields> marks, flights, effects;
+    std::vector<NativeSavedObject> scene, popups;
+    std::optional<NativeSaveFields> flash;
+    std::optional<NativeSavedEgg> loaded, replacing, held, thrown;
+    std::array<std::uint8_t,256> sequence{};
+    std::vector<std::uint8_t> embedded;
+    StompedLevels levels;
+    std::uint32_t nextRoundOffset = 0, restartOffset = 0;
+    std::size_t roundIndex = 0;
+    static NativeStompedSave parse(const std::vector<std::uint8_t>& bytes);
+};

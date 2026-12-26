@@ -1,4 +1,5 @@
 #include "title_preview.h"
+#include "native_stomped_save.h"
 
 #include <stdexcept>
 #include <iostream>
@@ -102,6 +103,18 @@ void TitlePreview::startBoard(bool replay)
     activeResource_ = resource; activeDifficulty_ = difficulty;
     menu_->suspendInput(); endScreen_.reset(); board_ = std::move(board);
     gameOverTicks_ = 0; scoreChecked_ = false;
+}
+
+void TitlePreview::loadNativeSave(const std::string& resource)
+{
+    auto imported = importNativeStomped(renderer_,windowId_,resources_,
+        NativeStompedSave::parse(resources_.readBinary(resource,32*1024*1024)));
+    while (!menu_->ready()) { menu_->loadNext(); } // F5/New Game must have a drawable destination.
+    activeResource_ = std::move(imported.resource); activeDifficulty_ = imported.difficulty;
+    board_ = std::move(imported.board); showingMenu_ = true;
+    menu_->suspendInput(); host_.setFocused(false); playRequested_ = false;
+    endScreen_.reset(); gameOverTicks_ = 0; scoreChecked_ = false;
+    status_ = "Game imported."; statusTicks_ = 200;
 }
 
 void TitlePreview::update()

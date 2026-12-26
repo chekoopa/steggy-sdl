@@ -23,6 +23,8 @@ public:
     void handleEvent(const SDL_Event& event, bool focused);
     void update();
     void draw();
+    // Load a user-provided original SLOTn.SAV resource before entering the loop.
+    void loadNativeSave(const std::string& resource);
     bool ready() const { return menu_->ready(); }
     bool showingMenu() const { return showingMenu_; }
     double progress() const { return menu_->progress(); }

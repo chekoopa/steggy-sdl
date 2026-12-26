@@ -1,4 +1,5 @@
 #include "stomped_snapshot.h"
+#include "native_stomped_save.h"
 #include <algorithm>
 #include <cstring>
 #include <cmath>
@@ -29,6 +30,7 @@ std::uint64_t stamp(const std::vector<std::uint8_t>& bytes)
 // Only explicit simulation fields are visited. SDL resources, pointers, callbacks,
 // captured input and modal pause state are never serialized.
 struct StompedSnapshotCodec {
+    static void importNative(StompedBoardPreview& board, const NativeStompedSave& save);
     template<class A> static void visit(A& a, EggCellPosition& t) {
         a(t.column,t.row);
         check(t.column >= -1 && t.column < 15 && t.row >= -1 && t.row < 100,"Cell coordinate");
@@ -266,6 +268,118 @@ struct ReadArchive {
         } else { StompedSnapshotCodec::visit(*this,value); }
     }
 };
+}
+
+void StompedSnapshotCodec::importNative(StompedBoardPreview& b, const NativeStompedSave& s)
+{
+    const auto& g = s.game;
+    const auto& sling = s.sling;
+    const auto& feeder = s.feeder;
+    // Refuse states whose native objects have not yet been mapped. Never silently
+    // turn a mid-shot save into a fresh round. Both supplied Stomped saves are idle.
+    check(s.flights.empty() && s.effects.empty() && s.scene.empty() && s.popups.empty() && !s.flash,
+        "Native flights, effects or scene objects are not supported yet");
+    check(!g.flag(304) && !g.flag(305) && !g.flag(306) && !g.flag(364) && g.flag(176) &&
+        !g.flag(912) && g.flag(913) && !g.flag(914) && !g.flag(1568) && !g.integer(1576),
+        "Native save must be in an active, settled round");
+    check(s.loaded && s.held && !s.replacing && !s.thrown && !sling.flag(2724) && !sling.integer(2732) &&
+        !feeder.flag(48) && !feeder.flag(57) && !feeder.flag(58),"Native charge handoff is not supported yet");
+    check(g.integer(112) == 250 && g.integer(116) == 352 && g.integer(108) == g.integer(104)/2 &&
+        sling.integer(2644) == 250+g.integer(344) && sling.integer(2648) == 432,"Native coordinate system");
+    const auto nonnegative = [&](unsigned offset) -> unsigned {
+        const auto value = g.integer(offset); check(value >= 0,"Native negative counter"); return unsigned(value);
+    };
+    const auto first = b.levels_.startingRound(g.integer(120));
+    check(s.roundIndex >= first && s.roundIndex < b.levels_.rounds.size(),"Native round index");
+    const auto number = nonnegative(1464);
+    const auto relative = s.roundIndex-first;
+    check(number > relative && (number-1-relative) % (b.levels_.rounds.size()-first) == 0,"Native round cycle");
+    b.progress_.first_ = first; b.progress_.index_ = s.roundIndex;
+    b.progress_.roundNumber_ = number; b.progress_.cycles_ = (number-1-relative)/(b.levels_.rounds.size()-first);
+    b.progress_.fired_ = g.flag(1460);
+    b.progress_.clearing_ = false; b.progress_.fade_ = nonnegative(1572); b.progress_.settlementTicks_ = 0;
+    const auto& round = b.round();
+    check(g.integer(916) == b.roundInterval() && s.sequence == round.eggSequence &&
+        s.restartOffset == b.levels_.rounds[first].fileOffset && g.strings.at(1497) == round.title,
+        "Native round metadata differs from EGG");
+    b.grid_ = s.grid; // The saved grid, including removed cells, flags and attachments.
+    b.validateRound(StompedRound{0,g.integer(104),g.integer(344),g.integer(916),round.parameter,"",{}, {},b.grid_});
+    check(b.grid_.eggTypeLimit() >= 1 && b.grid_.eggTypeLimit() <= 20 && s.loaded->type < 20 && s.held->type < 20,
+        "Native egg type range");
+    b.random_ = EggRandom(s.selectionSeed,s.selectionSeed);
+    b.eggShake_ = EggShake(s.selectionSeed);
+    // Native SAV stores attachment coordinates, not their animation state, and
+    // 0x416150 reconstructs it. The app MT stream itself is not present in SAV.
+    b.gridDynamites_.load(b.grid_.attachments,[&] { return b.random_.nextVisual(); });
+    b.hatchMarks_.loaded(b.grid_); b.hatchMarks_.objects_.clear();
+    for (const auto& f : s.marks) {
+        b.hatchMarks_.objects_.push_back({{f.integer(4),f.integer(8)},f.integer(12)});
+    }
+    const auto tail = [&](unsigned offset) -> std::int32_t {
+        std::uint32_t raw = 0;
+        for (unsigned i = 0; i < 4; ++i) { raw |= std::uint32_t(b.grid_.serializedTail[offset+i])<<(8*i); }
+        return std::int32_t(raw <= 0x7fffffffu ? std::int64_t(raw) : std::int64_t(raw)-0x100000000ll);
+    };
+    b.progress_.cachedBottom_ = tail(0);
+    b.pressure_.reset(g.integer(916),b.grid_);
+    b.pressure_.remaining_ = g.integer(920); b.pressure_.meter_ = g.integer(1448); b.pressure_.meterTarget_ = g.integer(1452);
+    b.pressure_.targetY_ = g.number(892); b.pressure_.descending_ = g.flag(896); b.pressure_.cachedBottom_ = tail(0);
+    check(b.pressure_.remaining_ > 0 && b.pressure_.remaining_ <= b.pressure_.interval_ &&
+        b.pressure_.meter_ >= 0 && b.pressure_.meter_ <= 138 && b.pressure_.meterTarget_ >= 0 && b.pressure_.meterTarget_ <= 138,
+        "Native pressure counters");
+    b.mamaWarning_.ticks_ = nonnegative(1444);
+    b.arrival_.width_ = g.integer(104); b.arrival_.offset_ = g.integer(344);
+    b.arrival_.targetWidth_ = g.integer(900); b.arrival_.targetOffset_ = g.integer(904);
+    b.arrival_.settle_ = g.integer(908); b.arrival_.titleAlpha_ = nonnegative(1548); b.arrival_.hold_ = nonnegative(1552);
+    b.arrival_.titleDelay_ = 500; // 0x40F6B0 explicitly resets the unsaved title clock.
+    b.arrival_.clearedAlpha_ = nonnegative(1572); b.arrival_.active_ = false; b.arrival_.reloaded_ = true;
+    b.queue_.reset(round); b.queue_.types_ = s.sequence;
+    b.queue_.position_ = nonnegative(1436); b.queue_.lastScripted_ = nonnegative(1440);
+    b.queue_.excluded_ = g.integer(348); b.queue_.previous_ = g.integer(352);
+    // +1180 (bonus script) is omitted by native serialization. Recover it only
+    // from the exact embedded EGG; no random selection is consumed here.
+    b.queue_.bonuses_ = round.extraSequence;
+    b.scoring_.total_ = nonnegative(568); b.scoring_.comboIndex_ = g.integer(332);
+    b.scoring_.bestCombo_ = g.integer(464); b.scoring_.awards_.clear();
+    b.scoring_.clearing_ = b.scoring_.bonusGiven_ = false;
+    b.scoreTag_ = g.words.at(576); b.gameTime_ = nonnegative(460); b.babiesHatched_ = nonnegative(468);
+    b.angle_ = sling.integer(20); b.mouseX_ = sling.integer(2636); b.mouseY_ = sling.integer(2640);
+    b.loaded_ = EggFlight::launch(250+b.horizontalOffset(),b.angle_,s.loaded->type,s.loaded->bonus);
+    b.loaded_->placeLoaded(s.loaded->x,s.loaded->y); b.loadedSpark_ = s.loaded->spark;
+    b.pendingSwap_.reset(); b.chargeSwap_ = ChargeSwap{};
+    b.launcher_.angle_ = b.angle_; b.launcher_.handX_ = sling.integer(32); b.launcher_.handY_ = sling.integer(36);
+    b.launcher_.vertical_ = 0; b.launcher_.recoilX_ = sling.number(40); b.launcher_.recoilY_ = sling.number(44);
+    b.launcher_.following_ = false;
+    b.aimGuide_.extension_ = sling.integer(2656); b.aimGuide_.terminalOffset_ = sling.integer(2664);
+    b.aimGuide_.red_ = unsigned(sling.integer(2668)); b.aimGuide_.cyan_ = unsigned(sling.integer(2672));
+    b.feeder_.held_ = CarriedEgg{{s.held->type,s.held->bonus},s.held->x,s.held->y,s.held->spark};
+    b.feeder_.thrown_.reset(); b.feeder_.hidden_ = feeder.number(16); b.feeder_.bob_ = feeder.number(12);
+    b.feeder_.phase_ = unsigned(feeder.integer(20)); b.feeder_.throwVy_ = feeder.number(28);
+    b.feeder_.blocked_ = b.feeder_.invalid_ = false;
+    b.feeder_.alertTicks_ = feeder.integer(52); b.feeder_.alertVisible_ = feeder.flag(56);
+    check(b.feeder_.phase_ < 360,"Native feeder phase");
+    b.bonuses_ = TimedBonuses{}; b.bonuses_.angle_ = nonnegative(296); b.bonuses_.nextOffset_ = nonnegative(292);
+    check(!g.integer(300),"Native bonus mask without active effects");
+    b.flights_.clear(); b.nextFlightId_ = 1; b.bandFlight_.reset(); b.resolution_ = {};
+    b.falling_.clear(); b.fallingDynamites_.clear(); b.explosions_.clear(); b.shells_.clear();
+    b.debris_ = {}; b.popups_.clear(); b.nextSceneOrder_ = 1;
+    b.tank_ = Tank{}; b.paused_ = b.transitionFailed_ = false;
+    finish(b);
+}
+
+ImportedStompedGame importNativeStomped(SDL_Renderer* renderer, Uint32 windowId,
+    const ImageLoader& resources, const NativeStompedSave& save)
+{
+    std::string resource;
+    for (const auto& name : resources.namesWithExtension(".egg")) {
+        if (resources.readBinary(name,32*1024*1024) == save.embedded) { resource = name; break; }
+    }
+    check(!resource.empty(),"Native save requires its matching EGG resource");
+    const int difficulty = save.game.integer(120);
+    auto board = std::make_unique<StompedBoardPreview>(renderer,windowId,resources,StompedLevels::load(resources,resource),difficulty,0);
+    StompedSnapshotCodec::importNative(*board,save);
+    WriteArchive validation; validation.one(*board);
+    return {resource,difficulty,std::move(board)};
 }
 
 StompedSnapshot captureStomped(const StompedBoardPreview& board, const ImageLoader& resources, const std::string& resource, int difficulty)

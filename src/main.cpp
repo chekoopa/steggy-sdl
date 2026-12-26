@@ -35,6 +35,7 @@ struct Options {
     std::optional<std::string> text;
     std::string stringId;
     std::string propertiesFile = "properties/default.xml";
+    std::string nativeSave;
     int wrapWidth = 600;
 };
 
@@ -53,10 +54,13 @@ Options parseOptions(int argc, char** argv)
             options.titlePreview = true;
         } else if ((argument == "--data-dir" || argument == "--image" || argument == "--font" ||
                     argument == "--text" || argument == "--string-id" || argument == "--properties" ||
-                    argument == "--wrap-width") && index + 1 < argc) {
+                    argument == "--wrap-width" || argument == "--native-save") && index + 1 < argc) {
             const std::string value(argv[++index]);
             if (argument == "--data-dir") {
                 options.dataDirectory = std::filesystem::u8path(value);
+            } else if (argument == "--native-save") {
+                options.nativeSave = value;
+                options.titlePreview = true;
             } else if (argument == "--image") {
                 options.imageName = value;
             } else if (argument == "--font") {
@@ -76,7 +80,7 @@ Options parseOptions(int argc, char** argv)
         } else {
             throw std::invalid_argument("Usage: dynomite-sdl [--smoke-test] [--data-dir PATH] "
                 "[--image RESOURCE] [--font DESCRIPTOR] [--text TEXT | --string-id ID] "
-                "[--properties XML] [--wrap-width PIXELS] [--verify-images] [--verify-fonts] [--title-preview]");
+                "[--properties XML] [--wrap-width PIXELS] [--verify-images] [--verify-fonts] [--title-preview] [--native-save RESOURCE]");
         }
     }
     if (options.text && !options.stringId.empty()) {
@@ -220,6 +224,7 @@ int runPlatform(const Options& options)
                 return true;
             },[](const std::string& url) { return SDL_OpenURL(url.c_str()) == 0; },settingsPath.parent_path()/"dynomite-sdl-scores",settingsPath.parent_path()/"dynomite-sdl-save"/"stomped.dsv");
         SDL_ShowCursor(settings.customCursors ? SDL_DISABLE : SDL_ENABLE);
+        if (!options.nativeSave.empty()) { titlePreview->loadNativeSave(options.nativeSave); }
         std::cout << "Title -> IntroScreen preview (loading, modes, difficulty, Fossil rules)\n";
     }
     SDL_Rect destination{};
@@ -364,11 +369,11 @@ int runPlatform(const Options& options)
         if (smokeTest) {
             ++smokeFrames;
             if (titlePreview && titlePreview->showingMenu()) { ++smokeMenuFrames; }
-            if (titlePreview && titlePreview->ready() && !smokePlaySent && smokeFrames >= 3) {
+            if (titlePreview && options.nativeSave.empty() && titlePreview->ready() && !smokePlaySent && smokeFrames >= 3) {
                 if (!queueClick(320, 450)) { return reportSdlError("SDL_PushEvent"); }
                 smokePlaySent = true;
             }
-            if (titlePreview && titlePreview->showingMenu()) {
+            if (titlePreview && options.nativeSave.empty() && titlePreview->showingMenu()) {
                 const auto page = titlePreview->menuPage();
                 if (smokeRouteStep == 0 && smokeMenuFrames >= 3) {
                     if (!queueClick(480, 430)) { return reportSdlError("SDL_PushEvent"); }
@@ -398,7 +403,7 @@ int runPlatform(const Options& options)
                     smokeRouteStep = 8;
                 }
             }
-            if (!titlePreview && smokeFrames == 3) {
+            if ((!titlePreview && smokeFrames == 3) || (!options.nativeSave.empty() && smokeFrames == 30)) {
                 SDL_Event quitEvent{};
                 quitEvent.type = SDL_QUIT;
                 if (SDL_PushEvent(&quitEvent) != 1) {
@@ -411,14 +416,16 @@ int runPlatform(const Options& options)
 
     if (smokeTest) {
         if ((!titlePreview && smokeFrames != 3) || updateCount == 0 ||
-            (titlePreview && (!smokePlaySent || !titlePreview->showingMenu() || smokeRouteStep != 8 || !titlePreview->quitRequested())) ||
+            (titlePreview && options.nativeSave.empty() && (!smokePlaySent || !titlePreview->showingMenu() || smokeRouteStep != 8 || !titlePreview->quitRequested())) ||
+            (!options.nativeSave.empty() && (smokeFrames != 30 || !titlePreview->showingBoard())) ||
             SDL_GetPerformanceFrequency() == 0 ||
             SDL_GetPerformanceCounter() <= startCounter) {
             std::cerr << "Platform smoke test failed\n";
             return 1;
         }
         std::cout << "Platform smoke test passed (" << smokeFrames << " frames, " << updateCount
-                  << " fixed updates, timer, " << (titlePreview ? "Play -> modes -> difficulty -> Back -> Exit No -> Exit Yes" : "quit event") << ")\n";
+                  << " fixed updates, timer, " << (!options.nativeSave.empty() ? "native save -> board -> quit event" :
+                      titlePreview ? "Play -> modes -> difficulty -> Back -> Exit No -> Exit Yes" : "quit event") << ")\n";
     }
     return 0;
 }
