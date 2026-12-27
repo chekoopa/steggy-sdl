@@ -4,6 +4,7 @@
 #include "scene_effect_order.h"
 #include <functional>
 #include <string>
+#include <optional>
 
 // 0x403E20/0x403E50/0x403E90: fixed-position BoomSheet animation, one update per 10 ms.
 struct EggExplosion : SceneEffectOrder {
@@ -57,6 +58,7 @@ struct ScorePopup {
     float x, y, speed = 0.3f;
     int blink = 25, remaining = 150;
     bool yellow = false;
+    std::optional<std::uint64_t> sceneOrder; // Native game+208; otherwise game+232, drawn last.
 };
 
 class EggDebris {

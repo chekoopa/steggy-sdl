@@ -391,6 +391,7 @@ void StompedBoardPreview::updateFlights()
             }
             for (const auto& egg : resolution_.detached) {
                 falling_.emplace_back(egg,grid_,boardWidth());
+                falling_.back().sceneOrder = nextSceneOrder_++;
                 removeDynamite(egg.position,false);
             }
             pressure_.completedShot(grid_);
@@ -603,7 +604,7 @@ void StompedBoardPreview::draw()
             drawSprite(graphics,egg.type(),egg.bonus(),egg.x(),egg.y(),spark);
         };
         for (const auto& egg : falling_) {
-            if (egg.type() >= 1 && egg.type() <= 19) {
+            if (!egg.sceneOrder && egg.type() >= 1 && egg.type() <= 19) {
                 field.DrawImage(eggs_.texture(), {int(egg.type()-1)*35,0,35,39},int(egg.x())-17,int(egg.y())-19);
                 drawBonus(egg.bonus(),int(egg.x()),int(egg.y()));
             }
@@ -725,10 +726,7 @@ void StompedBoardPreview::draw()
         // 0x406D60 follows 0x40FFC0 and paints the generic particle lists.
         drawSceneEffects(field);
         for (const auto& popup : popups_) {
-            const auto layout = popupFont_.layout(popup.text);
-            popupText_.draw(layout,int(double(popup.x)+3.0)+150,int(double(popup.y)+3.0),{0,0,0,255});
-            const SDL_Color color = popup.yellow ? SDL_Color{255,255,0,255} : SDL_Color{150,150,255,255};
-            popupText_.draw(layout,int(popup.x)+150,int(popup.y),color);
+            if (!popup.sceneOrder) { drawScorePopup(popup); }
         }
         if (paused()) {
             // 0x406D60: AnnounceFont, top 400, yellow, black shadow (+4,+4).
@@ -742,10 +740,17 @@ void StompedBoardPreview::draw()
     host_.draw(renderer_);
 }
 
+void StompedBoardPreview::drawScorePopup(const ScorePopup& popup)
+{
+    const auto layout = popupFont_.layout(popup.text);
+    popupText_.draw(layout,int(double(popup.x)+3.0)+150,int(double(popup.y)+3.0),{0,0,0,255});
+    const SDL_Color color = popup.yellow ? SDL_Color{255,255,0,255} : SDL_Color{150,150,255,255};
+    popupText_.draw(layout,int(popup.x)+150,int(popup.y),color);
+}
 void StompedBoardPreview::drawSceneEffects(SdlUiGraphics& field)
 {
     using Particle = std::variant<const EggExplosion*, const EggWowStar*, const EggYolk*, const EggHatchling*,
-        const EggWhiteDrop*, const EggShellFragment*, const FallingDynamite*, const TimedBonusCollection*>;
+        const EggWhiteDrop*, const EggShellFragment*, const FallingDynamite*, const TimedBonusCollection*, const FallingEgg*, const ScorePopup*>;
     std::vector<std::pair<std::uint64_t,Particle>> ordered;
     ordered.reserve(explosions_.size()+debris_.stars.size()+debris_.yolks.size()+debris_.hatchlings.size()+
         debris_.whites.size()+shells_.size()+fallingDynamites_.size()+bonuses_.collections().size());
@@ -754,6 +759,8 @@ void StompedBoardPreview::drawSceneEffects(SdlUiGraphics& field)
     };
     append(explosions_); append(debris_.stars); append(debris_.yolks); append(debris_.hatchlings);
     append(debris_.whites); append(shells_); append(fallingDynamites_); append(bonuses_.collections());
+    for (const auto& egg : falling_) { if (egg.sceneOrder) { ordered.emplace_back(*egg.sceneOrder,&egg); } }
+    for (const auto& popup : popups_) { if (popup.sceneOrder) { ordered.emplace_back(*popup.sceneOrder,&popup); } }
     std::sort(ordered.begin(),ordered.end(),[](const auto& a, const auto& b) { return a.first < b.first; });
     for (const auto& entry : ordered) {
         std::visit([&](const auto* p) {
@@ -779,7 +786,15 @@ void StompedBoardPreview::drawSceneEffects(SdlUiGraphics& field)
                 field.DrawImage(shellAtlases_[p->quadrant].texture(),{int(p->type-1)*35,0,35,39},int(p->x)-17,int(p->y)-19);
             } else if constexpr (std::is_same_v<T,FallingDynamite>) {
                 field.DrawImage(dynamiteSheet_.texture(),{int(p->frame)*48,0,48,48},int(p->x)-24,int(p->y)-24);
-            } else {
+            } else if constexpr (std::is_same_v<T,FallingEgg>) {
+                if (p->type() >= 1 && p->type() <= 19) {
+                    field.DrawImage(eggs_.texture(),{int(p->type()-1)*35,0,35,39},int(p->x())-17,int(p->y())-19);
+                    if (p->bonus() >= 1 && p->bonus() <= 10) {
+                        field.DrawImage(bonusEggs_.texture(),{int(p->bonus()-1)*26,0,26,29},int(p->x())-13,int(p->y())-14);
+                    }
+                }
+            } else if constexpr (std::is_same_v<T,ScorePopup>) { drawScorePopup(*p); }
+            else {
                 field.DrawImage(bonusViews_.texture(),{int(p->type-1)*33,0,33,34},int(p->x)-16,int(p->y)-17);
             }
         },entry.second);

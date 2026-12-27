@@ -22,10 +22,26 @@ struct Writer {
         flag(bool(egg)); if (!egg) { return; }
         word(egg->type); word(egg->bonus); real(egg->spark); real(egg->x); real(egg->y);
     }
+    void object(const NativeSavedObject& object) {
+        word(object.kind); const auto& f = object.fields; block(f,4,8);
+        switch (object.kind) {
+        case 0: break;
+        case 1: words(f,{28,32,20,24}); break;
+        case 2: words(f,{28,32}); flags(f,{20}); words(f,{24}); break;
+        case 3: block(f,20,8); break;
+        case 4: words(f,{20,24}); flags(f,{28}); break;
+        case 5: words(f,{20,24,36}); block(f,28,8); break;
+        case 6: words(f,{20}); text(f.strings.at(16)); flags(f,{24}); words(f,{28,32,36}); break;
+        case 7: words(f,{20,28,32,24}); break;
+        case 8: block(f,16,8); block(f,24,8); words(f,{32,40}); break;
+        case 9: words(f,{20}); block(f,24,8); break;
+        default: throw std::runtime_error("Unsupported fixture object");
+        }
+    }
 };
 inline std::vector<std::uint8_t> encode(const NativeStompedSave& s)
 {
-    if (s.flash || !s.scene.empty() || !s.popups.empty() || !s.effects.empty()) { throw std::runtime_error("Unsupported fixture scene"); }
+    if (s.flash) { throw std::runtime_error("Unsupported fixture flash"); }
     Writer w; w.fixed(s.mode); w.fixed(s.description); for (auto pixel : s.thumbnail.pixels) { w.word(pixel); }
     w.word(s.selectionSeed); w.flag(s.globalFlag); const auto& g = s.game;
     w.words(g,{576,568,120,124,100,104,108,112,116}); w.flags(g,{176,177});
@@ -45,7 +61,10 @@ inline std::vector<std::uint8_t> encode(const NativeStompedSave& s)
     for (const auto& f : s.flights) {
         w.flag(true); w.words(f,{4,8,12}); w.block(f,24,8); w.block(f,36,8); w.block(f,48,8); w.flags(f,{32,44});
     }
-    w.flag(false); w.flag(false); w.flag(false); w.flag(false); // End flights, effects, scene, popups.
+    w.flag(false);
+    for (const auto& f : s.effects) { w.flag(true); w.words(f,{8,12,16,20,24,28}); w.flags(f,{32}); w.words(f,{36,40}); } w.flag(false);
+    for (const auto& o : s.scene) { w.flag(true); w.object(o); } w.flag(false);
+    for (const auto& o : s.popups) { w.flag(true); w.object(o); } w.flag(false);
     w.words(g,{888,892}); w.flags(g,{896}); w.words(g,{900,904,908}); w.flags(g,{912,913,914}); w.words(g,{916,920});
     w.raw(s.sequence); w.words(g,{1436,1440,1444,1448,1452,1456,1460,1464,1468,1472});
     w.text(g.strings.at(1476)); w.text(g.strings.at(1497)); w.words(g,{1548,1552}); w.flags(g,{1568}); w.words(g,{1572,1576});
@@ -55,5 +74,28 @@ inline std::vector<std::uint8_t> encode(const NativeStompedSave& s)
 inline NativeSaveFields flight(unsigned type, unsigned bonus, float x, float y, float vx, float vy, bool foreground = true) {
     NativeSaveFields f; f.words = {{4,type},{8,bonus},{32,foreground},{44,0},{48,12345},{52,0xfffffc25u}};
     number(f,12,type ? 0.f : 1.7f); number(f,24,x); number(f,28,y); number(f,36,vx); number(f,40,vy); return f;
+}
+inline NativeSaveFields effect(unsigned type, unsigned remaining = 0xffffffffu, unsigned offset = 40) {
+    constexpr unsigned durations[] = {0,6000,3000,3000,3000,400,33,33,150,300,450};
+    if (remaining == 0xffffffffu) { remaining = durations[type]; }
+    NativeSaveFields f; f.words = {{8,offset},{12,180},{16,type},{20,remaining},{24,type >= 8 ? 20u : 500u},{32,1},{36,4},{40,1u<<(type-1)}};
+    number(f,28,12.f); return f;
+}
+inline NativeSavedObject scene(unsigned kind, float x = 250, float y = 200) {
+    NativeSavedObject o; o.kind = kind; auto& f = o.fields; number(f,4,x); number(f,8,y);
+    switch (kind) {
+    case 0: break;
+    case 1: f.words[20] = 1; f.words[24] = 2; number(f,28,3); number(f,32,1.3f); break;
+    case 2: f.words[20] = 1; f.words[24] = 1; number(f,28,3); number(f,32,1.3f); break;
+    case 3: number(f,20,-1.25f); number(f,24,2.25f); break;
+    case 4: number(f,20,4.2f); number(f,24,.25f); f.words[28] = 0; break;
+    case 5: f.words[20] = 2; f.words[24] = 0; number(f,28,-1.5f); number(f,32,3.5f); number(f,36,1.4f); break;
+    case 6: f.strings[16] = "+40x2"; f.words[20] = 5; f.words[24] = 1; f.words[28] = 3; f.words[32] = 125; number(f,36,.3f); break;
+    case 7: f.words[20] = 2; f.words[24] = 4; number(f,28,3); number(f,32,1.3f); break;
+    case 8: number(f,16,403); number(f,20,190); number(f,24,2.25f); number(f,28,-1.5f); f.words[32] = 8; f.words[40] = 1; break;
+    case 9: f.words[20] = 3; number(f,24,-.75f); number(f,28,1.25f); break;
+    default: throw std::runtime_error("Unsupported fixture object");
+    }
+    return o;
 }
 }

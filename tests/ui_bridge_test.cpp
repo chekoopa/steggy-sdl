@@ -419,6 +419,129 @@ void testNativeActive(SDL_Renderer* renderer, const ImageLoader& resources, cons
     }
 }
 
+void testNativeScene(SDL_Renderer* renderer, const ImageLoader& resources, const NativeStompedSave& source,
+    const std::filesystem::path& parent)
+{
+    using namespace native_fixture;
+    const auto baseScore = unsigned(source.game.integer(568));
+    const int difficulty = source.game.integer(120);
+    const auto pointBase = [&](unsigned type) -> unsigned {
+        return difficulty == 1 ? (type == 8 ? 20u : type == 9 ? 50u : 70u) :
+            difficulty == 2 ? (type == 8 ? 50u : type == 9 ? 100u : 150u) : (type == 8 ? 100u : type == 9 ? 200u : 300u);
+    };
+    for (unsigned type = 1; type <= 10; ++type) {
+        auto s = source; const unsigned ticks = type <= 4 ? 550 : type == 5 ? 120 : type <= 7 ? 20 : 3;
+        s.effects = {effect(type,ticks,80)}; s.game.words[300] = type <= 7 ? 1u<<(type-1) : 0;
+        auto game = importNativeStomped(renderer,7,resources,NativeStompedSave::parse(encode(s)));
+        auto& b = *game.board;
+        expect(b.bonuses().effects().size() == 1 && b.bonuses().effects()[0].offset == 80 && b.bonuses().effects()[0].radius == 12 &&
+            b.bonuses().effects()[0].remaining == int(ticks) && b.bonuses().mask() == s.game.words.at(300),"Active native bonus was reset on import");
+        b.update();
+        if (type <= 7) {
+            expect(b.bonuses().active(type) && b.bonuses().effects()[0].remaining == int(ticks)-1 && b.bonuses().effects()[0].radius == 13,
+                "Native timed bonus did not resume its clock and orbit");
+        } else {
+            expect(b.bonuses().effects().empty() && b.score() == baseScore+pointBase(type) && b.debris().stars.size() == 40,
+                "Native point effect did not award once with its saved type");
+            b.update(); expect(b.score() == baseScore+pointBase(type),"Native point effect awarded twice");
+        }
+    }
+    for (bool multiplierFirst : {true,false}) {
+        auto s = source; s.effects = multiplierFirst ? std::vector<NativeSaveFields>{effect(2),effect(8)} :
+            std::vector<NativeSaveFields>{effect(8),effect(2)}; s.game.words[300] = 2;
+        auto game = importNativeStomped(renderer,7,resources,NativeStompedSave::parse(encode(s))); game.board->update();
+        expect(game.board->score() == baseScore+pointBase(8)*(multiplierFirst ? 2 : 1),"Native active-list order changed point multiplication");
+    }
+    auto expiring = source; expiring.effects = {effect(1,0)}; expiring.game.words[300] = 1;
+    auto expired = importNativeStomped(renderer,7,resources,NativeStompedSave::parse(encode(expiring)));
+    expired.board->update(); expect(expired.board->bonuses().effects().empty() && expired.board->bonuses().mask() == 0,"Zero-time native effect did not expire on the next tick");
+    auto travel = source; travel.scene = {scene(8)}; travel.scene[0].fields.words[40] = 2;
+    auto moving = importNativeStomped(renderer,7,resources,NativeStompedSave::parse(encode(travel)));
+    moving.board->update();
+    expect(moving.board->bonuses().collections().size() == 1 && moving.board->bonuses().collections()[0].ticks == 1 &&
+        moving.board->bonuses().collections()[0].x == 252.25f && moving.board->bonuses().collections()[0].y == 198.5f,
+        "Native collection used its stored destination as velocity or reset its countdown");
+    moving.board->update(); expect(moving.board->score() == baseScore && moving.board->bonuses().collections().empty(),"Native moving icon awarded before activation");
+    moving.board->update(); expect(moving.board->score() == baseScore+pointBase(8),"Native moving icon lost its bonus type");
+
+    auto s = source; s.effects = {effect(1,2),effect(2),effect(3,5),effect(5,3)}; s.game.words[300] = 23;
+    for (unsigned kind = 1; kind <= 9; ++kind) { s.scene.push_back(scene(kind,200.f+float(kind%3)*50,150.f+float(kind/3)*40)); }
+    auto dynamite = scene(2,300,250); dynamite.fields.words[20] = 0; dynamite.fields.words[24] = 2; s.scene.push_back(dynamite);
+    s.popups.push_back(scene(6,250,300));
+    auto imported = importNativeStomped(renderer,7,resources,NativeStompedSave::parse(encode(s)));
+    auto& board = *imported.board;
+    expect(board.fallingEggs() == 1 && board.fallingDynamites() == 1 && board.explosions() == 1 && board.shellFragments() == 1 &&
+        board.debris().whites.size() == 1 && board.debris().yolks.size() == 1 && board.debris().stars.size() == 1 &&
+        board.debris().hatchlings.size() == 1 && board.bonuses().collections().size() == 1 && board.scorePopups().size() == 2,
+        "A native scene subtype disappeared on import");
+    expect(board.scorePopups()[0].sceneOrder && !board.scorePopups()[1].sceneOrder && board.scorePopups()[0].blink == 3 &&
+        board.scorePopups()[0].remaining == 125 && board.scorePopups()[0].x == s.scene[5].fields.number(4),"Native popup position, list or timer was reset");
+    TestDirectory directory(parent);
+    const auto snapshot = captureStomped(board,resources,imported.resource,difficulty);
+    saveStomped(directory.path/"scene.dsv",snapshot);
+    auto resumed = restoreStomped(renderer,7,resources,readStomped(directory.path/"scene.dsv"));
+    for (unsigned version : {1u,2u}) {
+        bool failed = false;
+        try { captureStomped(board,resources,imported.resource,difficulty,version); } catch (const std::exception&) { failed = true; }
+        expect(failed,"Legacy export dropped native scene ordering");
+    }
+    std::vector<std::uint32_t> pixels(640*480), otherPixels(640*480);
+    for (unsigned tick = 0; tick <= 100; ++tick) {
+        if (tick%10 == 0) {
+            board.draw(); expect(SDL_RenderReadPixels(renderer,nullptr,SDL_PIXELFORMAT_ARGB8888,pixels.data(),640*4) == 0,SDL_GetError());
+            resumed->draw(); expect(SDL_RenderReadPixels(renderer,nullptr,SDL_PIXELFORMAT_ARGB8888,otherPixels.data(),640*4) == 0,SDL_GetError());
+            expect(pixels == otherPixels && captureStomped(board,resources,imported.resource,difficulty).state ==
+                captureStomped(*resumed,resources,imported.resource,difficulty).state,"Native mixed scene diverged after portable reload");
+            if (tick == 0) {
+                std::unique_ptr<SDL_Surface,decltype(&SDL_FreeSurface)> image(
+                    SDL_CreateRGBSurfaceWithFormatFrom(pixels.data(),640,480,32,640*4,SDL_PIXELFORMAT_ARGB8888),SDL_FreeSurface);
+                expect(bool(image),SDL_GetError());
+                expect(SDL_SaveBMP(image.get(),(parent/("native-scene-import-"+std::to_string(difficulty)+".bmp")).u8string().c_str()) == 0,SDL_GetError());
+            }
+        }
+        if (tick == 100) { break; }
+        board.update(); resumed->update();
+        if (tick == 0) {
+            expect(board.bonuses().collections().empty() && board.bonuses().effects().back().type == 8 && board.score() == baseScore,
+                "Native icon did not expire on its saved tick or awarded too early");
+            expect(board.debris().whites[0].x == s.scene[2].fields.number(4)-1.25f &&
+                board.debris().hatchlings[0].hold == 3 && board.scorePopups()[0].remaining == 124 &&
+                board.scorePopups()[0].blink == 2 && board.fallingDynamiteEffects()[0].frame == 2,"Native particle/popup update started from defaults");
+        }
+        if (tick == 1) { expect(board.score() == baseScore+pointBase(8)*6,"Native collection did not award after the next active-effect update"); }
+    }
+    // Both sprites occupy the same pixels; reversing their native insertion order must change the frame.
+    auto pair = source; pair.scene = {scene(1,250,420),scene(5,250,420)};
+    auto first = importNativeStomped(renderer,7,resources,NativeStompedSave::parse(encode(pair)));
+    std::reverse(pair.scene.begin(),pair.scene.end());
+    auto second = importNativeStomped(renderer,7,resources,NativeStompedSave::parse(encode(pair)));
+    first.board->draw(); expect(SDL_RenderReadPixels(renderer,nullptr,SDL_PIXELFORMAT_ARGB8888,pixels.data(),640*4) == 0,SDL_GetError());
+    second.board->draw(); expect(SDL_RenderReadPixels(renderer,nullptr,SDL_PIXELFORMAT_ARGB8888,otherPixels.data(),640*4) == 0,SDL_GetError());
+    expect(pixels != otherPixels,"Native falling egg stayed in its old layer instead of preserving scene order");
+
+    auto late = source; late.popups = {scene(6)};
+    auto legacyGame = importNativeStomped(renderer,7,resources,NativeStompedSave::parse(encode(late)));
+    for (unsigned version : {1u,2u}) {
+        const auto old = captureStomped(*legacyGame.board,resources,legacyGame.resource,difficulty,version);
+        auto oldBoard = restoreStomped(renderer,7,resources,old);
+        expect(captureStomped(*oldBoard,resources,legacyGame.resource,difficulty).state ==
+            captureStomped(*legacyGame.board,resources,legacyGame.resource,difficulty).state,"Legacy late-popup layout did not migrate");
+    }
+    for (unsigned kind = 0; kind < 6; ++kind) {
+        auto bad = source;
+        if (kind == 0) { bad.scene = {scene(0)}; }
+        else if (kind == 1) { bad.scene = {scene(2)}; bad.scene[0].fields.words[24] = 3; }
+        else if (kind == 2) { bad.effects = {effect(2)}; bad.effects[0].words[40] = 4; }
+        else if (kind == 3) { bad.effects = {effect(1)}; number(bad.effects[0],28,1.5f); }
+        else if (kind == 4) { bad.scene = {scene(8)}; bad.scene[0].fields.words[40] = 0; }
+        else { bad.popups = {scene(3)}; }
+        bool failed = false;
+        try { auto rejected = importNativeStomped(renderer,7,resources,NativeStompedSave::parse(encode(bad))); }
+        catch (const std::exception&) { failed = true; }
+        expect(failed,"An unsupported native effect/frame/list state entered the simulation");
+    }
+}
+
 void originalTitleCapture(const std::filesystem::path& data, const std::filesystem::path& parent)
 {
     std::unique_ptr<SDL_Surface, decltype(&SDL_FreeSurface)> surface(
@@ -498,6 +621,7 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
         try { auto rejected = importNativeStomped(renderer.get(),7,resources,unsupported); } catch (const std::exception&) { failed = true; }
         expect(failed,"A malformed native flight was silently dropped");
         testNativeActive(renderer.get(),resources,native,parent);
+        testNativeScene(renderer.get(),resources,native,parent);
         std::cout << name << ": native grid/score/queue import, portable reload and firing passed\n";
     }
     // Continue lists all native headers, even modes whose gameplay is not ported.

@@ -31,6 +31,7 @@ std::uint64_t stamp(const std::vector<std::uint8_t>& bytes)
 // captured input and modal pause state are never serialized.
 struct StompedSnapshotCodec {
     static void importNative(StompedBoardPreview& board, const NativeStompedSave& save);
+    static void importScene(StompedBoardPreview& board, const NativeSavedObject& object, bool latePopup);
     template<class A> static void visit(A& a, EggCellPosition& t) {
         a(t.column,t.row);
         check(t.column >= -1 && t.column < 15 && t.row >= -1 && t.row < 100,"Cell coordinate");
@@ -132,6 +133,8 @@ struct StompedSnapshotCodec {
     }
     template<class A> static void visit(A& a, FallingEgg& t) {
         a(t.x_,t.y_,t.velocity_,t.acceleration_,t.cell_);
+        if (a.version >= 3) { a(t.sceneOrder); }
+        else { check(!t.sceneOrder,"Ordered falling egg needs version 3"); }
     }
     template<class A> static void visit(A& a, ScoreAward& t) {
         a(t.kind,t.cell,t.basePoints,t.multiplierMask);
@@ -176,6 +179,8 @@ struct StompedSnapshotCodec {
     }
     template<class A> static void visit(A& a, ScorePopup& t) {
         a(t.text,t.x,t.y,t.speed,t.blink,t.remaining,t.yellow);
+        if (a.version >= 3) { a(t.sceneOrder); }
+        else { check(!t.sceneOrder,"Scene popup needs version 3"); }
     }
     template<class A> static void visit(A& a, EggDebris& t) {
         a(t.whites,t.yolks,t.stars,t.hatchlings);
@@ -192,7 +197,7 @@ struct StompedSnapshotCodec {
     template<class A> static void visit(A& a, StompedSnapshot& t) {
         a(t.resource,t.difficulty,t.resourceStamp,t.state);
         check(t.difficulty >= 1 && t.difficulty <= 3 && !t.resource.empty() && t.resource.size() <= 512,"Save metadata");
-        check(t.stateVersion == 1 || t.stateVersion == 2,"Unsupported version");
+        check(t.stateVersion >= 1 && t.stateVersion <= 3,"Unsupported version");
     }
     template<class A> static void visit(A& a, Image& t) { a(t.width,t.height,t.pixels); }
     template<class A> static void visit(A& a, StompedSet& t) { a(t.resource,t.name,t.difficultyEntries,t.difficultyMask,t.thumbnail,t.bodyOffset); }
@@ -220,7 +225,7 @@ template<> FallingEgg makeValue() { return FallingEgg({{0,0},1},StompedGrid{},49
 
 struct WriteArchive {
     std::vector<std::uint8_t> bytes;
-    unsigned version = 2;
+    unsigned version = 3;
     void word(std::uint64_t value, unsigned size = 8) { for (unsigned i = 0; i < size; ++i) { bytes.push_back(std::uint8_t(value>>(i*8))); } }
     template<class... T> void operator()(const T&... values) { (one(values),...); }
     void one(bool value) { word(value,1); }
@@ -240,7 +245,7 @@ struct WriteArchive {
 struct ReadArchive {
     const std::vector<std::uint8_t>& bytes;
     std::size_t offset = 0;
-    unsigned version = 2;
+    unsigned version = 3;
     std::uint64_t word(unsigned size = 8) {
         check(size <= bytes.size()-offset,"Truncated field"); std::uint64_t value = 0;
         for (unsigned i = 0; i < size; ++i) { value |= std::uint64_t(bytes[offset++])<<(i*8); } return value;
@@ -277,13 +282,82 @@ struct ReadArchive {
 };
 }
 
+void StompedSnapshotCodec::importScene(StompedBoardPreview& b, const NativeSavedObject& object, bool latePopup)
+{
+    const auto& f = object.fields;
+    const float x = f.number(4), y = f.number(8);
+    check(std::abs(x) <= 10000 && std::abs(y) <= 10000,"Native scene position");
+    check(!latePopup || object.kind == 6,"Native non-popup object in the late text list");
+    const auto order = latePopup ? 0 : b.nextSceneOrder_++;
+    switch (object.kind) {
+    case 1: {
+        check(f.integer(20) >= 1 && f.integer(20) <= 19 && f.integer(24) >= 0 && f.integer(24) <= 10,"Native falling egg sprite");
+        FallingEgg egg({{0,0},1},StompedGrid{},490);
+        egg.x_ = x; egg.y_ = y; egg.velocity_ = f.number(28); egg.acceleration_ = f.number(32);
+        egg.cell_ = unsigned(f.integer(20))|(unsigned(f.integer(24))<<9); egg.sceneOrder = order;
+        b.falling_.push_back(egg); break;
+    }
+    case 2: {
+        check(f.words.at(20) <= 1 && f.integer(24) >= 0 && f.integer(24) < (f.flag(20) ? 2 : 3),"Native yolk/dynamite frame");
+        if (f.flag(20)) {
+            EggYolk p(0,0,unsigned(f.integer(24))); p.x = x; p.y = y; p.vy = f.number(28); p.gravity = f.number(32); p.drawOrder = order;
+            b.debris_.yolks.push_back(p);
+        } else {
+            FallingDynamite p(0,0,unsigned(f.integer(24))); p.x = x; p.y = y; p.vy = f.number(28); p.gravity = f.number(32); p.drawOrder = order;
+            b.fallingDynamites_.push_back(p);
+        }
+        break;
+    }
+    case 3: {
+        EggWhiteDrop p(0,0,0); p.x = x; p.y = y; p.vx = f.number(20); p.vy = f.number(24); p.drawOrder = order;
+        b.debris_.whites.push_back(p); break;
+    }
+    case 4: {
+        const float phase = f.number(20), speed = f.number(24);
+        check(phase >= 0 && phase < 15 && speed >= 0 && speed <= 1,"Native explosion animation");
+        EggExplosion p(0,0); p.x = x; p.y = y; p.phase = phase; p.speed = speed; p.large = f.flag(28); p.drawOrder = order;
+        b.explosions_.push_back(p); break;
+    }
+    case 5: {
+        check(f.integer(20) >= 1 && f.integer(20) <= 20 && f.integer(24) >= 0 && f.integer(24) < 4,"Native shell frame");
+        EggShellFragment p(0,0,unsigned(f.integer(20)),unsigned(f.integer(24)));
+        p.x = x; p.y = y; p.vx = f.number(28); p.vy = f.number(32); p.gravity = f.number(36); p.drawOrder = order;
+        b.shells_.push_back(p); break;
+    }
+    case 6: {
+        const auto& text = f.strings.at(16);
+        check(f.integer(20) == std::int64_t(text.size()) && f.integer(28) >= 0 && f.integer(28) <= 25 &&
+            f.integer(32) > 0 && f.integer(32) <= 100000 && f.number(36) >= 0 && f.number(36) <= 100,"Native score text");
+        ScorePopup p(0,0,text,0,0); p.x = x; p.y = y; p.yellow = f.flag(24); p.blink = f.integer(28);
+        p.remaining = f.integer(32); p.speed = f.number(36); if (!latePopup) { p.sceneOrder = order; }
+        b.popups_.push_back(std::move(p)); break;
+    }
+    case 7: {
+        check(f.integer(20) >= 0 && f.integer(20) < 3 && f.integer(24) >= 0 && f.integer(24) <= 50,"Native hatchling frame/hold");
+        EggHatchling p(0,0,unsigned(f.integer(20))); p.x = x; p.y = y; p.vy = f.number(28); p.gravity = f.number(32);
+        p.hold = unsigned(f.integer(24)); p.drawOrder = order; b.debris_.hatchlings.push_back(p); break;
+    }
+    case 8: {
+        check(f.integer(32) >= 1 && f.integer(32) <= 10 && f.integer(40) > 0 && f.integer(40) <= 20,"Native bonus icon type/ticks");
+        f.number(16); f.number(20); // Stored destination; subsequent updates use the saved velocity.
+        b.bonuses_.collections_.push_back({x,y,f.number(24),f.number(28),unsigned(f.integer(40)),unsigned(f.integer(32)),order}); break;
+    }
+    case 9: {
+        check(f.integer(20) >= 0 && f.integer(20) < 5,"Native star frame");
+        EggWowStar p(0,0,unsigned(f.integer(20)),0,0); p.x = x; p.y = y; p.vx = f.number(24); p.vy = f.number(28); p.drawOrder = order;
+        b.debris_.stars.push_back(p); break;
+    }
+    default: throw std::runtime_error("Unsupported native scene object "+std::to_string(object.kind));
+    }
+}
+
 void StompedSnapshotCodec::importNative(StompedBoardPreview& b, const NativeStompedSave& s)
 {
     const auto& g = s.game;
     const auto& sling = s.sling;
     const auto& feeder = s.feeder;
-    check(s.effects.empty() && s.scene.empty() && s.popups.empty() && !s.flash,
-        "Native effects or scene objects are not supported yet");
+    check(!s.flash,"Native board flash is not supported yet");
+    check(s.effects.size() <= 1024 && s.scene.size()+s.popups.size() <= 20000,"Native scene object count");
     check(!g.flag(304) && !g.flag(305) && !g.flag(306) && !g.flag(364) && g.flag(176) &&
         !g.flag(912) && g.flag(913) && !g.flag(914) && !g.flag(1568) && !g.integer(1576),
         "Native save must be in an active, settled round");
@@ -379,7 +453,16 @@ void StompedSnapshotCodec::importNative(StompedBoardPreview& b, const NativeStom
     b.feeder_.alertTicks_ = feeder.integer(52); b.feeder_.alertVisible_ = feeder.flag(56);
     check(b.feeder_.phase_ < 360,"Native feeder phase");
     b.bonuses_ = TimedBonuses{}; b.bonuses_.angle_ = nonnegative(296); b.bonuses_.nextOffset_ = nonnegative(292);
-    check(!g.integer(300),"Native bonus mask without active effects");
+    b.bonuses_.mask_ = nonnegative(300);
+    check(b.bonuses_.angle_ < 360 && b.bonuses_.nextOffset_ < 360 && (b.bonuses_.mask_&~127u) == 0,"Native bonus clocks/mask");
+    for (const auto& f : s.effects) {
+        const int type = f.integer(16); const float radius = f.number(28);
+        check(type >= 1 && type <= 10 && f.words.at(40) == (1u<<(type-1)) && f.integer(8) >= 0 && f.integer(8) < 360 &&
+            f.integer(20) >= 0 && f.integer(20) <= 6000 && f.integer(24) == (type >= 8 ? 20 : 500) &&
+            radius >= 0 && radius <= 45 && radius == std::floor(radius) && f.integer(36) >= 0 && f.integer(36) <= 15,
+            "Native active bonus fields");
+        b.bonuses_.effects_.push_back({f.integer(20),f.integer(36),unsigned(radius),unsigned(f.integer(8)),f.flag(32),unsigned(type)});
+    }
     b.flights_.clear(); b.nextFlightId_ = 0; b.bandFlight_.reset(); b.resolution_ = {};
     check(s.flights.size() <= 1024,"Native projectile count");
     for (const auto& f : s.flights) {
@@ -396,6 +479,8 @@ void StompedSnapshotCodec::importNative(StompedBoardPreview& b, const NativeStom
     }
     b.falling_.clear(); b.fallingDynamites_.clear(); b.explosions_.clear(); b.shells_.clear();
     b.debris_ = {}; b.popups_.clear(); b.nextSceneOrder_ = 1;
+    for (const auto& object : s.scene) { importScene(b,object,false); }
+    for (const auto& object : s.popups) { importScene(b,object,true); }
     b.tank_ = Tank{}; b.paused_ = b.transitionFailed_ = false;
     finish(b);
 }
@@ -417,7 +502,7 @@ ImportedStompedGame importNativeStomped(SDL_Renderer* renderer, Uint32 windowId,
 
 StompedSnapshot captureStomped(const StompedBoardPreview& board, const ImageLoader& resources, const std::string& resource, int difficulty, unsigned stateVersion)
 {
-    check(stateVersion == 1 || stateVersion == 2,"Unsupported version");
+    check(stateVersion >= 1 && stateVersion <= 3,"Unsupported version");
     check(!board.pressure().lost(),"Finished game");
     check(StompedSnapshotCodec::difficulty(board) == difficulty,"Difficulty metadata");
     WriteArchive actualLevels, expectedLevels;
@@ -429,7 +514,7 @@ StompedSnapshot captureStomped(const StompedBoardPreview& board, const ImageLoad
 std::unique_ptr<StompedBoardPreview> restoreStomped(SDL_Renderer* renderer, Uint32 windowId, const ImageLoader& resources, const StompedSnapshot& snapshot)
 {
     check(snapshot.difficulty >= 1 && snapshot.difficulty <= 3,"Difficulty");
-    check(snapshot.stateVersion == 1 || snapshot.stateVersion == 2,"Unsupported version");
+    check(snapshot.stateVersion >= 1 && snapshot.stateVersion <= 3,"Unsupported version");
     check(stamp(resources.readBinary(snapshot.resource,32*1024*1024)) == snapshot.resourceStamp,"The EGG data changed");
     auto board = std::make_unique<StompedBoardPreview>(renderer,windowId,resources,StompedLevels::load(resources,snapshot.resource),snapshot.difficulty,0);
     ReadArchive reader{snapshot.state,0,snapshot.stateVersion}; reader.one(*board); check(reader.offset == snapshot.state.size(),"Trailing simulation data");
@@ -460,7 +545,7 @@ StompedSnapshot readStomped(const std::filesystem::path& path)
     ReadArchive checksum{bytes,std::size_t(size)-8}; const auto stored = checksum.word(); bytes.resize(bytes.size()-8);
     check(stamp(bytes) == stored,"Integrity stamp");
     check(std::string(bytes.begin(),bytes.begin()+8) == "DYNSTP01","File type");
-    ReadArchive reader{bytes,8}; const auto version = reader.word(); check(version == 1 || version == 2,"Unsupported version");
+    ReadArchive reader{bytes,8}; const auto version = reader.word(); check(version >= 1 && version <= 3,"Unsupported version");
     StompedSnapshot snapshot; snapshot.stateVersion = unsigned(version); reader.one(snapshot);
     check(reader.offset == bytes.size(),"Trailing save data"); return snapshot;
 }

@@ -3,6 +3,7 @@
 struct StompedSnapshotCodec;
 
 #include "stomped_levels.h"
+#include <optional>
 
 struct RemovedEgg {
     EggCellPosition position;
@@ -30,6 +31,7 @@ public:
     float velocityY() const { return velocity_; }
     unsigned type() const { return cell_ & 255; }
     unsigned bonus() const { return (cell_ >> 9) & 15; }
+    std::optional<std::uint64_t> sceneOrder; // Null retains the layer of legacy port snapshots.
 private:
     float x_, y_, velocity_ = 0, acceleration_;
     std::uint32_t cell_;

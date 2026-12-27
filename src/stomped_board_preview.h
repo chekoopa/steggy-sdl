@@ -91,6 +91,7 @@ private:
     void removeDynamite(EggCellPosition cell, bool destroyed);
     void addEggEffects(EggCellPosition cell, std::uint32_t word, bool destroyed);
     void drawSceneEffects(SdlUiGraphics& field);
+    void drawScorePopup(const ScorePopup& popup);
     void addDestructionEffects(std::optional<EggCellPosition> bombImpact);
     void addScorePopups(bool updateImmediately);
     void setPaused(bool paused);
