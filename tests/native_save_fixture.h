@@ -41,7 +41,6 @@ struct Writer {
 };
 inline std::vector<std::uint8_t> encode(const NativeStompedSave& s)
 {
-    if (s.flash) { throw std::runtime_error("Unsupported fixture flash"); }
     Writer w; w.fixed(s.mode); w.fixed(s.description); for (auto pixel : s.thumbnail.pixels) { w.word(pixel); }
     w.word(s.selectionSeed); w.flag(s.globalFlag); const auto& g = s.game;
     w.words(g,{576,568,120,124,100,104,108,112,116}); w.flags(g,{176,177});
@@ -57,7 +56,9 @@ inline std::vector<std::uint8_t> encode(const NativeStompedSave& s)
     w.flags(s.sling,{2724}); w.words(s.sling,{2732}); w.egg(s.loaded); w.egg(s.replacing);
     w.words(s.feeder,{12,16,20}); w.block(s.feeder,24,8); w.flags(s.feeder,{40}); w.words(s.feeder,{44}); w.flags(s.feeder,{48});
     w.words(s.feeder,{52}); w.flags(s.feeder,{56,57,58}); w.egg(s.held); w.egg(s.thrown);
-    w.words(s.caption,{12,16}); w.flags(s.caption,{28}); w.words(s.caption,{20,24}); w.flag(false); // Flash.
+    w.words(s.caption,{12,16}); w.flags(s.caption,{28}); w.words(s.caption,{20,24});
+    w.flag(bool(s.flash));
+    if (s.flash) { w.words(*s.flash,{12}); w.flags(*s.flash,{16}); w.words(*s.flash,{20,24}); }
     for (const auto& f : s.flights) {
         w.flag(true); w.words(f,{4,8,12}); w.block(f,24,8); w.block(f,36,8); w.block(f,48,8); w.flags(f,{32,44});
     }

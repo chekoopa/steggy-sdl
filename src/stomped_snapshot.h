@@ -7,6 +7,7 @@ struct ImportedStompedGame {
     std::string resource;
     int difficulty;
     std::unique_ptr<StompedBoardPreview> board;
+    unsigned gameOverTicks = 0; // Elapsed part of the native 350-tick result delay.
 };
 ImportedStompedGame importNativeStomped(SDL_Renderer* renderer, Uint32 windowId,
     const ImageLoader& resources, const NativeStompedSave& save);
@@ -17,10 +18,10 @@ struct StompedSnapshot {
     int difficulty = 1;
     std::uint64_t resourceStamp = 0;
     std::vector<std::uint8_t> state;
-    unsigned stateVersion = 4;
+    unsigned stateVersion = 5;
 };
 StompedSnapshot captureStomped(const StompedBoardPreview& board, const ImageLoader& resources,
-    const std::string& resource, int difficulty, unsigned stateVersion = 4);
+    const std::string& resource, int difficulty, unsigned stateVersion = 5);
 std::unique_ptr<StompedBoardPreview> restoreStomped(SDL_Renderer* renderer, Uint32 windowId,
     const ImageLoader& resources, const StompedSnapshot& snapshot);
 void saveStomped(const std::filesystem::path& path, const StompedSnapshot& snapshot);

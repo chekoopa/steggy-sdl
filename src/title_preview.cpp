@@ -113,7 +113,7 @@ void TitlePreview::loadNativeSave(const std::string& resource)
     activeResource_ = std::move(imported.resource); activeDifficulty_ = imported.difficulty;
     board_ = std::move(imported.board); showingMenu_ = true;
     menu_->suspendInput(); host_.setFocused(false); playRequested_ = false;
-    endScreen_.reset(); gameOverTicks_ = 0; scoreChecked_ = false;
+    endScreen_.reset(); gameOverTicks_ = imported.gameOverTicks; scoreChecked_ = false;
     status_ = "Game imported."; statusTicks_ = 200;
 }
 

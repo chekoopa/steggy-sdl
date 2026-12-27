@@ -116,7 +116,7 @@ void StompedBoardPreview::handleEvent(const SDL_Event& event, bool focused)
         mouseY_ = event.motion.y;
         positionLoaded();
     }
-    if (progress_.clearing() || chargeSwap_.active() || arrival_.inputBlocked()) { return; }
+    if (progress_.clearing() || chargeSwap_.active() || chargeFlash_ || arrival_.inputBlocked()) { return; }
     if (event.type == SDL_MOUSEBUTTONDOWN && event.button.windowID == windowId_ &&
         event.button.button == SDL_BUTTON_LEFT && event.button.x >= 150 && event.button.x < 640 &&
         event.button.y >= 0 && event.button.y < 480 && loaded_) {
@@ -242,6 +242,25 @@ void StompedBoardPreview::positionLoaded()
     }
 }
 
+void StompedBoardPreview::updateChargeFlash()
+{
+    if (!chargeFlash_) { return; }
+    auto& flash = *chargeFlash_;
+    unsigned type = loaded_ ? loaded_->type() : 0;
+    if (--flash.toggleTicks <= 0) {
+        flash.toggleTicks = 15;
+        flash.bomb = !flash.bomb;
+        type = flash.bomb ? 0 : flash.originalType;
+    }
+    // 0x407E60 leaves a bomb when the effect expires, regardless of blink phase.
+    if (--flash.remaining < 0) { type = 0; chargeFlash_.reset(); }
+    if (loaded_) {
+        const auto x = loaded_->x(), y = loaded_->y();
+        loaded_ = EggFlight::launch(250+horizontalOffset(),angle_,type,0);
+        loaded_->placeLoaded(x,y);
+    }
+}
+
 std::optional<EggCellPosition> StompedBoardPreview::aimHint() const
 {
     if (!aimGuide_.extended(mouseY_) || progress_.clearing() || chargeSwap_.active() || pressure_.lost()) { return std::nullopt; }
@@ -320,6 +339,7 @@ void StompedBoardPreview::update()
         bonuses_.updateScene();
         return;
     }
+    updateChargeFlash(); // 0x406AA0: frozen during entry and Cleared.
     for (const auto& award : bonuses_.updateActive()) {
         debris_.pointBonus(250+boardWidth()/2,190,[&] { return random_.nextVisual(); },[&] { return nextSceneOrder_++; });
         scoring_.awardPointBonus(award.type,award.multiplierMask);

@@ -316,12 +316,17 @@ void testNativeActive(SDL_Renderer* renderer, const ImageLoader& resources, cons
     auto idle = importNativeStomped(renderer,7,resources,source);
     const auto legacy = captureStomped(*idle.board,resources,idle.resource,idle.difficulty,1);
     const auto current = captureStomped(*idle.board,resources,idle.resource,idle.difficulty);
-    expect(current.state.size() == legacy.state.size()+2 && current.state.size() ==
-        captureStomped(*idle.board,resources,idle.resource,idle.difficulty,3).state.size()+1,"Legacy feeder/arrival layout changed");
+    expect(current.state.size() == legacy.state.size()+3 && current.state.size() ==
+        captureStomped(*idle.board,resources,idle.resource,idle.difficulty,3).state.size()+2,"Legacy feeder/arrival layout changed");
     saveStomped(directory.path/"legacy.dsv",legacy);
     auto legacyBoard = restoreStomped(renderer,7,resources,readStomped(directory.path/"legacy.dsv"));
     expect(captureStomped(*legacyBoard,resources,idle.resource,idle.difficulty).state == current.state,
         "Version 1 simulation did not migrate to the current model");
+    const auto v4 = captureStomped(*idle.board,resources,idle.resource,idle.difficulty,4);
+    auto v4Board = restoreStomped(renderer,7,resources,v4);
+    expect(v4.state.size()+1 == current.state.size() &&
+        captureStomped(*v4Board,resources,idle.resource,idle.difficulty).state == current.state,
+        "Version 4 did not default the new charge flash to absent");
     std::vector<std::uint32_t> pixels(640*480), restoredPixels(640*480);
     for (unsigned kind = 0; kind < 8; ++kind) {
         auto s = source; s.game.words[364] = 1;
@@ -365,7 +370,7 @@ void testNativeActive(SDL_Renderer* renderer, const ImageLoader& resources, cons
         auto resumed = restoreStomped(renderer,7,resources,readStomped(directory.path/"active.dsv"));
         if (kind == 0) {
             const auto v1Flight = captureStomped(board,resources,imported.resource,imported.difficulty,1);
-            expect(snapshot.state.size() == v1Flight.state.size()+3,"Legacy projectile layout changed");
+            expect(snapshot.state.size() == v1Flight.state.size()+4,"Legacy projectile layout changed");
             resumed = restoreStomped(renderer,7,resources,v1Flight);
         }
         if (kind == 1 || kind == 4) {
@@ -674,6 +679,104 @@ void testNativeTransitions(SDL_Renderer* renderer, const ImageLoader& resources,
     }
 }
 
+void testNativeChargeFlashAndLoss(SDL_Renderer* renderer, const ImageLoader& resources,
+    const NativeStompedSave& source, const std::filesystem::path& parent)
+{
+    using namespace native_fixture;
+    TestDirectory directory(parent);
+    const auto import = [&](const NativeStompedSave& s) {
+        return importNativeStomped(renderer,7,resources,NativeStompedSave::parse(encode(s)));
+    };
+    for (unsigned phase = 0; phase < 4; ++phase) {
+        auto s = source;
+        s.loaded = NativeSavedEgg{3,2,0,250.f+float(s.game.integer(344)),432};
+        NativeSaveFields flash; flash.words = {{12,phase == 2 ? 0u : 31u},{16,phase != 1},{20,phase == 3 ? 15u : 1u},{24,3}};
+        s.flash = flash;
+        if (phase == 3) { s.game.words[912] = 1; s.game.words[1552] = 3; s.game.words[1548] = 255; }
+        auto game = import(s); auto& b = *game.board;
+        expect(b.hasLoadedEgg() && b.loadedType() == 0 && b.loadedBonus() == 0,
+            "Native flash constructor did not clear the loaded type/bonus before restoring its clock");
+        b.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,400,0),true);
+        expect(!b.shotInFlight(),"Native blinking charge accepted input");
+        const auto snapshot = captureStomped(b,resources,game.resource,game.difficulty);
+        bool rejected = false;
+        try { captureStomped(b,resources,game.resource,game.difficulty,4); } catch (const std::exception&) { rejected = true; }
+        expect(rejected,"Legacy snapshot silently discarded a blinking charge");
+        saveStomped(directory.path/"flash.dsv",snapshot);
+        auto resumed = restoreStomped(renderer,7,resources,readStomped(directory.path/"flash.dsv"));
+        b.handleEvent(key(SDLK_ESCAPE),true);
+        for (unsigned tick = 0; tick < 40; ++tick) { b.update(); }
+        b.handleEvent(key(SDLK_ESCAPE),true);
+        expect(captureStomped(b,resources,game.resource,game.difficulty).state == snapshot.state,"Pause advanced a native charge flash");
+        int remaining = flash.integer(12), toggle = flash.integer(20); bool bomb = flash.flag(16), active = true;
+        unsigned type = 0;
+        for (unsigned tick = 0; tick < 70; ++tick) {
+            const bool advances = !b.enteringRound() && !b.clearingRound();
+            if (active && advances) {
+                if (--toggle <= 0) { toggle = 15; bomb = !bomb; type = bomb ? 0u : 3u; }
+                if (--remaining < 0) { type = 0; active = false; }
+            }
+            b.update(); resumed->update();
+            expect(b.loadedType() == type && b.loadedBonus() == 0,"Native flash toggle/expiry or frozen entry clock differs");
+            expect(captureStomped(b,resources,game.resource,game.difficulty).state ==
+                captureStomped(*resumed,resources,game.resource,game.difficulty).state,"Native flash diverged after portable reload");
+        }
+        b.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,400,0),true);
+        expect(b.shotInFlight(),"Expired native charge flash kept input blocked");
+    }
+    const auto loss = [&](bool over, unsigned countdown = 350) {
+        auto s = source; auto& g = s.game;
+        g.words[304] = 1; g.words[305] = over; g.words[306] = 0; g.words[308] = countdown;
+        g.words[320] = over ? 254 : 0; g.words[176] = 1; g.words[912] = g.words[914] = g.words[1568] = 0; g.words[913] = 1;
+        s.grid.originY = over ? 496.f : 200.f;
+        s.grid.cells.fill(0); s.grid.cells[405] = 0x301; s.grid.lastRow = 5;
+        s.grid.attachments.clear(); s.marks.clear(); s.flights.clear(); s.effects.clear(); s.scene.clear(); s.popups.clear();
+        g.words[300] = 0; s.loaded.reset(); s.held.reset(); s.thrown.reset(); s.replacing.reset(); s.flash.reset();
+        const auto tailWord = [&](unsigned at, unsigned value) { for (unsigned i = 0; i < 4; ++i) { s.grid.serializedTail[at+i] = std::uint8_t(value>>(i*8)); } };
+        tailWord(12,326); tailWord(17,7); s.grid.serializedTail[29] = 1;
+        return s;
+    };
+    auto crushing = loss(false); auto game = import(crushing); auto& b = *game.board;
+    expect(b.pressure().phase() == StompedPressure::Phase::Crushing,"Native loss was restored as an active game");
+    const auto score = b.score(), time = b.gameTime();
+    const auto warning = b.mamaWarning().ticks();
+    b.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,400,0),true); expect(!b.shotInFlight(),"Imported defeat accepted a shot");
+    b.handleEvent(key(SDLK_ESCAPE),true); for (unsigned tick = 0; tick < 50; ++tick) { b.update(); }
+    expect(b.grid().originY == 200 && b.grid().cell(4,5) == 0x301,"Pause advanced imported crushing");
+    b.handleEvent(key(SDLK_ESCAPE),true); b.update();
+    expect(b.grid().originY == 232 && b.grid().cell(4,5) == 0x200 && !b.shellEffects().empty() &&
+        b.score() == score && b.babiesHatched() == unsigned(crushing.game.integer(468)) && b.mamaWarning().ticks() == warning,
+        "Native crushing did not destroy the cell without points/babies or preserve its warning phase");
+    for (unsigned tick = 1; tick < 10; ++tick) { b.update(); }
+    expect(b.pressure().phase() == StompedPressure::Phase::GameOver && b.grid().originY == 496 &&
+        b.pressure().gameOverAlpha() == 0 && b.gameTime() == time+10,"Native crushing/Game Over boundary differs");
+    b.update(); expect(b.pressure().gameOverAlpha() == 2 && b.gameTime() == time+10,"Imported Game Over advanced time or lost fade");
+    for (unsigned countdown : {350u,1u}) {
+        const auto saved = loss(true,countdown); auto over = import(saved);
+        expect(over.board->pressure().phase() == StompedPressure::Phase::GameOver && over.board->pressure().gameOverAlpha() == 254 &&
+            over.gameOverTicks == 350-countdown,"Native Game Over fade/countdown was reset");
+        over.board->update(); expect(over.board->pressure().gameOverAlpha() == 255,"Native Game Over fade did not clamp");
+    }
+    for (unsigned kind = 0; kind < 9; ++kind) {
+        auto s = kind < 5 ? loss(true) : source;
+        if (kind == 0) { s.game.words[304] = 0; }
+        if (kind == 1) { s.game.words[308] = 0; }
+        if (kind == 2) { s.grid.originY = 495; }
+        if (kind == 3) { s.grid.serializedTail[29] = 0; }
+        if (kind == 4) { s.game.words[306] = 1; }
+        if (kind >= 5) {
+            NativeSaveFields f; f.words = {{12,175},{16,1},{20,15},{24,3}}; s.flash = f;
+            if (kind == 5) { s.loaded.reset(); }
+            if (kind == 6) { s.flash->words[20] = 0; }
+            if (kind == 7) { s.flash->words[12] = 176; }
+            if (kind == 8) { s.flash->words[24] = 20; }
+        }
+        bool rejected = false; try { auto bad = import(s); } catch (const std::exception&) { rejected = true; }
+        expect(rejected,"Inconsistent native loss/charge flash was accepted");
+    }
+    std::cout << "Native charge blink, pause/reload, crushing and Game Over import passed\n";
+}
+
 void originalTitleCapture(const std::filesystem::path& data, const std::filesystem::path& parent)
 {
     std::unique_ptr<SDL_Surface, decltype(&SDL_FreeSurface)> surface(
@@ -755,6 +858,7 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
         testNativeActive(renderer.get(),resources,native,parent);
         testNativeScene(renderer.get(),resources,native,parent);
         testNativeTransitions(renderer.get(),resources,native,parent);
+        testNativeChargeFlashAndLoss(renderer.get(),resources,native,parent);
         std::cout << name << ": native grid/score/queue import, portable reload and firing passed\n";
     }
     // Continue lists all native headers, even modes whose gameplay is not ported.
@@ -1497,7 +1601,39 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
         output.write(reinterpret_cast<const char*>(lossBytes.data()),std::streamsize(lossBytes.size()));
         expect(bool(output),"Could not write isolated New Game loss fixture");
     }
+    // Keep an exact matching EGG beside the modified New Game fixture, and
+    // exercise native Game Over through the real TitlePreview countdown path.
+    auto importedLoss = NativeStompedSave::parse(resources.readBinary("slot4.sav",32*1024*1024));
+    importedLoss.game.words[304] = importedLoss.game.words[305] = 1; importedLoss.game.words[306] = 0;
+    importedLoss.game.words[320] = 254; importedLoss.grid.originY = 496; importedLoss.grid.serializedTail[29] = 1;
+    importedLoss.grid.cells.fill(0); importedLoss.grid.attachments.clear();
+    importedLoss.grid.serializedTail[12] = 70; importedLoss.grid.serializedTail[13] = 1; // 326 dangerous ticks.
+    importedLoss.loaded.reset(); importedLoss.held.reset(); importedLoss.thrown.reset();
+    {
+        std::ofstream output(newGameLossDirectory.path/"imported.egg",std::ios::binary);
+        output.write(reinterpret_cast<const char*>(importedLoss.embedded.data()),std::streamsize(importedLoss.embedded.size()));
+        expect(bool(output),"Could not copy the native loss EGG");
+    }
+    for (unsigned remaining : {1u,350u}) {
+        importedLoss.game.words[308] = remaining;
+        const auto bytes = native_fixture::encode(importedLoss);
+        std::ofstream output(newGameLossDirectory.path/("over"+std::to_string(remaining)+".sav"),std::ios::binary);
+        output.write(reinterpret_cast<const char*>(bytes.data()),std::streamsize(bytes.size()));
+        expect(bool(output),"Could not write the native Game Over fixture");
+    }
     const ImageLoader newGameLossResources(newGameLossDirectory.path);
+    for (unsigned remaining : {1u,350u}) {
+        TitlePreview over(renderer.get(),7,newGameLossResources,"properties/default.xml");
+        over.loadNativeSave("over"+std::to_string(remaining)+".sav");
+        expect(over.showingBoard() && !over.endScreen(),"Native Game Over prematurely opened the results");
+        for (unsigned tick = 1; tick < remaining; ++tick) { over.update(); }
+        expect(!over.endScreen(),"Native Game Over restarted/skipped its saved result countdown");
+        over.handleEvent(key(SDLK_ESCAPE),true);
+        for (unsigned tick = 0; tick < 30; ++tick) { over.update(); }
+        expect(!over.endScreen(),"Pause advanced the imported result countdown");
+        over.handleEvent(key(SDLK_ESCAPE),true); over.update(); over.draw();
+        expect(over.endScreen(),"Native Game Over lost its saved result deadline");
+    }
     TitlePreview newGameLoss(renderer.get(),7,newGameLossResources,"properties/default.xml");
     for (unsigned i = 0; i < 16 && !newGameLoss.ready(); ++i) { newGameLoss.update(); }
     const auto lossClick = [&](int x, int y) {

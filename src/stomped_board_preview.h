@@ -87,6 +87,7 @@ private:
     void updateTank();
     void updateFlights();
     void positionLoaded();
+    void updateChargeFlash();
     void advanceRound();
     void removeDynamite(EggCellPosition cell, bool destroyed);
     void addEggEffects(EggCellPosition cell, std::uint32_t word, bool destroyed);
@@ -124,6 +125,9 @@ private:
     AtlasButton newGame_, optionsButton_, exitButton_, pauseButton_;
     WidgetHost host_;
     std::optional<EggFlight> loaded_;
+    // Native game+340: temporarily alternate the loaded egg with a bomb.
+    struct ChargeFlash { int remaining = 175, toggleTicks = 15; unsigned originalType = 1; bool bomb = true; };
+    std::optional<ChargeFlash> chargeFlash_;
     ChargeSwap chargeSwap_;
     std::optional<QueuedEgg> pendingSwap_;
     std::string roundCaptionTemplate_;

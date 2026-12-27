@@ -192,14 +192,20 @@ struct StompedSnapshotCodec {
         if (a.version >= 2) { a(t.foreground); }
         else { check(t.foreground,"Background projectile needs version 2"); }
     }
+    template<class A> static void visit(A& a, StompedBoardPreview::ChargeFlash& t) {
+        a(t.remaining,t.toggleTicks,t.originalType,t.bomb);
+        check(t.remaining >= 0 && t.remaining <= 175 && t.toggleTicks >= 1 && t.toggleTicks <= 15 && t.originalType <= 19,"Charge flash clock/type");
+    }
     template<class A> static void visit(A& a, StompedBoardPreview& t) {
         a(t.scoreTag_,t.progress_,t.scoring_,t.grid_,t.gridDynamites_,t.hatchMarks_,t.eggShake_,t.fallingDynamites_,t.pressure_,t.mamaWarning_,t.arrival_,t.queue_,t.random_,t.loaded_,t.chargeSwap_,t.pendingSwap_,t.flights_,t.nextFlightId_,t.bandFlight_,t.feeder_,t.tank_,t.resolution_,t.falling_,t.explosions_,t.shells_,t.nextSceneOrder_,t.debris_,t.popups_,t.bonuses_,t.launcher_,t.aimGuide_,t.loadedSpark_,t.angle_,t.mouseX_,t.mouseY_,t.gameTime_,t.babiesHatched_,t.transitionFailed_,t.paused_);
+        if (a.version >= 5) { a(t.chargeFlash_); }
+        else { check(!t.chargeFlash_,"Charge flash needs version 5"); }
         check(t.progress_.count_ == t.levels_.rounds.size() && t.progress_.first_ == t.levels_.startingRound(t.scoring_.difficulty_) && t.angle_ >= 0 && t.angle_ < 360,"Board resources or angle"); t.validateRound(t.round());
     }
     template<class A> static void visit(A& a, StompedSnapshot& t) {
         a(t.resource,t.difficulty,t.resourceStamp,t.state);
         check(t.difficulty >= 1 && t.difficulty <= 3 && !t.resource.empty() && t.resource.size() <= 512,"Save metadata");
-        check(t.stateVersion >= 1 && t.stateVersion <= 4,"Unsupported version");
+        check(t.stateVersion >= 1 && t.stateVersion <= 5,"Unsupported version");
     }
     template<class A> static void visit(A& a, Image& t) { a(t.width,t.height,t.pixels); }
     template<class A> static void visit(A& a, StompedSet& t) { a(t.resource,t.name,t.difficultyEntries,t.difficultyMask,t.thumbnail,t.bodyOffset); }
@@ -227,7 +233,7 @@ template<> FallingEgg makeValue() { return FallingEgg({{0,0},1},StompedGrid{},49
 
 struct WriteArchive {
     std::vector<std::uint8_t> bytes;
-    unsigned version = 4;
+    unsigned version = 5;
     void word(std::uint64_t value, unsigned size = 8) { for (unsigned i = 0; i < size; ++i) { bytes.push_back(std::uint8_t(value>>(i*8))); } }
     template<class... T> void operator()(const T&... values) { (one(values),...); }
     void one(bool value) { word(value,1); }
@@ -247,7 +253,7 @@ struct WriteArchive {
 struct ReadArchive {
     const std::vector<std::uint8_t>& bytes;
     std::size_t offset = 0;
-    unsigned version = 4;
+    unsigned version = 5;
     std::uint64_t word(unsigned size = 8) {
         check(size <= bytes.size()-offset,"Truncated field"); std::uint64_t value = 0;
         for (unsigned i = 0; i < size; ++i) { value |= std::uint64_t(bytes[offset++])<<(i*8); } return value;
@@ -358,11 +364,16 @@ void StompedSnapshotCodec::importNative(StompedBoardPreview& b, const NativeStom
     const auto& g = s.game;
     const auto& sling = s.sling;
     const auto& feeder = s.feeder;
-    check(!s.flash,"Native board flash is not supported yet");
     check(s.effects.size() <= 1024 && s.scene.size()+s.popups.size() <= 20000,"Native scene object count");
     const bool entering = g.flag(912), reloaded = g.flag(913), initial = g.flag(914), clearing = g.flag(1568);
-    check(!g.flag(304) && !g.flag(305) && !g.flag(306) && g.integer(124) == 0 && g.number(888) == 0,
-        "Native loss, alternate mode or vertical impulse is not supported yet");
+    const bool lost = g.flag(304), gameOver = g.flag(305);
+    check(!g.flag(306) && g.integer(124) == 0 && g.number(888) == 0,
+        "Native result panel, alternate mode or vertical impulse is not supported yet");
+    check((!gameOver || lost) && (!lost || (!entering && !clearing && g.flag(176))) &&
+        g.integer(320) >= 0 && g.integer(320) <= 255 &&
+        (!lost || (g.integer(308) >= 1 && g.integer(308) <= 350)) &&
+        (!gameOver || s.grid.originY == 496.f),"Native loss phase or result clock");
+    check(!lost || s.flights.empty(),"Native loss with remaining flights is not supported yet");
     check(!(entering && clearing) && (!initial || (entering && !reloaded)) && (entering || reloaded) &&
         (entering || clearing || g.flag(176)),"Native round phase flags");
     check(!feeder.flag(48),"Native special feeder alert is not supported yet");
@@ -401,7 +412,10 @@ void StompedSnapshotCodec::importNative(StompedBoardPreview& b, const NativeStom
         g.integer(900) == round.targetWidth && g.integer(904) == round.horizontalOffset,
         "Native round metadata differs from EGG");
     b.grid_ = s.grid; // The saved grid, including removed cells, flags and attachments.
-    b.validateRound(StompedRound{0,g.integer(104),g.integer(344),g.integer(916),round.parameter,"",{}, {},b.grid_});
+    auto geometry = b.grid_;
+    check(geometry.serializedTail[29] == unsigned(lost),"Native destructive grid flag");
+    geometry.serializedTail[29] = 0; // Loss is restored into pressure_.phase_, not round resource mode.
+    b.validateRound(StompedRound{0,g.integer(104),g.integer(344),g.integer(916),round.parameter,"",{}, {},geometry});
     check(b.grid_.eggTypeLimit() >= 1 && b.grid_.eggTypeLimit() <= 20,
         "Native egg type range");
     b.random_ = EggRandom(s.selectionSeed,s.selectionSeed);
@@ -426,6 +440,8 @@ void StompedSnapshotCodec::importNative(StompedBoardPreview& b, const NativeStom
         clearing ? b.pressure_.remaining_ == 100 : b.pressure_.remaining_ > 0 && b.pressure_.remaining_ <= b.pressure_.interval_) &&
         b.pressure_.meter_ >= 0 && b.pressure_.meter_ <= 138 && b.pressure_.meterTarget_ >= 0 && b.pressure_.meterTarget_ <= 138,
         "Native pressure counters");
+    b.pressure_.phase_ = gameOver ? StompedPressure::Phase::GameOver : lost ? StompedPressure::Phase::Crushing : StompedPressure::Phase::Playing;
+    b.pressure_.gameOverAlpha_ = nonnegative(320);
     b.mamaWarning_.ticks_ = nonnegative(1444);
     b.arrival_.width_ = g.integer(104); b.arrival_.offset_ = g.integer(344);
     b.arrival_.targetWidth_ = g.integer(900); b.arrival_.targetOffset_ = g.integer(904);
@@ -449,6 +465,16 @@ void StompedSnapshotCodec::importNative(StompedBoardPreview& b, const NativeStom
     if (loaded) {
         b.loaded_ = EggFlight::launch(250+b.horizontalOffset(),b.angle_,loaded->egg.type,loaded->egg.bonus);
         b.loaded_->placeLoaded(loaded->x,loaded->y); b.loadedSpark_ = loaded->spark;
+    }
+    b.chargeFlash_.reset();
+    if (s.flash) {
+        const auto& f = *s.flash;
+        check(loaded && !swapping && !lost && f.integer(24) >= 0 && f.integer(24) <= 19,
+            "Native charge flash requires a loaded charge and an ordinary phase");
+        b.chargeFlash_ = StompedBoardPreview::ChargeFlash{f.integer(12),f.integer(20),unsigned(f.integer(24)),f.flag(16)};
+        // 0x405590 constructs 0x407E00 before reading the blink fields. This
+        // clears the loaded type/bonus even if the serialized phase was an egg.
+        b.loaded_->type_ = b.loaded_->bonus_ = 0;
     }
     b.pendingSwap_ = replacing ? std::optional<QueuedEgg>{replacing->egg} : std::nullopt;
     b.chargeSwap_.offset_ = swapOffset; b.chargeSwap_.active_ = swapping; b.chargeSwap_.pending_ = bool(replacing);
@@ -507,12 +533,12 @@ ImportedStompedGame importNativeStomped(SDL_Renderer* renderer, Uint32 windowId,
     auto board = std::make_unique<StompedBoardPreview>(renderer,windowId,resources,StompedLevels::load(resources,resource),difficulty,0);
     StompedSnapshotCodec::importNative(*board,save);
     WriteArchive validation; validation.one(*board);
-    return {resource,difficulty,std::move(board)};
+    return {resource,difficulty,std::move(board),save.game.flag(305) ? 350u-unsigned(save.game.integer(308)) : 0u};
 }
 
 StompedSnapshot captureStomped(const StompedBoardPreview& board, const ImageLoader& resources, const std::string& resource, int difficulty, unsigned stateVersion)
 {
-    check(stateVersion >= 1 && stateVersion <= 4,"Unsupported version");
+    check(stateVersion >= 1 && stateVersion <= 5,"Unsupported version");
     check(!board.pressure().lost(),"Finished game");
     check(StompedSnapshotCodec::difficulty(board) == difficulty,"Difficulty metadata");
     WriteArchive actualLevels, expectedLevels;
@@ -524,7 +550,7 @@ StompedSnapshot captureStomped(const StompedBoardPreview& board, const ImageLoad
 std::unique_ptr<StompedBoardPreview> restoreStomped(SDL_Renderer* renderer, Uint32 windowId, const ImageLoader& resources, const StompedSnapshot& snapshot)
 {
     check(snapshot.difficulty >= 1 && snapshot.difficulty <= 3,"Difficulty");
-    check(snapshot.stateVersion >= 1 && snapshot.stateVersion <= 4,"Unsupported version");
+    check(snapshot.stateVersion >= 1 && snapshot.stateVersion <= 5,"Unsupported version");
     check(stamp(resources.readBinary(snapshot.resource,32*1024*1024)) == snapshot.resourceStamp,"The EGG data changed");
     auto board = std::make_unique<StompedBoardPreview>(renderer,windowId,resources,StompedLevels::load(resources,snapshot.resource),snapshot.difficulty,0);
     ReadArchive reader{snapshot.state,0,snapshot.stateVersion}; reader.one(*board); check(reader.offset == snapshot.state.size(),"Trailing simulation data");
@@ -555,7 +581,7 @@ StompedSnapshot readStomped(const std::filesystem::path& path)
     ReadArchive checksum{bytes,std::size_t(size)-8}; const auto stored = checksum.word(); bytes.resize(bytes.size()-8);
     check(stamp(bytes) == stored,"Integrity stamp");
     check(std::string(bytes.begin(),bytes.begin()+8) == "DYNSTP01","File type");
-    ReadArchive reader{bytes,8}; const auto version = reader.word(); check(version >= 1 && version <= 4,"Unsupported version");
+    ReadArchive reader{bytes,8}; const auto version = reader.word(); check(version >= 1 && version <= 5,"Unsupported version");
     StompedSnapshot snapshot; snapshot.stateVersion = unsigned(version); reader.one(snapshot);
     check(reader.offset == bytes.size(),"Trailing save data"); return snapshot;
 }
