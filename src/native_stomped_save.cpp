@@ -101,8 +101,10 @@ NativeStompedSave NativeStompedSave::parse(const std::vector<std::uint8_t>& byte
     s.levels = StompedLevels::parse(s.embedded,"embedded.egg");
     const int difficulty = g.integer(120); require(difficulty >= 1 && difficulty <= 3,"Difficulty");
     bool found = false;
+    const bool beforeReload = g.flag(912) && !g.flag(913);
     for (std::size_t i = 0; i < s.levels.rounds.size(); ++i) {
-        const auto next = i+1 < s.levels.rounds.size() ? s.levels.rounds[i+1].fileOffset : s.embedded.size()-1;
+        const auto next = beforeReload ? s.levels.rounds[i].gridFileOffset :
+            i+1 < s.levels.rounds.size() ? s.levels.rounds[i+1].fileOffset : s.embedded.size()-1;
         if (next == s.nextRoundOffset) { s.roundIndex = i; found = true; break; }
     }
     require(found,"Current round offset");

@@ -65,6 +65,7 @@ void testParser()
     const auto source = fixture();
     const auto levels = StompedLevels::parse(source.bytes, "test.egg");
     expect(levels.header.bodyOffset == source.body && levels.rounds.size() == 3, "EGG round boundaries differ");
+    expect(levels.rounds[0].gridFileOffset == source.origin,"EGG grid-body offset differs from the native reload position");
     for (int difficulty = 1; difficulty <= 3; ++difficulty) {
         const auto index = levels.startingRound(difficulty);
         expect(index == std::size_t(difficulty - 1) && levels.rounds[index].title == "Round " + std::to_string(index),

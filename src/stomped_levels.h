@@ -25,6 +25,7 @@ struct StompedRound {
     std::string title;
     std::array<std::uint8_t, 256> eggSequence{}, extraSequence{};
     StompedGrid grid;
+    std::size_t gridFileOffset = 0; // Native game+592 before the one-time arrival reload.
 };
 
 struct StompedLevels {

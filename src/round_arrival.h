@@ -16,7 +16,7 @@ public:
     void beginClear() { titleAlpha_ = 0; }
     static float offscreenY(const StompedGrid& grid);
     bool active() const { return active_; }
-    bool inputBlocked() const { return active_ && !reloaded_; }
+    bool inputBlocked() const { return active_ && !reloaded_ && !initialSnap_; }
     int width() const { return width_; }
     int offset() const { return offset_; }
     unsigned titleAlpha() const { return titleAlpha_; }
@@ -25,6 +25,7 @@ private:
     int width_, offset_, targetWidth_ = 0, targetOffset_ = 0, settle_ = 0, titleDelay_ = 500;
     unsigned titleAlpha_ = 0, clearedAlpha_ = 0, hold_ = 10;
     bool active_ = false, reloaded_ = false;
+    bool initialSnap_ = false; // Native +914, only needed when importing before its first update.
 };
 
 // 0x4014F0/0x402C10: replace on tick 56, then raise the new charge for another 56 ticks.

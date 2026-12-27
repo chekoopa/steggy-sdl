@@ -44,6 +44,7 @@ StompedLevels StompedLevels::parse(const std::vector<std::uint8_t>& bytes, const
             round.title = reader.nulString(256);
             round.eggSequence = reader.bytes<256>();
             round.extraSequence = reader.bytes<256>();
+            round.gridFileOffset = reader.position();
             round.grid.originY = reader.f32();
             for (auto& cell : round.grid.cells) { cell = reader.u32(); }
             round.grid.lastRow = reader.f32();

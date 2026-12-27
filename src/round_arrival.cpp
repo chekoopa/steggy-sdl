@@ -19,6 +19,7 @@ void RoundArrival::begin(int targetWidth, int targetOffset, StompedGrid& grid)
     targetWidth_ = targetWidth; targetOffset_ = targetOffset;
     settle_ = 0; titleDelay_ = 500; titleAlpha_ = 0; clearedAlpha_ = 255; hold_ = 10;
     active_ = true; reloaded_ = false;
+    initialSnap_ = false;
     grid.originY = offscreenY(grid);
 }
 void RoundArrival::beginInitial(StompedGrid& grid)
@@ -31,6 +32,9 @@ void RoundArrival::beginInitial(StompedGrid& grid)
 bool RoundArrival::update(StompedGrid& grid, const StompedGrid& source)
 {
     if (!active_) { return false; }
+    if (initialSnap_) {
+        width_ = targetWidth_; offset_ = targetOffset_; settle_ = 0; initialSnap_ = false;
+    }
     bool changed = false;
     const auto approach = [&](int& value, int target) {
         if (value != target) { changed = true; value += value < target ? 1 : -1; }

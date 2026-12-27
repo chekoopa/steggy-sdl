@@ -316,14 +316,15 @@ void testNativeActive(SDL_Renderer* renderer, const ImageLoader& resources, cons
     auto idle = importNativeStomped(renderer,7,resources,source);
     const auto legacy = captureStomped(*idle.board,resources,idle.resource,idle.difficulty,1);
     const auto current = captureStomped(*idle.board,resources,idle.resource,idle.difficulty);
-    expect(current.state.size() == legacy.state.size()+1,"Legacy feeder layout changed");
+    expect(current.state.size() == legacy.state.size()+2 && current.state.size() ==
+        captureStomped(*idle.board,resources,idle.resource,idle.difficulty,3).state.size()+1,"Legacy feeder/arrival layout changed");
     saveStomped(directory.path/"legacy.dsv",legacy);
     auto legacyBoard = restoreStomped(renderer,7,resources,readStomped(directory.path/"legacy.dsv"));
     expect(captureStomped(*legacyBoard,resources,idle.resource,idle.difficulty).state == current.state,
         "Version 1 simulation did not migrate to the current model");
     std::vector<std::uint32_t> pixels(640*480), restoredPixels(640*480);
     for (unsigned kind = 0; kind < 8; ++kind) {
-        auto s = source; s.game.words[1460] = 1;
+        auto s = source; s.game.words[364] = 1;
         if (kind == 0) {
             s.flights.push_back(flight(s.loaded->type,s.loaded->bonus,251,400,-.6f,-.8f));
             s.game.words[348] = s.game.words[352] = s.loaded->type;
@@ -364,7 +365,7 @@ void testNativeActive(SDL_Renderer* renderer, const ImageLoader& resources, cons
         auto resumed = restoreStomped(renderer,7,resources,readStomped(directory.path/"active.dsv"));
         if (kind == 0) {
             const auto v1Flight = captureStomped(board,resources,imported.resource,imported.difficulty,1);
-            expect(snapshot.state.size() == v1Flight.state.size()+2,"Legacy projectile layout changed");
+            expect(snapshot.state.size() == v1Flight.state.size()+3,"Legacy projectile layout changed");
             resumed = restoreStomped(renderer,7,resources,v1Flight);
         }
         if (kind == 1 || kind == 4) {
@@ -542,6 +543,137 @@ void testNativeScene(SDL_Renderer* renderer, const ImageLoader& resources, const
     }
 }
 
+void testNativeTransitions(SDL_Renderer* renderer, const ImageLoader& resources, const NativeStompedSave& source,
+    const std::filesystem::path& parent)
+{
+    using namespace native_fixture;
+    const int difficulty = source.game.integer(120);
+    const auto first = source.levels.startingRound(difficulty);
+    const auto setRound = [&](NativeStompedSave& s, std::size_t index, unsigned cycles = 0) {
+        const auto& r = s.levels.rounds.at(index); auto& g = s.game;
+        s.roundIndex = index; s.sequence = r.eggSequence;
+        EggRandom random(s.selectionSeed,s.selectionSeed); s.grid = prepareStompedGrid(r.grid,random).grid;
+        s.restartOffset = std::uint32_t(s.levels.rounds[first].fileOffset);
+        s.nextRoundOffset = std::uint32_t(index+1 < s.levels.rounds.size() ? s.levels.rounds[index+1].fileOffset : s.embedded.size()-1);
+        g.words[104] = r.targetWidth; g.words[108] = r.targetWidth/2; g.words[344] = std::uint32_t(r.horizontalOffset);
+        g.words[900] = r.targetWidth; g.words[904] = std::uint32_t(r.horizontalOffset); g.words[908] = 0;
+        g.words[916] = std::max(3,r.intervalParameter-int(cycles)*2); g.words[920] = g.words[916];
+        g.words[1464] = unsigned(index-first+1)+cycles*unsigned(s.levels.rounds.size()-first);
+        g.words[364] = g.words[1460] = g.words[1576] = 0; g.words[912] = g.words[914] = g.words[1568] = 0;
+        g.words[913] = g.words[176] = 1; g.words[1548] = 255; g.words[1552] = g.words[1572] = 0;
+        g.words[1436] = 1; unsigned last = 255;
+        while (last > 0 && r.eggSequence[last] == 20) { --last; }
+        g.words[1440] = r.extraSequence[last] ? 255 : last;
+        g.strings[1497] = r.title; g.strings[1476] = "Round "+std::to_string(g.words[1464]);
+        number(g,892,r.grid.originY); g.words[896] = 0;
+        s.sling.words[2644] = 250+g.words[344]; s.sling.words[2724] = s.sling.words[2732] = 0; s.replacing.reset();
+    };
+    TestDirectory directory(parent);
+    std::vector<std::uint32_t> pixels(640*480), otherPixels(640*480);
+    for (unsigned phase = 0; phase < 3; ++phase) {
+        auto s = source;
+        if (phase == 0) { setRound(s,first); }
+        const auto& r = s.levels.rounds.at(s.roundIndex);
+        const auto empty = std::find(r.grid.cells.begin(),r.grid.cells.end(),0);
+        expect(empty != r.grid.cells.end(),"Arrival fixture needs a source empty cell");
+        const auto marker = std::size_t(empty-r.grid.cells.begin()); s.grid.cells[marker] = 9;
+        s.game.words[912] = 1; s.game.words[176] = 0; s.game.words[914] = phase == 0;
+        s.game.words[913] = phase == 2; s.game.words[908] = phase == 0 ? 49 : 0;
+        s.game.words[1548] = phase == 0 ? 0 : phase == 1 ? 80 : 255;
+        s.game.words[1552] = phase == 2 ? 3 : 10;
+        if (phase < 2) {
+            s.game.words[104] = r.targetWidth-(phase == 0 ? 20 : 6); s.game.words[108] = s.game.words[104]/2;
+            s.game.words[344] = std::uint32_t(r.horizontalOffset+(phase == 0 ? 7 : 4));
+            s.sling.words[2644] = 250+s.game.words[344]; s.game.words[920] = 100;
+            s.grid.originY = RoundArrival::offscreenY(s.grid); s.nextRoundOffset = std::uint32_t(r.gridFileOffset);
+            number(s.game,892,-50); s.game.words[896] = 0;
+        } else { s.grid.originY = -55; number(s.game,892,r.grid.originY); s.game.words[896] = 1; }
+        const auto bytes = encode(s); const auto parsed = NativeStompedSave::parse(bytes);
+        expect(parsed.roundIndex == s.roundIndex,"Native grid-body position selected the wrong round");
+        auto imported = importNativeStomped(renderer,7,resources,parsed); auto& b = *imported.board;
+        expect(b.enteringRound() && b.grid().cells[marker] == 9 && b.boardWidth() == int(s.game.words[104]),"Arrival import snapped or reloaded before Update");
+        const auto snapshot = captureStomped(b,resources,imported.resource,difficulty);
+        saveStomped(directory.path/"arrival.dsv",snapshot);
+        auto resumed = restoreStomped(renderer,7,resources,readStomped(directory.path/"arrival.dsv"));
+        if (phase == 0) {
+            bool failed = false;
+            try { captureStomped(b,resources,imported.resource,difficulty,3); } catch (const std::exception&) { failed = true; }
+            expect(failed,"Version 3 export dropped a pending initial snap");
+            auto input = importNativeStomped(renderer,7,resources,parsed);
+            input.board->handleEvent(pointer(SDL_MOUSEBUTTONDOWN,400,0),true);
+            expect(input.board->shotInFlight(),"Imported initial entry blocked native pre-update input");
+        }
+        for (unsigned tick = 0; tick < 240; ++tick) {
+            b.update(); resumed->update();
+            if (tick%40 == 0) {
+                expect(captureStomped(b,resources,imported.resource,difficulty).state ==
+                    captureStomped(*resumed,resources,imported.resource,difficulty).state,"Imported arrival diverged after F5 reload");
+            }
+            if (phase == 0 && tick == 0) {
+                expect(b.boardWidth() == r.targetWidth && b.horizontalOffset() == r.horizontalOffset && (b.grid().cells[marker]&255) == 0,
+                    "Initial native entry did not snap and reload on its first tick");
+            }
+            if (phase == 1 && tick < 54) { expect((b.grid().cells[marker]&255) == 9,"Arrival reloaded the grid before geometry settled"); }
+            if (phase == 1 && tick == 54) { expect((b.grid().cells[marker]&255) == 0,"Arrival missed its one-time reload at tick 55"); }
+            if (phase == 2) { expect((b.grid().cells[marker]&255) == 9,"Already-reloaded native entry rebuilt its saved grid"); }
+        }
+        expect(!b.enteringRound() && b.grid().originY >= r.grid.originY,"Imported arrival did not finish its title and descent");
+    }
+    const auto clearBonus = difficulty == 1 ? 500u : difficulty == 2 ? 1000u : 2000u;
+    for (unsigned which = 0; which < 5; ++which) {
+        const unsigned count = which == 0 ? 0 : which == 1 ? 199 : which == 2 ? 200 : 399;
+        auto s = source; if (which == 4) { setRound(s,s.levels.rounds.size()-1); }
+        s.game.words[1568] = 1; s.game.words[176] = s.game.words[364] = 0;
+        s.game.words[1576] = count; s.game.words[1572] = count == 0 ? 0 : 255; s.game.words[332] = 0xffffffffu;
+        s.game.words[920] = 100; s.game.words[1448] = s.game.words[1452] = s.game.words[300] = s.game.words[1548] = 0;
+        s.grid.cells.fill(0); s.grid.attachments.clear(); s.grid.lastRow = 0; s.grid.originY = count == 0 ? 25.f : -25.f;
+        for (unsigned i = 0; i < 4; ++i) { s.grid.serializedTail[i] = std::uint8_t(100u>>(i*8)); }
+        s.game.words[568] = source.game.words.at(568)+(count >= 200 ? clearBonus : 0);
+        if (count >= 200) {
+            auto popup = scene(6,250,270); popup.fields.strings[16] = "+"+std::to_string(clearBonus);
+            popup.fields.words[20] = unsigned(popup.fields.strings[16].size()); popup.fields.words[32] = 400-count; number(popup.fields,36,0);
+            s.popups.push_back(popup);
+        }
+        auto imported = importNativeStomped(renderer,7,resources,NativeStompedSave::parse(encode(s))); auto& b = *imported.board;
+        const auto originalIndex = s.roundIndex;
+        expect(b.clearingRound() && b.score() == s.game.words.at(568) && b.gameTime() == source.game.words.at(460),"Clearing import restarted the phase or score");
+        saveStomped(directory.path/"clear.dsv",captureStomped(b,resources,imported.resource,difficulty));
+        auto resumed = restoreStomped(renderer,7,resources,readStomped(directory.path/"clear.dsv"));
+        for (unsigned tick = 0; tick < 650; ++tick) {
+            b.update(); resumed->update();
+            if (tick == 0 && count == 199) { expect(b.score() == source.game.words.at(568)+clearBonus,"Native clear bonus was not awarded at tick 200"); }
+            if (tick == 0 && count >= 200) { expect(b.score() == s.game.words.at(568),"Native clear bonus was awarded twice"); }
+            if (b.clearingRound()) { expect(b.gameTime() == source.game.words.at(460),"Imported clearing advanced gameplay time"); }
+            if (tick%50 == 0) {
+                b.draw(); expect(SDL_RenderReadPixels(renderer,nullptr,SDL_PIXELFORMAT_ARGB8888,pixels.data(),640*4) == 0,SDL_GetError());
+                resumed->draw(); expect(SDL_RenderReadPixels(renderer,nullptr,SDL_PIXELFORMAT_ARGB8888,otherPixels.data(),640*4) == 0,SDL_GetError());
+                expect(pixels == otherPixels && captureStomped(b,resources,imported.resource,difficulty).state ==
+                    captureStomped(*resumed,resources,imported.resource,difficulty).state,"Native clearing/next entry diverged after F5 reload");
+            }
+        }
+        expect(b.roundIndex() == (originalIndex+1 < s.levels.rounds.size() ? originalIndex+1 : first) &&
+            b.roundNumber() == s.game.words.at(1464)+1 && b.score() == source.game.words.at(568)+clearBonus,
+            "Native clearing did not advance exactly once with exactly one clear bonus");
+        if (which == 4) { expect(b.roundInterval() == std::max(3,b.round().intervalParameter-2),"Native EOF wrap lost its cycle adjustment"); }
+    }
+    // The trigger is +364, including when no projectile has completed yet (+1460==0).
+    auto fired = source; fired.grid.cells.fill(0); fired.grid.attachments.clear(); fired.grid.lastRow = 0;
+    fired.game.words[364] = 1; fired.game.words[1460] = 0;
+    auto triggered = importNativeStomped(renderer,7,resources,NativeStompedSave::parse(encode(fired)));
+    triggered.board->update(); expect(triggered.board->clearingRound(),"Native first-shot flag was confused with completed-shot count");
+    for (unsigned kind = 0; kind < 4; ++kind) {
+        auto bad = source;
+        if (kind == 0) { bad.game.words[912] = bad.game.words[1568] = 1; }
+        else if (kind == 1) { bad.game.words[914] = 1; }
+        else if (kind == 2) { bad.game.words[1576] = 400; }
+        else { bad.game.words[912] = 1; bad.game.words[913] = 0; } // Still points to next marker, not the grid body.
+        bool failed = false;
+        try { auto rejected = importNativeStomped(renderer,7,resources,NativeStompedSave::parse(encode(bad))); }
+        catch (const std::exception&) { failed = true; }
+        expect(failed,"An inconsistent native round phase/offset was accepted");
+    }
+}
+
 void originalTitleCapture(const std::filesystem::path& data, const std::filesystem::path& parent)
 {
     std::unique_ptr<SDL_Surface, decltype(&SDL_FreeSurface)> surface(
@@ -622,6 +754,7 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
         expect(failed,"A malformed native flight was silently dropped");
         testNativeActive(renderer.get(),resources,native,parent);
         testNativeScene(renderer.get(),resources,native,parent);
+        testNativeTransitions(renderer.get(),resources,native,parent);
         std::cout << name << ": native grid/score/queue import, portable reload and firing passed\n";
     }
     // Continue lists all native headers, even modes whose gameplay is not ported.

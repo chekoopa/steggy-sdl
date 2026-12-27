@@ -105,6 +105,8 @@ struct StompedSnapshotCodec {
     }
     template<class A> static void visit(A& a, RoundArrival& t) {
         a(t.width_,t.offset_,t.targetWidth_,t.targetOffset_,t.settle_,t.titleDelay_,t.titleAlpha_,t.clearedAlpha_,t.hold_,t.active_,t.reloaded_);
+        if (a.version >= 4) { a(t.initialSnap_); }
+        else { check(!t.initialSnap_,"Initial geometry snap needs version 4"); }
         check(t.width_ >= 57 && t.width_ <= 490 && t.offset_ >= -490 && t.offset_ <= 490 && t.titleAlpha_ <= 255 && t.clearedAlpha_ <= 255,"Round entry geometry");
     }
     template<class A> static void visit(A& a, ChargeSwap& t) {
@@ -197,7 +199,7 @@ struct StompedSnapshotCodec {
     template<class A> static void visit(A& a, StompedSnapshot& t) {
         a(t.resource,t.difficulty,t.resourceStamp,t.state);
         check(t.difficulty >= 1 && t.difficulty <= 3 && !t.resource.empty() && t.resource.size() <= 512,"Save metadata");
-        check(t.stateVersion >= 1 && t.stateVersion <= 3,"Unsupported version");
+        check(t.stateVersion >= 1 && t.stateVersion <= 4,"Unsupported version");
     }
     template<class A> static void visit(A& a, Image& t) { a(t.width,t.height,t.pixels); }
     template<class A> static void visit(A& a, StompedSet& t) { a(t.resource,t.name,t.difficultyEntries,t.difficultyMask,t.thumbnail,t.bodyOffset); }
@@ -225,7 +227,7 @@ template<> FallingEgg makeValue() { return FallingEgg({{0,0},1},StompedGrid{},49
 
 struct WriteArchive {
     std::vector<std::uint8_t> bytes;
-    unsigned version = 3;
+    unsigned version = 4;
     void word(std::uint64_t value, unsigned size = 8) { for (unsigned i = 0; i < size; ++i) { bytes.push_back(std::uint8_t(value>>(i*8))); } }
     template<class... T> void operator()(const T&... values) { (one(values),...); }
     void one(bool value) { word(value,1); }
@@ -245,7 +247,7 @@ struct WriteArchive {
 struct ReadArchive {
     const std::vector<std::uint8_t>& bytes;
     std::size_t offset = 0;
-    unsigned version = 3;
+    unsigned version = 4;
     std::uint64_t word(unsigned size = 8) {
         check(size <= bytes.size()-offset,"Truncated field"); std::uint64_t value = 0;
         for (unsigned i = 0; i < size; ++i) { value |= std::uint64_t(bytes[offset++])<<(i*8); } return value;
@@ -358,9 +360,11 @@ void StompedSnapshotCodec::importNative(StompedBoardPreview& b, const NativeStom
     const auto& feeder = s.feeder;
     check(!s.flash,"Native board flash is not supported yet");
     check(s.effects.size() <= 1024 && s.scene.size()+s.popups.size() <= 20000,"Native scene object count");
-    check(!g.flag(304) && !g.flag(305) && !g.flag(306) && !g.flag(364) && g.flag(176) &&
-        !g.flag(912) && g.flag(913) && !g.flag(914) && !g.flag(1568) && !g.integer(1576),
-        "Native save must be in an active, settled round");
+    const bool entering = g.flag(912), reloaded = g.flag(913), initial = g.flag(914), clearing = g.flag(1568);
+    check(!g.flag(304) && !g.flag(305) && !g.flag(306) && g.integer(124) == 0 && g.number(888) == 0,
+        "Native loss, alternate mode or vertical impulse is not supported yet");
+    check(!(entering && clearing) && (!initial || (entering && !reloaded)) && (entering || reloaded) &&
+        (entering || clearing || g.flag(176)),"Native round phase flags");
     check(!feeder.flag(48),"Native special feeder alert is not supported yet");
     const auto carried = [](const std::optional<NativeSavedEgg>& egg) -> std::optional<CarriedEgg> {
         if (!egg) { return {}; }
@@ -387,11 +391,14 @@ void StompedSnapshotCodec::importNative(StompedBoardPreview& b, const NativeStom
     check(number > relative && (number-1-relative) % (b.levels_.rounds.size()-first) == 0,"Native round cycle");
     b.progress_.first_ = first; b.progress_.index_ = s.roundIndex;
     b.progress_.roundNumber_ = number; b.progress_.cycles_ = (number-1-relative)/(b.levels_.rounds.size()-first);
-    b.progress_.fired_ = g.flag(1460);
-    b.progress_.clearing_ = false; b.progress_.fade_ = nonnegative(1572); b.progress_.settlementTicks_ = 0;
+    b.progress_.fired_ = g.flag(364); // +1460 counts completed shots; +364 is set when firing.
+    b.progress_.clearing_ = clearing; b.progress_.fade_ = nonnegative(1572); b.progress_.settlementTicks_ = nonnegative(1576);
+    check(b.progress_.fade_ <= 255 && b.progress_.settlementTicks_ < 400 &&
+        (clearing || b.progress_.settlementTicks_ == 0) && (!clearing || s.flights.empty()),"Native clearing clock or in-flight clearing state");
     const auto& round = b.round();
     check(g.integer(916) == b.roundInterval() && s.sequence == round.eggSequence &&
-        s.restartOffset == b.levels_.rounds[first].fileOffset && g.strings.at(1497) == round.title,
+        s.restartOffset == b.levels_.rounds[first].fileOffset && g.strings.at(1497) == round.title &&
+        g.integer(900) == round.targetWidth && g.integer(904) == round.horizontalOffset,
         "Native round metadata differs from EGG");
     b.grid_ = s.grid; // The saved grid, including removed cells, flags and attachments.
     b.validateRound(StompedRound{0,g.integer(104),g.integer(344),g.integer(916),round.parameter,"",{}, {},b.grid_});
@@ -415,7 +422,8 @@ void StompedSnapshotCodec::importNative(StompedBoardPreview& b, const NativeStom
     b.pressure_.reset(g.integer(916),b.grid_);
     b.pressure_.remaining_ = g.integer(920); b.pressure_.meter_ = g.integer(1448); b.pressure_.meterTarget_ = g.integer(1452);
     b.pressure_.targetY_ = g.number(892); b.pressure_.descending_ = g.flag(896); b.pressure_.cachedBottom_ = tail(0);
-    check(b.pressure_.remaining_ > 0 && b.pressure_.remaining_ <= b.pressure_.interval_ &&
+    check(((entering && !reloaded) ? b.pressure_.remaining_ >= 0 && b.pressure_.remaining_ <= 1000000 :
+        clearing ? b.pressure_.remaining_ == 100 : b.pressure_.remaining_ > 0 && b.pressure_.remaining_ <= b.pressure_.interval_) &&
         b.pressure_.meter_ >= 0 && b.pressure_.meter_ <= 138 && b.pressure_.meterTarget_ >= 0 && b.pressure_.meterTarget_ <= 138,
         "Native pressure counters");
     b.mamaWarning_.ticks_ = nonnegative(1444);
@@ -423,7 +431,9 @@ void StompedSnapshotCodec::importNative(StompedBoardPreview& b, const NativeStom
     b.arrival_.targetWidth_ = g.integer(900); b.arrival_.targetOffset_ = g.integer(904);
     b.arrival_.settle_ = g.integer(908); b.arrival_.titleAlpha_ = nonnegative(1548); b.arrival_.hold_ = nonnegative(1552);
     b.arrival_.titleDelay_ = 500; // 0x40F6B0 explicitly resets the unsaved title clock.
-    b.arrival_.clearedAlpha_ = nonnegative(1572); b.arrival_.active_ = false; b.arrival_.reloaded_ = true;
+    b.arrival_.clearedAlpha_ = nonnegative(1572); b.arrival_.active_ = entering; b.arrival_.reloaded_ = reloaded;
+    b.arrival_.initialSnap_ = initial;
+    check(b.arrival_.titleAlpha_ <= 255 && b.arrival_.hold_ <= 10 && b.arrival_.settle_ >= -1000000 && b.arrival_.settle_ <= 49,"Native arrival clock");
     b.queue_.reset(round); b.queue_.types_ = s.sequence;
     b.queue_.position_ = nonnegative(1436); b.queue_.lastScripted_ = nonnegative(1440);
     b.queue_.excluded_ = g.integer(348); b.queue_.previous_ = g.integer(352);
@@ -432,7 +442,7 @@ void StompedSnapshotCodec::importNative(StompedBoardPreview& b, const NativeStom
     b.queue_.bonuses_ = round.extraSequence;
     b.scoring_.total_ = nonnegative(568); b.scoring_.comboIndex_ = g.integer(332);
     b.scoring_.bestCombo_ = g.integer(464); b.scoring_.awards_.clear();
-    b.scoring_.clearing_ = b.scoring_.bonusGiven_ = false;
+    b.scoring_.clearing_ = clearing; b.scoring_.bonusGiven_ = clearing && b.progress_.settlementTicks_ >= 200;
     b.scoreTag_ = g.words.at(576); b.gameTime_ = nonnegative(460); b.babiesHatched_ = nonnegative(468);
     b.angle_ = sling.integer(20); b.mouseX_ = sling.integer(2636); b.mouseY_ = sling.integer(2640);
     b.loaded_.reset(); b.loadedSpark_ = 0;
@@ -502,7 +512,7 @@ ImportedStompedGame importNativeStomped(SDL_Renderer* renderer, Uint32 windowId,
 
 StompedSnapshot captureStomped(const StompedBoardPreview& board, const ImageLoader& resources, const std::string& resource, int difficulty, unsigned stateVersion)
 {
-    check(stateVersion >= 1 && stateVersion <= 3,"Unsupported version");
+    check(stateVersion >= 1 && stateVersion <= 4,"Unsupported version");
     check(!board.pressure().lost(),"Finished game");
     check(StompedSnapshotCodec::difficulty(board) == difficulty,"Difficulty metadata");
     WriteArchive actualLevels, expectedLevels;
@@ -514,7 +524,7 @@ StompedSnapshot captureStomped(const StompedBoardPreview& board, const ImageLoad
 std::unique_ptr<StompedBoardPreview> restoreStomped(SDL_Renderer* renderer, Uint32 windowId, const ImageLoader& resources, const StompedSnapshot& snapshot)
 {
     check(snapshot.difficulty >= 1 && snapshot.difficulty <= 3,"Difficulty");
-    check(snapshot.stateVersion >= 1 && snapshot.stateVersion <= 3,"Unsupported version");
+    check(snapshot.stateVersion >= 1 && snapshot.stateVersion <= 4,"Unsupported version");
     check(stamp(resources.readBinary(snapshot.resource,32*1024*1024)) == snapshot.resourceStamp,"The EGG data changed");
     auto board = std::make_unique<StompedBoardPreview>(renderer,windowId,resources,StompedLevels::load(resources,snapshot.resource),snapshot.difficulty,0);
     ReadArchive reader{snapshot.state,0,snapshot.stateVersion}; reader.one(*board); check(reader.offset == snapshot.state.size(),"Trailing simulation data");
@@ -545,7 +555,7 @@ StompedSnapshot readStomped(const std::filesystem::path& path)
     ReadArchive checksum{bytes,std::size_t(size)-8}; const auto stored = checksum.word(); bytes.resize(bytes.size()-8);
     check(stamp(bytes) == stored,"Integrity stamp");
     check(std::string(bytes.begin(),bytes.begin()+8) == "DYNSTP01","File type");
-    ReadArchive reader{bytes,8}; const auto version = reader.word(); check(version >= 1 && version <= 3,"Unsupported version");
+    ReadArchive reader{bytes,8}; const auto version = reader.word(); check(version >= 1 && version <= 4,"Unsupported version");
     StompedSnapshot snapshot; snapshot.stateVersion = unsigned(version); reader.one(snapshot);
     check(reader.offset == bytes.size(),"Trailing save data"); return snapshot;
 }
