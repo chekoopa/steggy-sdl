@@ -316,17 +316,22 @@ void testNativeActive(SDL_Renderer* renderer, const ImageLoader& resources, cons
     auto idle = importNativeStomped(renderer,7,resources,source);
     const auto legacy = captureStomped(*idle.board,resources,idle.resource,idle.difficulty,1);
     const auto current = captureStomped(*idle.board,resources,idle.resource,idle.difficulty);
-    expect(current.state.size() == legacy.state.size()+3 && current.state.size() ==
-        captureStomped(*idle.board,resources,idle.resource,idle.difficulty,3).state.size()+2,"Legacy feeder/arrival layout changed");
+    expect(current.state.size() == legacy.state.size()+8 && current.state.size() ==
+        captureStomped(*idle.board,resources,idle.resource,idle.difficulty,3).state.size()+7,"Legacy feeder/arrival layout changed");
     saveStomped(directory.path/"legacy.dsv",legacy);
     auto legacyBoard = restoreStomped(renderer,7,resources,readStomped(directory.path/"legacy.dsv"));
     expect(captureStomped(*legacyBoard,resources,idle.resource,idle.difficulty).state == current.state,
         "Version 1 simulation did not migrate to the current model");
     const auto v4 = captureStomped(*idle.board,resources,idle.resource,idle.difficulty,4);
     auto v4Board = restoreStomped(renderer,7,resources,v4);
-    expect(v4.state.size()+1 == current.state.size() &&
+    expect(v4.state.size()+6 == current.state.size() &&
         captureStomped(*v4Board,resources,idle.resource,idle.difficulty).state == current.state,
         "Version 4 did not default the new charge flash to absent");
+    const auto v5 = captureStomped(*idle.board,resources,idle.resource,idle.difficulty,5);
+    auto v5Board = restoreStomped(renderer,7,resources,v5);
+    expect(v5.state.size()+5 == current.state.size() &&
+        captureStomped(*v5Board,resources,idle.resource,idle.difficulty).state == current.state,
+        "Version 5 did not default the new impulse and special alert fields");
     std::vector<std::uint32_t> pixels(640*480), restoredPixels(640*480);
     for (unsigned kind = 0; kind < 8; ++kind) {
         auto s = source; s.game.words[364] = 1;
@@ -370,7 +375,7 @@ void testNativeActive(SDL_Renderer* renderer, const ImageLoader& resources, cons
         auto resumed = restoreStomped(renderer,7,resources,readStomped(directory.path/"active.dsv"));
         if (kind == 0) {
             const auto v1Flight = captureStomped(board,resources,imported.resource,imported.difficulty,1);
-            expect(snapshot.state.size() == v1Flight.state.size()+4,"Legacy projectile layout changed");
+            expect(snapshot.state.size() == v1Flight.state.size()+9,"Legacy projectile layout changed");
             resumed = restoreStomped(renderer,7,resources,v1Flight);
         }
         if (kind == 1 || kind == 4) {
@@ -417,7 +422,7 @@ void testNativeActive(SDL_Renderer* renderer, const ImageLoader& resources, cons
         else if (kind == 2) { number(bad.flights[0],12,3); }
         else if (kind == 3) { bad.sling.words[2732] = 2; }
         else if (kind == 4) { bad.thrown = bad.held; number(bad.feeder,24,3); }
-        else { bad.feeder.words[48] = 1; }
+        else { bad.feeder.words[52] = 1000001; }
         bool failed = false;
         try { auto rejected = importNativeStomped(renderer,7,resources,NativeStompedSave::parse(encode(bad))); }
         catch (const std::exception&) { failed = true; }
@@ -870,6 +875,101 @@ void testNativeLateFlights(SDL_Renderer* renderer, const ImageLoader& resources,
     std::cout << "Native late flights across win, Cleared, entry, crushing and Game Over passed\n";
 }
 
+void testNativeImpulseAndAlert(SDL_Renderer* renderer, const ImageLoader& resources,
+    const NativeStompedSave& source, const std::filesystem::path& parent)
+{
+    using namespace native_fixture;
+    TestDirectory directory(parent);
+    const auto import = [&](const NativeStompedSave& s) {
+        return importNativeStomped(renderer,7,resources,NativeStompedSave::parse(encode(s)));
+    };
+    for (unsigned kind = 0; kind < 9; ++kind) {
+        auto s = source; auto& f = s.feeder; auto& g = s.game;
+        const bool special = kind != 3 && kind != 8;
+        f.words[48] = special; f.words[52] = kind == 1 ? 2 : kind == 2 ? 35 : 0; f.words[56] = 0;
+        number(f,16,kind == 2 ? 16.f : 0.f);
+        const float impulse = kind < 3 ? 0.f : kind == 7 ? -2.f : kind == 8 ? .5f : 4.f;
+        number(g,888,impulse);
+        if (kind == 3 || kind == 8) { g.words[896] = 1; number(g,892,58); }
+        if (kind == 4) {
+            g.words[912] = g.words[913] = 1; g.words[176] = 0; g.words[1548] = 255; g.words[1552] = 3;
+            s.grid.originY = -55; g.words[896] = 1; number(g,892,25);
+        }
+        if (kind == 5) {
+            g.words[1568] = 1; g.words[176] = g.words[364] = 0; g.words[1572] = 255; g.words[1576] = 399;
+            g.words[920] = 100; g.words[332] = 0xffffffffu;
+            s.grid.originY = -25; s.grid.cells.fill(0); s.grid.lastRow = 0; s.grid.attachments.clear(); s.marks.clear();
+            for (unsigned i = 0; i < 4; ++i) { s.grid.serializedTail[i] = std::uint8_t(100u>>(i*8)); }
+        }
+        if (kind == 6) {
+            s.grid.originY = 39; s.grid.lastRow = 10;
+            s.effects = {effect(5)}; g.words[300] = 16;
+        }
+        if (kind == 7) {
+            s.loaded.reset(); s.thrown = s.held; s.thrown->x = float(265+g.integer(344)); s.thrown->y = 420;
+            number(f,24,4); number(f,28,0);
+        }
+        auto game = import(s); auto& b = *game.board;
+        const auto initial = captureStomped(b,resources,game.resource,game.difficulty);
+        bool rejected = false; try { captureStomped(b,resources,game.resource,game.difficulty,5); } catch (const std::exception&) { rejected = true; }
+        expect(rejected,"Legacy snapshot discarded a pending impulse or special alert");
+        saveStomped(directory.path/"impulse-alert.dsv",initial);
+        auto resumed = restoreStomped(renderer,7,resources,readStomped(directory.path/"impulse-alert.dsv"));
+        b.handleEvent(key(SDLK_ESCAPE),true);
+        for (unsigned tick = 0; tick < 30; ++tick) { b.update(); }
+        b.handleEvent(key(SDLK_ESCAPE),true);
+        expect(captureStomped(b,resources,game.resource,game.difficulty).state == initial.state,"Pause advanced a restored impulse/alert");
+        std::vector<std::uint32_t> pixels(640*480), restoredPixels(640*480);
+        for (unsigned tick = 1; tick <= 140; ++tick) {
+            const bool wasEntering = b.enteringRound(); const float oldY = b.grid().originY;
+            b.update(); resumed->update();
+            if (kind == 0 && (tick == 1 || tick == 17 || tick == 18 || tick == 20 || tick == 21)) {
+                expect(b.feeder().alertVisible() == (tick <= 17 || tick == 21),"Special alert lost the 35/5 shared-clock boundary");
+            }
+            if (kind == 1 && (tick == 1 || tick == 3 || tick == 4 || tick == 20 || tick == 21 || tick == 24)) {
+                expect(b.feeder().alertVisible() == (tick <= 3 || tick == 21),"Special alert changed the order of its two decrements");
+            }
+            if (kind == 2 && (tick == 1 || tick == 17 || tick == 18)) {
+                expect(b.feeder().alertVisible() == (tick == 18),"Hidden actor incorrectly ran the extra alert pass");
+            }
+            if (kind == 3 && tick == 1) { expect(b.grid().originY == 21,"Native impulse was replaced with ordinary descent"); }
+            if (kind == 4 && tick <= 3) { expect(b.grid().originY == -55+2*float(tick),"Entry applied the suspended impulse"); }
+            if (kind == 4 && tick == 4) { expect(!wasEntering && b.grid().originY == oldY-4,"Entry consumed the suspended impulse speed"); }
+            if (kind == 6 && tick == 1) { expect(std::abs(b.grid().originY-38.9f) < .00001f,"Danger did not freeze the impulse before Raise"); }
+            if (kind == 6 && tick == 40) { expect(b.grid().originY < 30,"Raise did not release the saved impulse after rescue"); }
+            if (kind == 7 && tick == 1) { expect(!b.feeder().thrown() && b.hasLoadedEgg(),"Special alert skipped the delivery tick"); }
+            if (kind == 8 && tick == 1) {
+                expect(b.grid().originY == 24.5f,"Sub-unit native impulse was dropped before movement");
+                captureStomped(b,resources,game.resource,game.difficulty,5); // Both new fields are now inactive.
+            }
+            if (tick%10 == 0) {
+                expect(captureStomped(b,resources,game.resource,game.difficulty).state ==
+                    captureStomped(*resumed,resources,game.resource,game.difficulty).state,"Impulse/special alert diverged after F5");
+            }
+            if (tick%35 == 0) {
+                b.draw(); expect(SDL_RenderReadPixels(renderer,nullptr,SDL_PIXELFORMAT_ARGB8888,pixels.data(),640*4) == 0,SDL_GetError());
+                resumed->draw(); expect(SDL_RenderReadPixels(renderer,nullptr,SDL_PIXELFORMAT_ARGB8888,restoredPixels.data(),640*4) == 0,SDL_GetError());
+                expect(pixels == restoredPixels,"Impulse/special alert rendering diverged after F5");
+            }
+        }
+        if (kind == 0) {
+            b.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,400,0),true);
+            expect(b.shotInFlight(),"Special actor flag blocked a normal shot");
+            captureStomped(b,resources,game.resource,game.difficulty,5); // A real throw cleared +48.
+        }
+    }
+    auto emptyHand = source; emptyHand.feeder.words[48] = 1; emptyHand.held.reset();
+    auto empty = import(emptyHand); empty.board->handleEvent(pointer(SDL_MOUSEBUTTONDOWN,400,0),true);
+    bool rejected = false; try { captureStomped(*empty.board,resources,empty.resource,empty.difficulty,5); } catch (const std::exception&) { rejected = true; }
+    expect(rejected,"A throw without a held egg cleared the special alert flag");
+    for (float value : {-1001.f,1001.f}) {
+        auto bad = source; number(bad.game,888,value); rejected = false;
+        try { auto game = import(bad); } catch (const std::exception&) { rejected = true; }
+        expect(rejected,"Out-of-range native impulse was accepted");
+    }
+    std::cout << "Native impulse/damping, suspended entry/clear, special alert and F5 passed\n";
+}
+
 void originalTitleCapture(const std::filesystem::path& data, const std::filesystem::path& parent)
 {
     std::unique_ptr<SDL_Surface, decltype(&SDL_FreeSurface)> surface(
@@ -953,6 +1053,7 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
         testNativeTransitions(renderer.get(),resources,native,parent);
         testNativeChargeFlashAndLoss(renderer.get(),resources,native,parent);
         testNativeLateFlights(renderer.get(),resources,native,parent);
+        testNativeImpulseAndAlert(renderer.get(),resources,native,parent);
         std::cout << name << ": native grid/score/queue import, portable reload and firing passed\n";
     }
     // Continue lists all native headers, even modes whose gameplay is not ported.

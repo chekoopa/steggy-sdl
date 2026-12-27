@@ -76,6 +76,9 @@ struct StompedSnapshotCodec {
         a(t.held_,t.thrown_,t.hidden_,t.bob_,t.throwVy_,t.phase_,t.blocked_,t.invalid_,t.alertTicks_,t.alertVisible_);
         if (a.version >= 2) { a(t.selectPending_); }
         else { check(!t.selectPending_,"Pending feeder selection needs version 2"); }
+        if (a.version >= 6) { a(t.specialAlert_); }
+        else { check(!t.specialAlert_,"Special feeder alert needs version 6"); }
+        check(t.alertTicks_ >= -1000000 && t.alertTicks_ <= 1000000,"Feeder alert clock");
     }
     template<class A> static void visit(A& a, Tank& t) {
         a(t.pose_,t.eyes_,t.phrase_,t.syllable_,t.count_,t.idleTicks_,t.blinkTicks_,t.frames_,t.durations_);
@@ -147,6 +150,9 @@ struct StompedSnapshotCodec {
     }
     template<class A> static void visit(A& a, StompedPressure& t) {
         a(t.interval_,t.remaining_,t.meter_,t.meterTarget_,t.targetY_,t.cachedBottom_,t.descending_,t.flash_,t.dangerTicks_,t.flashTicks_,t.gameOverAlpha_,t.phase_);
+        if (a.version >= 6) { a(t.impulse_); }
+        else { check(t.impulse_ == 0,"Vertical impulse needs version 6"); }
+        check(std::abs(t.impulse_) <= 1000.f,"Vertical impulse range");
         check(unsigned(t.phase_) <= 2 && t.flashTicks_ <= 25 && t.gameOverAlpha_ <= 255 && t.interval_ >= 3,"Pressure state");
     }
     template<class A> static void visit(A& a, MamaWarning& t) {
@@ -205,7 +211,7 @@ struct StompedSnapshotCodec {
     template<class A> static void visit(A& a, StompedSnapshot& t) {
         a(t.resource,t.difficulty,t.resourceStamp,t.state);
         check(t.difficulty >= 1 && t.difficulty <= 3 && !t.resource.empty() && t.resource.size() <= 512,"Save metadata");
-        check(t.stateVersion >= 1 && t.stateVersion <= 5,"Unsupported version");
+        check(t.stateVersion >= 1 && t.stateVersion <= 6,"Unsupported version");
     }
     template<class A> static void visit(A& a, Image& t) { a(t.width,t.height,t.pixels); }
     template<class A> static void visit(A& a, StompedSet& t) { a(t.resource,t.name,t.difficultyEntries,t.difficultyMask,t.thumbnail,t.bodyOffset); }
@@ -233,7 +239,7 @@ template<> FallingEgg makeValue() { return FallingEgg({{0,0},1},StompedGrid{},49
 
 struct WriteArchive {
     std::vector<std::uint8_t> bytes;
-    unsigned version = 5;
+    unsigned version = 6;
     void word(std::uint64_t value, unsigned size = 8) { for (unsigned i = 0; i < size; ++i) { bytes.push_back(std::uint8_t(value>>(i*8))); } }
     template<class... T> void operator()(const T&... values) { (one(values),...); }
     void one(bool value) { word(value,1); }
@@ -253,7 +259,7 @@ struct WriteArchive {
 struct ReadArchive {
     const std::vector<std::uint8_t>& bytes;
     std::size_t offset = 0;
-    unsigned version = 5;
+    unsigned version = 6;
     std::uint64_t word(unsigned size = 8) {
         check(size <= bytes.size()-offset,"Truncated field"); std::uint64_t value = 0;
         for (unsigned i = 0; i < size; ++i) { value |= std::uint64_t(bytes[offset++])<<(i*8); } return value;
@@ -367,8 +373,7 @@ void StompedSnapshotCodec::importNative(StompedBoardPreview& b, const NativeStom
     check(s.effects.size() <= 1024 && s.scene.size()+s.popups.size() <= 20000,"Native scene object count");
     const bool entering = g.flag(912), reloaded = g.flag(913), initial = g.flag(914), clearing = g.flag(1568);
     const bool lost = g.flag(304), gameOver = g.flag(305), results = g.flag(306);
-    check(g.integer(124) == 0 && g.number(888) == 0,
-        "Native alternate mode or vertical impulse is not supported yet");
+    check(g.integer(124) == 0,"Native alternate mode is not supported yet");
     check((!gameOver || lost) && (!lost || (!entering && !clearing && g.flag(176))) &&
         g.integer(320) >= 0 && g.integer(320) <= 255 &&
         (!lost || (results ? g.integer(308) == 0 : g.integer(308) >= 1 && g.integer(308) <= 350)) &&
@@ -376,7 +381,6 @@ void StompedSnapshotCodec::importNative(StompedBoardPreview& b, const NativeStom
         (!gameOver || s.grid.originY == 496.f),"Native loss phase or result clock");
     check(!(entering && clearing) && (!initial || (entering && !reloaded)) && (entering || reloaded) &&
         (entering || clearing || g.flag(176)),"Native round phase flags");
-    check(!feeder.flag(48),"Native special feeder alert is not supported yet");
     const auto carried = [](const std::optional<NativeSavedEgg>& egg) -> std::optional<CarriedEgg> {
         if (!egg) { return {}; }
         check(egg->type <= 19 && egg->bonus <= 10 && (std::isfinite)(egg->spark) && egg->spark >= 0 && egg->spark < 3 &&
@@ -434,6 +438,7 @@ void StompedSnapshotCodec::importNative(StompedBoardPreview& b, const NativeStom
     };
     b.progress_.cachedBottom_ = tail(0);
     b.pressure_.reset(g.integer(916),b.grid_);
+    b.pressure_.setImpulse(g.number(888));
     b.pressure_.remaining_ = g.integer(920); b.pressure_.meter_ = g.integer(1448); b.pressure_.meterTarget_ = g.integer(1452);
     b.pressure_.targetY_ = g.number(892); b.pressure_.descending_ = g.flag(896); b.pressure_.cachedBottom_ = tail(0);
     check(((entering && !reloaded) ? b.pressure_.remaining_ >= 0 && b.pressure_.remaining_ <= 1000000 :
@@ -486,6 +491,7 @@ void StompedSnapshotCodec::importNative(StompedBoardPreview& b, const NativeStom
     b.feeder_.held_ = held; b.feeder_.thrown_ = thrown; b.feeder_.hidden_ = feeder.number(16); b.feeder_.bob_ = feeder.number(12);
     b.feeder_.phase_ = unsigned(feeder.integer(20)); b.feeder_.throwVy_ = feeder.number(28);
     b.feeder_.blocked_ = false; b.feeder_.invalid_ = feeder.flag(58); b.feeder_.selectPending_ = feeder.flag(57);
+    b.feeder_.specialAlert_ = feeder.flag(48);
     b.feeder_.alertTicks_ = feeder.integer(52); b.feeder_.alertVisible_ = feeder.flag(56);
     check(b.feeder_.phase_ < 360,"Native feeder phase");
     b.bonuses_ = TimedBonuses{}; b.bonuses_.angle_ = nonnegative(296); b.bonuses_.nextOffset_ = nonnegative(292);
@@ -539,7 +545,7 @@ ImportedStompedGame importNativeStomped(SDL_Renderer* renderer, Uint32 windowId,
 
 StompedSnapshot captureStomped(const StompedBoardPreview& board, const ImageLoader& resources, const std::string& resource, int difficulty, unsigned stateVersion)
 {
-    check(stateVersion >= 1 && stateVersion <= 5,"Unsupported version");
+    check(stateVersion >= 1 && stateVersion <= 6,"Unsupported version");
     check(!board.pressure().lost(),"Finished game");
     check(StompedSnapshotCodec::difficulty(board) == difficulty,"Difficulty metadata");
     WriteArchive actualLevels, expectedLevels;
@@ -551,7 +557,7 @@ StompedSnapshot captureStomped(const StompedBoardPreview& board, const ImageLoad
 std::unique_ptr<StompedBoardPreview> restoreStomped(SDL_Renderer* renderer, Uint32 windowId, const ImageLoader& resources, const StompedSnapshot& snapshot)
 {
     check(snapshot.difficulty >= 1 && snapshot.difficulty <= 3,"Difficulty");
-    check(snapshot.stateVersion >= 1 && snapshot.stateVersion <= 5,"Unsupported version");
+    check(snapshot.stateVersion >= 1 && snapshot.stateVersion <= 6,"Unsupported version");
     check(stamp(resources.readBinary(snapshot.resource,32*1024*1024)) == snapshot.resourceStamp,"The EGG data changed");
     auto board = std::make_unique<StompedBoardPreview>(renderer,windowId,resources,StompedLevels::load(resources,snapshot.resource),snapshot.difficulty,0);
     ReadArchive reader{snapshot.state,0,snapshot.stateVersion}; reader.one(*board); check(reader.offset == snapshot.state.size(),"Trailing simulation data");
@@ -582,7 +588,7 @@ StompedSnapshot readStomped(const std::filesystem::path& path)
     ReadArchive checksum{bytes,std::size_t(size)-8}; const auto stored = checksum.word(); bytes.resize(bytes.size()-8);
     check(stamp(bytes) == stored,"Integrity stamp");
     check(std::string(bytes.begin(),bytes.begin()+8) == "DYNSTP01","File type");
-    ReadArchive reader{bytes,8}; const auto version = reader.word(); check(version >= 1 && version <= 5,"Unsupported version");
+    ReadArchive reader{bytes,8}; const auto version = reader.word(); check(version >= 1 && version <= 6,"Unsupported version");
     StompedSnapshot snapshot; snapshot.stateVersion = unsigned(version); reader.one(snapshot);
     check(reader.offset == bytes.size(),"Trailing save data"); return snapshot;
 }

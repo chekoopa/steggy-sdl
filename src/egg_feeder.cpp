@@ -11,7 +11,7 @@ void EggFeeder::reset(int centerX, std::optional<QueuedEgg> held)
 {
     held_.reset(); thrown_.reset(); hidden_ = 0; bob_ = -5; phase_ = 0; throwVy_ = -8;
     blocked_ = !held.has_value();
-    invalid_ = selectPending_ = false;
+    invalid_ = selectPending_ = specialAlert_ = false;
     alertTicks_ = 0; alertVisible_ = false;
     if (held) { held_ = CarriedEgg{*held}; }
     positionHeld(centerX);
@@ -22,8 +22,9 @@ void EggFeeder::shoot()
     thrown_ = held_;
     held_.reset();
     throwVy_ = -8;
+    specialAlert_ = false; // 0x437B20 clears +48 only when it actually throws a held egg.
 }
-std::optional<CarriedEgg> EggFeeder::update(int centerX, bool gameOver, const NextEgg& next)
+std::optional<CarriedEgg> EggFeeder::update(int centerX, bool gameOver, const NextEgg& next, bool active)
 {
     if (gameOver) { return std::nullopt; }
     if (selectPending_) {
@@ -43,18 +44,20 @@ std::optional<CarriedEgg> EggFeeder::update(int centerX, bool gameOver, const Ne
     const double radians = double(3.1415925f)*phase_/180.0;
     bob_ = float(double(float(-std::cos(radians)))*5.0);
     positionHeld(centerX);
-    // 0x4381D4: the fresh Stomped actor's character+48 is false, so its
-    // shared alert clock runs continuously, independently of grid danger.
-    if (--alertTicks_ <= 0) { alertVisible_ = !alertVisible_; alertTicks_ = 5; }
+    std::optional<CarriedEgg> delivered;
     if (thrown_) {
         thrown_->x += 4;
         thrown_->y += throwVy_;
         throwVy_ += 0.75f;
         if (thrown_->x >= float(centerX+16)) {
-            const auto delivered = *thrown_;
+            delivered = *thrown_;
             thrown_.reset();
-            return delivered;
         }
     }
-    return std::nullopt;
+    // Both passes use the same clock, in this order (0x438010 / 0x4381D4).
+    if (hidden_ <= 0 && active && specialAlert_ && --alertTicks_ <= 0) {
+        alertVisible_ = !alertVisible_; alertTicks_ = 35;
+    }
+    if (--alertTicks_ <= 0) { alertVisible_ = !alertVisible_; alertTicks_ = 5; }
+    return delivered;
 }

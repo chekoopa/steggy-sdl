@@ -19,7 +19,7 @@ public:
     void reset(int centerX, std::optional<QueuedEgg> held);
     void shoot();
     void invalidateHeld() { invalid_ = true; blocked_ = false; }
-    std::optional<CarriedEgg> update(int centerX, bool gameOver, const NextEgg& next);
+    std::optional<CarriedEgg> update(int centerX, bool gameOver, const NextEgg& next, bool active = true);
     const std::optional<CarriedEgg>& held() const { return held_; }
     const std::optional<CarriedEgg>& thrown() const { return thrown_; }
     std::optional<CarriedEgg>& held() { return held_; }
@@ -34,6 +34,7 @@ private:
     unsigned phase_ = 0;
     bool blocked_ = false, invalid_ = false;
     bool selectPending_ = false; // Native character+57, consumed before the hide/rise update.
+    bool specialAlert_ = false; // Native character+48: extra alert-clock pass while visible and active.
     int alertTicks_ = 0;
     bool alertVisible_ = false;
 };

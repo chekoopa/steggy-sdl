@@ -29,6 +29,7 @@ void StompedPressure::reset(int interval, const StompedGrid& grid)
     interval_ = remaining_ = interval;
     meter_ = meterTarget_ = 0;
     targetY_ = grid.originY;
+    impulse_ = 0;
     cachedBottom_ = int(int(double(grid.lastRow)*33.0-16.0)+double(grid.originY));
     descending_ = false;
     dangerTicks_ = danger;
@@ -40,9 +41,16 @@ void StompedPressure::reset(int interval, const StompedGrid& grid)
 void StompedPressure::loadEntry(int interval, const StompedGrid& grid, bool reloaded)
 {
     const int remaining = remaining_, meter = meter_, target = meterTarget_;
+    const float impulse = impulse_;
     reset(interval,grid);
     if (!reloaded) { remaining_ = remaining; }
     meter_ = meter; meterTarget_ = target;
+    impulse_ = impulse;
+}
+void StompedPressure::setImpulse(float speed)
+{
+    if (!std::isfinite(speed) || std::abs(speed) > 1000.f) { throw std::invalid_argument("Unsupported Stomped impulse"); }
+    impulse_ = speed;
 }
 void StompedPressure::completedShot(const StompedGrid& grid)
 {
@@ -121,7 +129,13 @@ void StompedPressure::finishTick(StompedGrid& grid)
             gameOverAlpha_ = 0;
         }
     } else if (dangerTicks_ == 0) {
-        finishArrivalTick(grid);
+        if (impulse_ == 0) { finishArrivalTick(grid); }
+        else {
+            grid.originY = float(double(grid.originY)-double(impulse_));
+            // x87 stores float, but compares the unrounded product (0x411D0E).
+            const double next = double(impulse_)*double(0.95f);
+            impulse_ = next < 1.0 ? 0.f : float(next);
+        }
     }
 }
 void StompedPressure::finishArrivalTick(StompedGrid& grid)

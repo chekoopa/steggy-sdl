@@ -221,7 +221,8 @@ void StompedBoardPreview::loadNextEgg()
 void StompedBoardPreview::updateFeeder()
 {
     const auto egg = feeder_.update(250+horizontalOffset(),
-        pressure_.phase() == StompedPressure::Phase::GameOver,[&] { return nextQueuedEgg(); });
+        pressure_.phase() == StompedPressure::Phase::GameOver,[&] { return nextQueuedEgg(); },
+        !arrival_.active() && !progress_.clearing());
     if (egg && !loaded_ && !pressure_.lost()) {
         // 0x4011F0 transfers ownership. The sling recomputes its aimed position next update.
         loaded_ = EggFlight::launch(250+horizontalOffset(),angle_,egg->egg.type,egg->egg.bonus);

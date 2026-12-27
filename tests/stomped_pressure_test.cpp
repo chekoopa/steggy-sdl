@@ -192,10 +192,44 @@ void testArrivalPressure()
     early.loadEntry(5,board,true); early.updateMeter();
     expect(early.remaining() == 5 && early.meter() == -3,"Body reload did not reset shots or discarded meter easing");
 }
+void testVerticalImpulse()
+{
+    auto board = grid(); StompedPressure state(3,board);
+    state.descendTo(58); state.setImpulse(4);
+    state.beginTick(board,306); state.finishTick(board);
+    expect(board.originY == 21,"Impulse did not take priority over the pending descent");
+    state.beginTick(board,306); state.finishTick(board);
+    expect(std::abs(board.originY-17.2f) < 0.00001f,"Impulse damping is not the native float 0.95");
+    for (unsigned tick = 2; tick < 28; ++tick) { state.beginTick(board,306); state.finishTick(board); }
+    const auto bottom = board.originY;
+    state.beginTick(board,306); state.finishTick(board);
+    expect(board.originY == bottom+2,"Expired impulse did not resume the saved descent");
+
+    board = grid(); board.lastRow = 10; board.originY = 39;
+    state.reset(3,board); state.setImpulse(4);
+    for (unsigned tick = 0; tick < 20; ++tick) { state.beginTick(board,306); state.finishTick(board); }
+    expect(board.originY == 39,"Danger failed to freeze the vertical impulse");
+    board.lastRow = 9; state.beginTick(board,306); state.finishTick(board);
+    expect(board.originY == 35,"Danger consumed the suspended impulse's speed");
+
+    board = grid(); state.reset(3,board); state.setImpulse(-2); state.descendTo(60);
+    state.beginTick(board,306); state.finishTick(board);
+    expect(board.originY == 27,"Signed imported impulse did not move once before its cutoff");
+    state.beginTick(board,306); state.finishTick(board);
+    expect(board.originY == 29,"Negative impulse did not expire after one update");
+    state.setImpulse(.5f); state.beginTick(board,306); state.finishTick(board);
+    expect(board.originY == 28.5f,"Sub-unit impulse was discarded before moving the grid");
+
+    state.setImpulse(4); state.loadEntry(5,board,false);
+    state.beginArrivalTick(board,306); state.finishArrivalTick(board);
+    expect(board.originY == 28.5f,"Arrival advanced a suspended impulse");
+    state.loadEntry(5,board,true); state.beginTick(board,306); state.finishTick(board);
+    expect(board.originY == 24.5f,"EGG header/body reload discarded a pending impulse");
+}
 } // namespace
 int main()
 {
-    try { testCompletedShotsAndMeter(); testWarningRescueAndLoss(); testCrushCallback(); testRaiseAndDanger(); testArrivalPressure(); }
+    try { testCompletedShotsAndMeter(); testWarningRescueAndLoss(); testCrushCallback(); testRaiseAndDanger(); testArrivalPressure(); testVerticalImpulse(); }
     catch (const std::exception& error) { std::cerr << error.what() << '\n'; return 1; }
     std::cout << "Stomped pressure, meter, descent, rescue and loss checks passed\n";
 }
