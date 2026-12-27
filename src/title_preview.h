@@ -9,6 +9,7 @@
 #include "score_name_dialog.h"
 #include "stomped_end_screen.h"
 #include "stomped_snapshot.h"
+#include "save_game_dialog.h"
 #include <functional>
 
 // Title -> IntroScreen -> Stomped, using the original resources.
@@ -39,7 +40,10 @@ public:
     std::size_t stompedSet() const { return menu_->stompedSet(); }
     std::string stompedResource() const { return board_ ? activeResource_ : menu_->stompedResource(); }
     bool showingBoard() const { return bool(board_); }
-    bool paused() const { return savePending_ || replayPending_ || scoreName_ || newGamePending_ || newGame_ || optionsPending_ || options_ || exitPending_ || exit_ || (board_ && board_->paused()); }
+    bool paused() const { return saveDialogPending_ || saveDialog_ || savePending_ || replayPending_ || scoreName_ || newGamePending_ || newGame_ || optionsPending_ || options_ || exitPending_ || exit_ || (board_ && board_->paused()); }
+    const SaveGameDialog* saveDialog() const { return saveDialog_.get(); }
+    const ScoreNameDialog* saveDescription() const { return saveDescription_.get(); }
+    const ConfirmationDialog* saveOverwrite() const { return saveOverwrite_.get(); }
     bool showingOptions() const { return optionsPending_ || bool(options_); }
     const StompedEndScreen* endScreen() const { return endScreen_.get(); }
     bool showingScoreName() const { return bool(scoreName_); }
@@ -65,6 +69,8 @@ private:
     void returnToMenu();
     void startBoard(bool replay = false);
     void drawCursor();
+    void requestSaveDialog();
+    void openSaveDescription();
     SDL_Renderer* renderer_;
     Uint32 windowId_;
     const ImageLoader& resources_;
@@ -77,6 +83,11 @@ private:
     int activeDifficulty_ = 1;
     unsigned statusTicks_ = 0;
     bool savePending_ = false;
+    bool saveDialogPending_ = false;
+    std::unique_ptr<SaveGameDialog> saveDialog_;
+    std::unique_ptr<ScoreNameDialog> saveDescription_;
+    std::unique_ptr<ConfirmationDialog> saveOverwrite_;
+    std::optional<StompedSnapshot> slotSnapshot_;
     HighScores scores_;
     std::string lastScoreName_;
     std::unique_ptr<ScoreNameDialog> scoreName_;

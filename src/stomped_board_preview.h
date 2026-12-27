@@ -38,6 +38,7 @@ public:
     void setModalPaused(bool paused);
     bool takeOptionsRequest() { const bool value = optionsRequested_; optionsRequested_ = false; return value; }
     bool takeExitRequest() { const bool value = exitRequested_; exitRequested_ = false; return value; }
+    bool takeSaveRequest() { const bool value = saveRequested_; saveRequested_ = false; return value; }
     void showEndScreen() { endScreen_ = true; host_.setFocused(false); }
     std::uint64_t gameTime() const { return gameTime_; }
     std::uint64_t babiesHatched() const { return babiesHatched_; }
@@ -122,7 +123,7 @@ private:
     std::vector<UiImage> shellAtlases_;
     BitmapFont popupFont_;
     TextRenderer popupText_;
-    AtlasButton newGame_, optionsButton_, exitButton_, pauseButton_;
+    AtlasButton newGame_, optionsButton_, exitButton_, pauseButton_, saveButton_;
     WidgetHost host_;
     std::optional<EggFlight> loaded_;
     // Native game+340: temporarily alternate the loaded egg with a bomb.
@@ -157,4 +158,5 @@ private:
     std::uint64_t gameTime_ = 0, babiesHatched_ = 0;
     bool transitionFailed_ = false;
     bool paused_ = false, modalPaused_ = false, optionsRequested_ = false, exitRequested_ = false;
+    bool saveRequested_ = false;
 };

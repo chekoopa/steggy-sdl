@@ -4,6 +4,29 @@
 #include <stdexcept>
 #include <iostream>
 #include <algorithm>
+#include <cmath>
+
+namespace {
+Image saveThumbnail(SDL_Renderer* renderer)
+{
+    int width = 0, height = 0;
+    if (SDL_GetRendererOutputSize(renderer,&width,&height) != 0 || width <= 0 || height <= 0 ||
+        std::uint64_t(width)*std::uint64_t(height) > 16000000) { throw std::runtime_error("Unsupported save preview size"); }
+    std::vector<std::uint32_t> pixels(std::size_t(width)*height);
+    if (SDL_RenderReadPixels(renderer,nullptr,SDL_PIXELFORMAT_ARGB8888,pixels.data(),width*4) != 0) { throw std::runtime_error(SDL_GetError()); }
+    const double scale = std::min(double(width)/640.0,double(height)/480.0);
+    const double left = (width-640*scale)/2, top = (height-480*scale)/2;
+    Image result{60,60,std::vector<std::uint32_t>(3600)};
+    for (unsigned y = 0; y < 60; ++y) {
+        for (unsigned x = 0; x < 60; ++x) {
+            const int px = std::clamp(int(left+(150+(double(x)+.5)*490/60)*scale),0,width-1);
+            const int py = std::clamp(int(top+(double(y)+.5)*480/60*scale),0,height-1);
+            result.pixels[y*60+x] = pixels[std::size_t(py)*width+px] | 0xff000000u;
+        }
+    }
+    return result;
+}
+}
 
 TitlePreview::TitlePreview(SDL_Renderer* renderer, Uint32 windowId, const ImageLoader& resources,
     const std::string& propertiesFile, GameSettings settings, ApplySettings applySettings, OpenUrl openUrl, std::filesystem::path scoresDirectory, std::filesystem::path saveFile)
@@ -39,7 +62,10 @@ void TitlePreview::handleEvent(const SDL_Event& event, bool focused)
     } else if (event.type == SDL_WINDOWEVENT && event.window.windowID == windowId_ && event.window.event == SDL_WINDOWEVENT_LEAVE) {
         pointerInside_ = false;
     }
-    if (savePending_ || replayPending_ || highScoresPending_ || newGamePending_ || creditsPending_ || optionsPending_ || exitPending_ || quitRequested_) { return; }
+    if (saveDialogPending_ || savePending_ || replayPending_ || highScoresPending_ || newGamePending_ || creditsPending_ || optionsPending_ || exitPending_ || quitRequested_) { return; }
+    if (saveOverwrite_) { saveOverwrite_->handleEvent(event,focused); return; }
+    if (saveDescription_) { saveDescription_->handleEvent(event,focused); return; }
+    if (saveDialog_) { saveDialog_->handleEvent(event,focused); return; }
     if (scoreName_) { scoreName_->handleEvent(event,focused); return; }
     if (newGame_) { newGame_->handleEvent(event,focused); return; }
     if (highScores_) { highScores_->handleEvent(event,focused); return; }
@@ -51,6 +77,8 @@ void TitlePreview::handleEvent(const SDL_Event& event, bool focused)
         if (options_->takeCreditsRequest()) { creditsPending_ = true; options_->suspendInput(); }
         return;
     }
+    if (board_ && focused && event.type == SDL_KEYDOWN && event.key.windowID == windowId_ &&
+        event.key.keysym.sym == SDLK_F6 && !event.key.repeat) { requestSaveDialog(); return; }
     if (board_ && focused && event.type == SDL_KEYDOWN && event.key.windowID == windowId_ &&
         event.key.keysym.sym == SDLK_F5 && !event.key.repeat) {
         if (!endScreen_ && !board_->pressure().lost()) {
@@ -70,6 +98,7 @@ void TitlePreview::handleEvent(const SDL_Event& event, bool focused)
         host_.setFocused(focused);
         host_.handleEvent(event);
     }
+    if (board_ && board_->takeSaveRequest()) { requestSaveDialog(); return; }
     if (board_ && board_->takeNewGameRequest()) {
         newGamePending_ = true; if (endScreen_) { endScreen_->suspendInput(); } menu_->suspendInput(); board_->setModalPaused(true); return;
     }
@@ -82,6 +111,19 @@ void TitlePreview::handleEvent(const SDL_Event& event, bool focused)
         optionsPending_ = true; if (endScreen_) { endScreen_->suspendInput(); } menu_->suspendInput();
         if (board_) { board_->setModalPaused(true); }
     }
+}
+
+void TitlePreview::requestSaveDialog()
+{
+    if (endScreen_ || board_->pressure().lost()) { status_ = "Cannot save a finished game."; statusTicks_ = 200; return; }
+    status_.clear(); statusTicks_ = 0;
+    saveDialogPending_ = true; board_->setModalPaused(true); menu_->suspendInput();
+}
+void TitlePreview::openSaveDescription()
+{
+    const auto& entry = saveDialog_->entry();
+    saveDescription_ = std::make_unique<ScoreNameDialog>(renderer_,windowId_,resources_,properties_,
+        entry.occupied ? entry.description : properties_.string("SAVED_GAME"),ScoreNameDialog::Purpose::SaveDescription,slotSnapshot_->thumbnail);
 }
 
 void TitlePreview::ButtonDepress(int id)
@@ -128,6 +170,52 @@ void TitlePreview::update()
 {
     if (quitRequested_) { return; }
     if (statusTicks_ && !--statusTicks_) { status_.clear(); }
+    if (saveDialogPending_) {
+        try {
+            auto snapshot = captureStomped(*board_,resources_,activeResource_,activeDifficulty_);
+            snapshot.thumbnail = saveThumbnail(renderer_);
+            auto dialog = std::make_unique<SaveGameDialog>(renderer_,windowId_,resources_,properties_,SaveGameCatalog::slots(saveFile_));
+            slotSnapshot_ = std::move(snapshot); saveDialog_ = std::move(dialog);
+        } catch (const std::exception& e) { std::cerr << "Could not open save slots: " << e.what() << '\n'; board_->setModalPaused(false); }
+        saveDialogPending_ = false; return;
+    }
+    if (saveOverwrite_) {
+        saveOverwrite_->update();
+        if (saveOverwrite_->result() == ConfirmationDialog::Result::No) { saveOverwrite_.reset(); saveDialog_->resume(); }
+        else if (saveOverwrite_->result() == ConfirmationDialog::Result::Yes) {
+            try { openSaveDescription(); }
+            catch (const std::exception& e) { std::cerr << "Could not open save description: " << e.what() << '\n'; saveDialog_->resume(); }
+            saveOverwrite_.reset();
+        }
+        return;
+    }
+    if (saveDescription_) {
+        saveDescription_->update();
+        if (saveDescription_->result() == ScoreNameDialog::Result::Cancel) { saveDescription_.reset(); saveDialog_->resume(); }
+        else if (saveDescription_->result() == ScoreNameDialog::Result::Okay) {
+            try {
+                slotSnapshot_->description = saveDescription_->name();
+                saveStomped(SaveGameCatalog::slotPath(saveFile_,unsigned(saveDialog_->selected())),*slotSnapshot_);
+                saveDescription_.reset(); saveDialog_.reset(); slotSnapshot_.reset();
+                returnToMenu(); status_ = "Game saved."; statusTicks_ = 200;
+            } catch (const std::exception& e) { std::cerr << "Could not save slot: " << e.what() << '\n'; saveDescription_->saveFailed(); }
+        }
+        return;
+    }
+    if (saveDialog_) {
+        saveDialog_->update();
+        if (saveDialog_->result() == SaveGameDialog::Result::Cancel) {
+            saveDialog_.reset(); slotSnapshot_.reset(); board_->setModalPaused(false);
+        } else if (saveDialog_->result() == SaveGameDialog::Result::Save) {
+            try {
+                if (saveDialog_->entry().occupied) {
+                    saveOverwrite_ = std::make_unique<ConfirmationDialog>(renderer_,windowId_,resources_,properties_,
+                        properties_.string("OVERWRITE_SAVED_GAME"),properties_.string("THIS_GAME_SLOT_ALREADY_HAS_A_SAVED_GAME__"));
+                } else { openSaveDescription(); }
+            } catch (const std::exception& e) { std::cerr << "Could not prepare save: " << e.what() << '\n'; saveDialog_->resume(); }
+        }
+        return;
+    }
     if (savePending_) {
         try {
             saveStomped(saveFile_,captureStomped(*board_,resources_,activeResource_,activeDifficulty_));
@@ -300,7 +388,7 @@ void TitlePreview::update()
                     }
                     loadNativeSave(entry.resource); return;
                 }
-                const auto snapshot = readStomped(saveFile_);
+                const auto snapshot = readStomped(entry.source == SaveGameEntry::Source::PortSlot ? entry.path : saveFile_);
                 auto board = restoreStomped(renderer_,windowId_,resources_,snapshot);
                 activeResource_ = snapshot.resource; activeDifficulty_ = snapshot.difficulty;
                 menu_->suspendInput(); endScreen_.reset(); board_ = std::move(board);
@@ -346,6 +434,9 @@ void TitlePreview::draw()
     if (credits_) { credits_->draw(); }
     if (highScores_) { highScores_->draw(); }
     if (scoreName_) { scoreName_->draw(); }
+    if (saveDialog_) { saveDialog_->draw(); }
+    if (saveDescription_) { saveDescription_->draw(); }
+    if (saveOverwrite_) { saveOverwrite_->draw(); }
     if (!status_.empty()) {
         SdlUiGraphics g(renderer_); g.SetFont(&font_); g.SetColor({255,255,255,255}); g.DrawString(status_,160,468);
     }
@@ -362,7 +453,7 @@ void TitlePreview::ensureCursors()
 void TitlePreview::drawCursor()
 {
     if (!settings_.customCursors || !focused_ || !pointerInside_) { return; }
-    const int kind = scoreName_ ? scoreName_->cursorKind() : highScores_ ? highScores_->cursorKind() : newGame_ ? newGame_->cursorKind() : credits_ ? credits_->cursorKind() : exit_ ? exit_->cursorKind() : options_ ? options_->cursorKind() : endScreen_ && endScreen_->cursorKind() ? endScreen_->cursorKind() : board_ ? board_->cursorKind() : showingMenu_ ? menu_->cursorKind() : host_.cursorKind();
+    const int kind = saveOverwrite_ ? saveOverwrite_->cursorKind() : saveDescription_ ? saveDescription_->cursorKind() : saveDialog_ ? saveDialog_->cursorKind() : scoreName_ ? scoreName_->cursorKind() : highScores_ ? highScores_->cursorKind() : newGame_ ? newGame_->cursorKind() : credits_ ? credits_->cursorKind() : exit_ ? exit_->cursorKind() : options_ ? options_->cursorKind() : endScreen_ && endScreen_->cursorKind() ? endScreen_->cursorKind() : board_ ? board_->cursorKind() : showingMenu_ ? menu_->cursorKind() : host_.cursorKind();
     const auto& cursor = *cursors_[std::size_t(std::clamp(kind,0,2))];
     SdlUiGraphics g(renderer_);
     cursor.draw(g,pointer_.x-cursor.bounds().w/2,pointer_.y-cursor.bounds().h/2);

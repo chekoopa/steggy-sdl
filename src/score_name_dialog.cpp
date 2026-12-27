@@ -4,27 +4,30 @@
 #include <stdexcept>
 
 ScoreNameDialog::ScoreNameDialog(SDL_Renderer* renderer, Uint32 windowId, const ImageLoader& resources,
-    const Properties& properties, std::string name)
+    const Properties& properties, std::string name, Purpose purpose, std::optional<Image> preview)
     : renderer_(renderer), windowId_(windowId), properties_(properties),
       background_(renderer,resources.load("images/dialog")), button_(renderer,resources.load("images/dbutton")),
       headerFont_(renderer,BitmapFont::load(resources,"data/whitefont.txt")),
       bodyFont_(renderer,BitmapFont::load(resources,"data/whitefontsmall.txt")),
-      okay_(100,*this,button_,bodyFont_,properties.string("OKAY")),
+      okay_(100,*this,button_,bodyFont_,properties.string(purpose == Purpose::SaveDescription ? "SAVE" : "OKAY")),
       cancel_(101,*this,button_,bodyFont_,properties.string("DIALOG_BUTTON_CANCEL")), host_(windowId),
       name_(std::move(name)), textWasActive_(SDL_IsTextInputActive() == SDL_TRUE)
 {
     if (background_.bounds().w != 144 || background_.bounds().h != 144 || button_.bounds().w != 96 || button_.bounds().h != 32) {
         throw std::runtime_error("Unsupported score name dialog atlas");
     }
-    name_.resize(std::min<std::size_t>(20,name_.size()));
-    while (bodyFont_.StringWidth(name_) > 115) { name_.pop_back(); }
+    description_ = purpose == Purpose::SaveDescription;
+    if (description_) { bounds_ = {216,125,375,285}; editShift_ = 85; textLimit_ = 270; charLimit_ = 19; }
+    if (preview) { preview_ = std::make_unique<UiImage>(renderer,*preview); }
+    name_.resize(std::min(charLimit_,name_.size()));
+    while (bodyFont_.StringWidth(name_) > textLimit_) { name_.pop_back(); }
     caret_ = name_.size(); // Original SetText selects the previous name.
     host_.add(okay_); host_.add(cancel_); layout(); SDL_StartTextInput();
 }
 ScoreNameDialog::~ScoreNameDialog() { if (!textWasActive_) { SDL_StopTextInput(); } }
 void ScoreNameDialog::layout()
 {
-    okay_.Resize(bounds_.x+93,bounds_.y+128,96,32); cancel_.Resize(bounds_.x+192,bounds_.y+128,96,32);
+    okay_.Resize(bounds_.x+93,bounds_.y+128+editShift_,96,32); cancel_.Resize(bounds_.x+192,bounds_.y+128+editShift_,96,32);
     auto edit = editBounds(); SDL_SetTextInputRect(&edit);
 }
 void ScoreNameDialog::ButtonDepress(int id) { result_ = id == 100 ? Result::Okay : Result::Cancel; }
@@ -66,8 +69,8 @@ void ScoreNameDialog::handleEvent(const SDL_Event& event, bool focused)
             // The supplied bitmap font and the original default editor accept printable ASCII.
             if (ch < 32 || ch >= 127 || bodyFont_.StringWidth(std::string(1,char(ch))) <= 0) { continue; }
             eraseSelection(); name_.insert(caret_,1,char(ch)); ++caret_;
-            if (name_.size() > 20) { name_.resize(20); }
-            while (bodyFont_.StringWidth(name_) > 115) { name_.pop_back(); }
+            if (name_.size() > charLimit_) { name_.resize(charLimit_); }
+            while (bodyFont_.StringWidth(name_) > textLimit_) { name_.pop_back(); }
             caret_ = anchor_ = std::min(caret_,name_.size());
         }
         resetCaret(); return;
@@ -105,22 +108,26 @@ void ScoreNameDialog::draw()
     SdlUiGraphics g(renderer_,bounds_.x,bounds_.y);
     g.drawImageBox(background_.texture(),background_.bounds(),{0,0,bounds_.w,bounds_.h});
     g.SetColor({255,255,255,255}); g.SetFont(&headerFont_);
-    const auto& title = properties_.string("YOU_GOT_A_HIGH_SCORE");
+    const auto& title = properties_.string(description_ ? "GAME_DESCRIPTION" : "YOU_GOT_A_HIGH_SCORE");
     g.DrawString(title,(bounds_.w-headerFont_.StringWidth(title))/2,38+headerFont_.GetAscent());
-    g.SetFont(&bodyFont_); const std::string label = error_ ? "Could not save. Try again." : properties_.string("ENTER_YOUR_NAME");
-    g.SetColor({0,0,0,255}); g.DrawString(label,50,92);
-    g.SetColor(error_ ? SDL_Color{255,120,120,255} : SDL_Color{255,255,255,255}); g.DrawString(label,48,90);
-    g.SetColor({0,0,0,128}); g.FillRect(46,97,286,26);
-    g.SetColor({240,240,255,255}); g.DrawString(name_,51,98+(24-bodyFont_.height())/2+bodyFont_.GetAscent());
+    if (preview_) {
+        g.SetFont(&bodyFont_); const auto mode = properties_.string("GETSAVENAMEDLG_STOMPED_PUZZLE");
+        g.DrawString(mode,(375-bodyFont_.StringWidth(mode))/2,80); preview_->draw(g,157,90);
+    }
+    g.SetFont(&bodyFont_); const std::string label = error_ ? "Could not save. Try again." : properties_.string(description_ ? "ENTER_A_DESCRIPTION_FOR_YOUR_GAME" : "ENTER_YOUR_NAME");
+    g.SetColor({0,0,0,255}); g.DrawString(label,50,92+editShift_);
+    g.SetColor(error_ ? SDL_Color{255,120,120,255} : SDL_Color{255,255,255,255}); g.DrawString(label,48,90+editShift_);
+    g.SetColor({0,0,0,128}); g.FillRect(46,97+editShift_,286,26);
+    g.SetColor({240,240,255,255}); g.DrawString(name_,51,98+editShift_+(24-bodyFont_.height())/2+bodyFont_.GetAscent());
     if (focused_ && editing_) {
         const int first = bodyFont_.StringWidth(name_.substr(0,std::min(caret_,anchor_)));
         const int last = bodyFont_.StringWidth(name_.substr(0,std::max(caret_,anchor_)));
         if (first != last) {
             SdlUiGraphics selection(renderer_,bounds_.x,bounds_.y);
-            selection.ClipRect(51+first,100,last-first,bodyFont_.height());
-            selection.SetColor({255,255,255,255}); selection.FillRect(51+first,100,last-first,bodyFont_.height());
-            selection.SetColor({0,0,0,255}); selection.SetFont(&bodyFont_); selection.DrawString(name_,51,100+bodyFont_.GetAscent());
-        } else if (blink_ < 41) { g.SetColor({255,255,255,255}); g.FillRect(51+first,100,2,bodyFont_.height()); }
+            selection.ClipRect(51+first,100+editShift_,last-first,bodyFont_.height());
+            selection.SetColor({255,255,255,255}); selection.FillRect(51+first,100+editShift_,last-first,bodyFont_.height());
+            selection.SetColor({0,0,0,255}); selection.SetFont(&bodyFont_); selection.DrawString(name_,51,100+editShift_+bodyFont_.GetAscent());
+        } else if (blink_ < 41) { g.SetColor({255,255,255,255}); g.FillRect(51+first,100+editShift_,2,bodyFont_.height()); }
     }
     host_.draw(renderer_);
 }

@@ -11,6 +11,7 @@ public:
     void refresh();
     void Draw(Sexy::Graphics* graphics) override;
     void MouseDown(int x, int y, int button, int clicks) override;
+    void MouseWheel(int delta) override;
 private:
     SDL_Renderer* renderer_;
     const SaveGameCatalog& catalog_;
@@ -19,4 +20,5 @@ private:
     const SdlUiFont& emptyFont_;
     std::string emptyLabel_;
     std::vector<std::unique_ptr<UiImage>> thumbnails_;
+    int page_ = 0;
 };

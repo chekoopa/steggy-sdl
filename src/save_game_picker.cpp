@@ -1,4 +1,5 @@
 #include "save_game_picker.h"
+#include <algorithm>
 
 SaveGamePicker::SaveGamePicker(SDL_Renderer* renderer, const SaveGameCatalog& catalog,
     IntroMenuState& state, const SdlUiFont& tiny, const SdlUiFont& emptyFont, std::string emptyLabel)
@@ -8,6 +9,7 @@ SaveGamePicker::SaveGamePicker(SDL_Renderer* renderer, const SaveGameCatalog& ca
 }
 void SaveGamePicker::refresh()
 {
+    page_ = state_.saveGame() < 0 ? 0 : state_.saveGame()/9;
     thumbnails_.clear();
     for (const auto& entry : catalog_.entries) {
         if (entry.thumbnail) {
@@ -28,8 +30,9 @@ void SaveGamePicker::Draw(Sexy::Graphics* g)
     }
     g->SetFont(&tiny_);
     for (std::size_t i = 0; i < catalog_.entries.size(); ++i) {
+        if (int(i)/9 != page_) { continue; }
         const auto& entry = catalog_.entries[i];
-        const int x = 15+int(i%3)*90, y = 15+int(i/3)*90;
+        const int x = 15+int(i%3)*90, y = 15+int(i%9/3)*90;
         const bool selected = state_.saveGame() == int(i);
         g->SetColor(selected ? SDL_Color{255,255,255,255} : SDL_Color{128,128,100,128});
         g->FillRect(x-2,y-2,64,64);
@@ -45,13 +48,23 @@ void SaveGamePicker::Draw(Sexy::Graphics* g)
             g->DrawString(text,x+30-tiny_.StringWidth(text)/2,top+tiny_.GetAscent());
         };
         centered(entry.mode,y-10); centered(entry.description,y+63);
-        if (entry.source == SaveGameEntry::Source::Native) { centered(entry.resource,y+71); }
+        if (entry.source != SaveGameEntry::Source::Port) { centered(entry.resource,y+71); }
     }
+    if (catalog_.entries.size() > 9) {
+        g->SetColor({255,255,255,255});
+        g->DrawString("< Prev     "+std::to_string(page_+1)+"/"+std::to_string((catalog_.entries.size()+8)/9)+"     Next >",24,278);
+    }
+}
+void SaveGamePicker::MouseWheel(int delta)
+{
+    page_ = std::clamp(page_+(delta < 0 ? 1 : delta > 0 ? -1 : 0),0,std::max(0,int(catalog_.entries.size()+8)/9-1));
 }
 void SaveGamePicker::MouseDown(int x, int y, int button, int)
 {
-    if (button != 0 || x < 15 || y < 15) { return; }
+    if (button != 0) { return; }
+    if (y >= 270) { MouseWheel(x < 135 ? 1 : -1); return; }
+    if (x < 15 || y < 15) { return; }
     const int column = (x-15)/90, row = (y-15)/90;
     if (column > 2 || row > 2 || (x-15)%90 >= 60 || (y-15)%90 >= 60) { return; }
-    state_.chooseSaveGame(std::size_t(row*3+column));
+    state_.chooseSaveGame(std::size_t(page_*9+row*3+column));
 }

@@ -210,8 +210,12 @@ struct StompedSnapshotCodec {
     }
     template<class A> static void visit(A& a, StompedSnapshot& t) {
         a(t.resource,t.difficulty,t.resourceStamp,t.state);
+        if (a.version >= 7) { a(t.description,t.thumbnail); }
+        else { check(t.description.empty() && !t.thumbnail,"Save preview needs version 7"); }
+        check(t.description.size() <= 19,"Save description length");
+        if (t.thumbnail) { check(t.thumbnail->width == 60 && t.thumbnail->height == 60 && t.thumbnail->pixels.size() == 3600,"Save thumbnail"); }
         check(t.difficulty >= 1 && t.difficulty <= 3 && !t.resource.empty() && t.resource.size() <= 512,"Save metadata");
-        check(t.stateVersion >= 1 && t.stateVersion <= 6,"Unsupported version");
+        check(t.stateVersion >= 1 && t.stateVersion <= 7,"Unsupported version");
     }
     template<class A> static void visit(A& a, Image& t) { a(t.width,t.height,t.pixels); }
     template<class A> static void visit(A& a, StompedSet& t) { a(t.resource,t.name,t.difficultyEntries,t.difficultyMask,t.thumbnail,t.bodyOffset); }
@@ -221,6 +225,7 @@ struct StompedSnapshotCodec {
     static int difficulty(const StompedBoardPreview& board) { return board.scoring_.difficulty_; }
     static void finish(StompedBoardPreview& board) {
         board.newGameRequested_ = board.optionsRequested_ = board.exitRequested_ = false;
+        board.saveRequested_ = false;
         board.modalPaused_ = false; board.host_.setFocused(false); board.setModalPaused(false);
     }
 };
@@ -239,7 +244,7 @@ template<> FallingEgg makeValue() { return FallingEgg({{0,0},1},StompedGrid{},49
 
 struct WriteArchive {
     std::vector<std::uint8_t> bytes;
-    unsigned version = 6;
+    unsigned version = 7;
     void word(std::uint64_t value, unsigned size = 8) { for (unsigned i = 0; i < size; ++i) { bytes.push_back(std::uint8_t(value>>(i*8))); } }
     template<class... T> void operator()(const T&... values) { (one(values),...); }
     void one(bool value) { word(value,1); }
@@ -259,7 +264,7 @@ struct WriteArchive {
 struct ReadArchive {
     const std::vector<std::uint8_t>& bytes;
     std::size_t offset = 0;
-    unsigned version = 6;
+    unsigned version = 7;
     std::uint64_t word(unsigned size = 8) {
         check(size <= bytes.size()-offset,"Truncated field"); std::uint64_t value = 0;
         for (unsigned i = 0; i < size; ++i) { value |= std::uint64_t(bytes[offset++])<<(i*8); } return value;
@@ -545,19 +550,19 @@ ImportedStompedGame importNativeStomped(SDL_Renderer* renderer, Uint32 windowId,
 
 StompedSnapshot captureStomped(const StompedBoardPreview& board, const ImageLoader& resources, const std::string& resource, int difficulty, unsigned stateVersion)
 {
-    check(stateVersion >= 1 && stateVersion <= 6,"Unsupported version");
+    check(stateVersion >= 1 && stateVersion <= 7,"Unsupported version");
     check(!board.pressure().lost(),"Finished game");
     check(StompedSnapshotCodec::difficulty(board) == difficulty,"Difficulty metadata");
     WriteArchive actualLevels, expectedLevels;
     actualLevels.one(StompedSnapshotCodec::levels(board)); expectedLevels.one(StompedLevels::load(resources,resource));
     check(actualLevels.bytes == expectedLevels.bytes,"The EGG data changed during play");
     WriteArchive writer; writer.version = stateVersion; writer.one(board);
-    return {resource,difficulty,stamp(resources.readBinary(resource,32*1024*1024)),std::move(writer.bytes),stateVersion};
+    return {resource,difficulty,stamp(resources.readBinary(resource,32*1024*1024)),std::move(writer.bytes),stateVersion,{}, {}};
 }
 std::unique_ptr<StompedBoardPreview> restoreStomped(SDL_Renderer* renderer, Uint32 windowId, const ImageLoader& resources, const StompedSnapshot& snapshot)
 {
     check(snapshot.difficulty >= 1 && snapshot.difficulty <= 3,"Difficulty");
-    check(snapshot.stateVersion >= 1 && snapshot.stateVersion <= 6,"Unsupported version");
+    check(snapshot.stateVersion >= 1 && snapshot.stateVersion <= 7,"Unsupported version");
     check(stamp(resources.readBinary(snapshot.resource,32*1024*1024)) == snapshot.resourceStamp,"The EGG data changed");
     auto board = std::make_unique<StompedBoardPreview>(renderer,windowId,resources,StompedLevels::load(resources,snapshot.resource),snapshot.difficulty,0);
     ReadArchive reader{snapshot.state,0,snapshot.stateVersion}; reader.one(*board); check(reader.offset == snapshot.state.size(),"Trailing simulation data");
@@ -567,7 +572,7 @@ std::unique_ptr<StompedBoardPreview> restoreStomped(SDL_Renderer* renderer, Uint
 void saveStomped(const std::filesystem::path& path, const StompedSnapshot& snapshot)
 {
     check(!path.empty(),"Save path");
-    WriteArchive writer; writer.bytes = {'D','Y','N','S','T','P','0','1'}; writer.word(snapshot.stateVersion); writer.one(snapshot);
+    WriteArchive writer; writer.bytes = {'D','Y','N','S','T','P','0','1'}; writer.word(snapshot.stateVersion); writer.version = snapshot.stateVersion; writer.one(snapshot);
     check(writer.bytes.size() < 8*1024*1024,"Save size"); writer.word(stamp(writer.bytes));
     std::filesystem::create_directories(path.parent_path());
     auto temporary = path; temporary += ".tmp";
@@ -588,7 +593,7 @@ StompedSnapshot readStomped(const std::filesystem::path& path)
     ReadArchive checksum{bytes,std::size_t(size)-8}; const auto stored = checksum.word(); bytes.resize(bytes.size()-8);
     check(stamp(bytes) == stored,"Integrity stamp");
     check(std::string(bytes.begin(),bytes.begin()+8) == "DYNSTP01","File type");
-    ReadArchive reader{bytes,8}; const auto version = reader.word(); check(version >= 1 && version <= 6,"Unsupported version");
-    StompedSnapshot snapshot; snapshot.stateVersion = unsigned(version); reader.one(snapshot);
+    ReadArchive reader{bytes,8}; const auto version = reader.word(); check(version >= 1 && version <= 7,"Unsupported version");
+    StompedSnapshot snapshot; snapshot.stateVersion = unsigned(version); reader.version = unsigned(version); reader.one(snapshot);
     check(reader.offset == bytes.size(),"Trailing save data"); return snapshot;
 }

@@ -1,4 +1,5 @@
 #include "save_game_catalog.h"
+#include "stomped_snapshot.h"
 #include <algorithm>
 
 SaveGameCatalog SaveGameCatalog::load(const ImageLoader& resources, const std::filesystem::path& portSave)
@@ -19,7 +20,8 @@ SaveGameCatalog SaveGameCatalog::load(const ImageLoader& resources, const std::f
         }
         result.entries.push_back(std::move(entry));
     }
-    // The port's independent F5 file is a ninth possible entry, never a SAV replacement.
+    for (auto& entry : slots(portSave)) { if (entry.occupied) { result.entries.push_back(std::move(entry)); } }
+    // The independent F5 file remains available alongside numbered port slots.
     std::error_code error;
     if (!portSave.empty() && (std::filesystem::exists(portSave,error) || error)) {
         SaveGameEntry entry; entry.source = SaveGameEntry::Source::Port;
@@ -28,10 +30,35 @@ SaveGameCatalog SaveGameCatalog::load(const ImageLoader& resources, const std::f
     }
     return result;
 }
+std::filesystem::path SaveGameCatalog::slotPath(const std::filesystem::path& portSave, unsigned slot)
+{
+    if (portSave.empty() || slot >= 8) { throw std::runtime_error("Invalid port save slot"); }
+    return portSave.parent_path()/("slot"+std::to_string(slot)+".dsv");
+}
+std::array<SaveGameEntry,8> SaveGameCatalog::slots(const std::filesystem::path& portSave)
+{
+    std::array<SaveGameEntry,8> result;
+    for (unsigned slot = 0; slot < result.size(); ++slot) {
+        auto& entry = result[slot]; entry.source = SaveGameEntry::Source::PortSlot;
+        entry.resource = "Slot "+std::to_string(slot+1); entry.mode = "Stomped Puzzle";
+        if (portSave.empty()) { continue; }
+        entry.path = slotPath(portSave,slot);
+        std::error_code error; entry.occupied = std::filesystem::exists(entry.path,error) || error;
+        if (!entry.occupied) { continue; }
+        try {
+            auto snapshot = readStomped(entry.path);
+            entry.description = std::move(snapshot.description); entry.thumbnail = std::move(snapshot.thumbnail);
+        } catch (const std::exception& e) { entry.mode = "Unreadable save"; entry.error = e.what(); }
+    }
+    return result;
+}
 int SaveGameCatalog::preferredSelection() const
 {
     for (std::size_t i = 0; i < entries.size(); ++i) {
         if (entries[i].source == SaveGameEntry::Source::Port) { return int(i); }
+    }
+    for (std::size_t i = 0; i < entries.size(); ++i) {
+        if (entries[i].source == SaveGameEntry::Source::PortSlot) { return int(i); }
     }
     return -1;
 }

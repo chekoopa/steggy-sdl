@@ -1,4 +1,5 @@
 #include "save_game_catalog.h"
+#include "stomped_snapshot.h"
 #include <chrono>
 #include <fstream>
 #include <iostream>
@@ -58,6 +59,17 @@ int main(int argc, char** argv)
         }
         catalog = SaveGameCatalog::load(ImageLoader(directory.path),port);
         expect(catalog.entries.size() == 9 && catalog.preferredSelection() == 8,"Eight native saves plus F5 do not fit");
+        StompedSnapshot slot{"default.egg",1,42,{1,2,3}};
+        slot.description = "Checkpoint"; slot.thumbnail = Image{60,60,std::vector<std::uint32_t>(3600,0xff123456)};
+        for (unsigned i = 0; i < 8; ++i) { saveStomped(SaveGameCatalog::slotPath(port,i),slot); }
+        catalog = SaveGameCatalog::load(ImageLoader(directory.path),port);
+        expect(catalog.entries.size() == 17 && catalog.preferredSelection() == 16 &&
+            catalog.entries[8].source == SaveGameEntry::Source::PortSlot && catalog.entries[8].description == "Checkpoint" &&
+            catalog.entries[8].thumbnail->pixels[0] == 0xff123456,"Port slots lost their metadata or replaced originals/F5");
+        write(SaveGameCatalog::slotPath(port,4),{0});
+        const auto slots = SaveGameCatalog::slots(port);
+        expect(slots[4].occupied && !slots[4].error.empty() && slots[7].description == "Checkpoint",
+            "Corrupt port slot hid an occupied slot or damaged its neighbors");
         auto invalid = header("Stomped Puzzle","Test"); std::fill_n(invalid.begin(),20,'X');
         bool failed = false;
         try { NativeSaveHeader::parse(invalid); } catch (const std::exception&) { failed = true; }

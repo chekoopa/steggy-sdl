@@ -47,6 +47,7 @@ StompedBoardPreview::StompedBoardPreview(SDL_Renderer* renderer, Uint32 windowId
       optionsButton_(1, *this, buttons_, {207,0,89,32}, {207,34,89,33}),
       exitButton_(2, *this, buttons_, {0,53,97,29}, {98,53,97,29}),
       pauseButton_(3, *this, pauseButtons_, {0,0,25,24}, {25,0,25,24}),
+      saveButton_(4, *this, pauseButtons_, {102,0,25,24}, {127,0,25,24}),
       host_(windowId)
 {
     if (eggs_.bounds().w != 700 || eggs_.bounds().h != 39 || background_.bounds().w != 490 ||
@@ -83,6 +84,7 @@ StompedBoardPreview::StompedBoardPreview(SDL_Renderer* renderer, Uint32 windowId
     exitButton_.Resize(26,414,97,31); host_.add(exitButton_);
     pauseButton_.Resize(98,285,26,25); // Sidebar Resize, 0x4351B2.
     host_.add(pauseButton_);
+    saveButton_.Resize(32,285,26,25); host_.add(saveButton_);
     auto prepared = prepareStompedGrid(round().grid,random_);
     grid_ = std::move(prepared.grid);
     gridDynamites_ = std::move(prepared.dynamites);
@@ -149,6 +151,7 @@ void StompedBoardPreview::ButtonDepress(int id)
     else if (id == 1) { optionsRequested_ = true; }
     else if (id == 2) { exitRequested_ = true; }
     else if (id == 3) { setPaused(!paused_); }
+    else if (id == 4) { saveRequested_ = true; }
 }
 
 void StompedBoardPreview::validateRound(const StompedRound& round)

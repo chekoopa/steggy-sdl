@@ -970,6 +970,80 @@ void testNativeImpulseAndAlert(SDL_Renderer* renderer, const ImageLoader& resour
     std::cout << "Native impulse/damping, suspended entry/clear, special alert and F5 passed\n";
 }
 
+void testSaveSlots(SDL_Renderer* renderer, SDL_Surface* surface, const ImageLoader& resources, const std::filesystem::path& parent)
+{
+    TestDirectory directory(parent); const auto quick = directory.path/"stomped.dsv";
+    const auto original = resources.readBinary("slot4.sav",32*1024*1024);
+    TitlePreview title(renderer,7,resources,"properties/default.xml",{}, {}, {},{},quick);
+    title.loadNativeSave("slot4.sav"); title.draw();
+    const auto click = [&](int x, int y) {
+        title.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,x,y),true); title.handleEvent(pointer(SDL_MOUSEBUTTONUP,x,y),true); title.update();
+    };
+    const auto enter = [&] { title.handleEvent(key(SDLK_RETURN),true); title.update(); };
+    const auto escape = [&] { title.handleEvent(key(SDLK_ESCAPE),true); title.update(); };
+    const auto describe = [&](const char* value) {
+        auto select = key(SDLK_a); select.key.keysym.mod = KMOD_CTRL; title.handleEvent(select,true);
+        SDL_Event text{}; text.type = SDL_TEXTINPUT; text.text.windowID = 7; SDL_strlcpy(text.text.text,value,sizeof(text.text.text));
+        title.handleEvent(text,true);
+    };
+    title.handleEvent(key(SDLK_p),true);
+    const auto paused = captureStomped(*title.board(),resources,title.stompedResource(),title.difficulty());
+    title.handleEvent(key(SDLK_F6),true);
+    title.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,400,0),true);
+    expect(!title.saveDialog() && title.paused(),"Save dialog opened inside input dispatch or failed to lock the board");
+    title.update(); expect(title.saveDialog(),"F6 did not open the slot picker");
+    for (unsigned tick = 0; tick < 30; ++tick) { title.update(); }
+    expect(captureStomped(*title.board(),resources,title.stompedResource(),title.difficulty()).state == paused.state,
+        "Open slot picker advanced the paused game");
+    enter(); expect(title.saveDialog() && !title.saveDescription(),"Save accepted a missing slot selection");
+    const auto slot = title.saveDialog()->slotBounds(7); click(slot.x+20,slot.y+20); enter();
+    expect(title.saveDescription() && !std::filesystem::exists(SaveGameCatalog::slotPath(quick,7)),"Slot selection wrote before description approval");
+    describe("cancelled"); escape(); expect(title.saveDialog() && !title.saveDescription(),"Description cancel lost the slot picker");
+    escape();
+    expect(!title.saveDialog() && title.paused() && captureStomped(*title.board(),resources,title.stompedResource(),title.difficulty()).state == paused.state,
+        "Save cancellation changed the party or manual pause");
+    title.handleEvent(key(SDLK_p),true); title.draw();
+    const auto before = captureStomped(*title.board(),resources,title.stompedResource(),title.difficulty());
+    click(44,297); expect(title.saveDialog(),"Native sidebar disk button did not open save slots");
+    title.draw(); expect(SDL_SaveBMP(surface,(parent/"save-slots.bmp").u8string().c_str()) == 0,SDL_GetError());
+    click(slot.x+20,slot.y+20); enter(); describe("checkpoint-seven");
+    title.draw(); expect(SDL_SaveBMP(surface,(parent/"save-description.bmp").u8string().c_str()) == 0,SDL_GetError());
+    title.handleEvent(key(SDLK_RETURN),true);
+    expect(title.showingBoard(),"Description approval replaced the board inside input dispatch"); title.update();
+    const auto path = SaveGameCatalog::slotPath(quick,7); auto saved = readStomped(path);
+    expect(!title.showingBoard() && saved.description == "checkpoint-seven" && saved.thumbnail && saved.thumbnail->pixels.size() == 3600 &&
+        saved.state == before.state && !std::filesystem::exists(quick) && resources.readBinary("slot4.sav",32*1024*1024) == original,
+        "Slot save lost frozen state/metadata, wrote F5 or modified original SAV");
+    click(400,270); click(480,430); click(480,430);
+    expect(title.showingBoard() && captureStomped(*title.board(),resources,title.stompedResource(),title.difficulty()).state == saved.state,
+        "Continue did not restore the selected port slot");
+    title.handleEvent(key(SDLK_F6),true); title.update(); click(slot.x+20,slot.y+20); enter();
+    expect(title.saveOverwrite() && !title.saveDescription(),"Occupied port slot skipped overwrite confirmation");
+    escape(); expect(!title.saveOverwrite() && title.saveDialog(),"Overwrite No discarded the picker");
+    enter();
+    const auto yes = title.saveOverwrite()->yesBounds(); click(yes.x+20,yes.y+16);
+    expect(title.saveDescription(),"Overwrite Yes did not open the previous description");
+    describe("replacement");
+    auto temporary = path; temporary += ".tmp"; std::filesystem::create_directory(temporary);
+    { std::ofstream blocked(temporary/"block"); blocked << 'x'; }
+    enter();
+    expect(title.saveDescription() && title.showingBoard() && title.paused() && readStomped(path).description == "checkpoint-seven",
+        "Failed overwrite lost the previous save or closed the retry dialog");
+    std::filesystem::remove(temporary/"block"); std::filesystem::remove(temporary); enter();
+    expect(!title.showingBoard() && readStomped(path).description == "replacement","Slot overwrite did not recover after a write failure");
+    saved = readStomped(path);
+    for (unsigned i = 0; i < 8; ++i) { saveStomped(SaveGameCatalog::slotPath(quick,i),saved); }
+    click(400,270); click(480,430);
+    const auto nativeCount = SaveGameCatalog::load(resources,{}).entries.size();
+    expect(title.saves().entries.size() == nativeCount+8,"Continue omitted native or numbered port slots");
+    click(535,405); // Next page, in the picker footer.
+    const auto last = nativeCount+7;
+    click(370+int(last%9%3)*90,165+int(last%9/3)*90);
+    expect(title.selectedSave() == int(last),"Paged save picker selected the wrong catalog index");
+    click(480,430); expect(title.showingBoard(),"Continue could not load a save from the second page");
+    std::cout << "Save slots, description, overwrite, failure/retry, native preservation and paged Continue passed\n";
+}
+
 void originalTitleCapture(const std::filesystem::path& data, const std::filesystem::path& parent)
 {
     std::unique_ptr<SDL_Surface, decltype(&SDL_FreeSurface)> surface(
@@ -1056,6 +1130,7 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
         testNativeImpulseAndAlert(renderer.get(),resources,native,parent);
         std::cout << name << ": native grid/score/queue import, portable reload and firing passed\n";
     }
+    testSaveSlots(renderer.get(),surface.get(),resources,parent);
     // Continue lists all native headers, even modes whose gameplay is not ported.
     TitlePreview saveBrowser(renderer.get(),7,resources,"properties/default.xml");
     for (unsigned i = 0; i < 16 && !saveBrowser.ready(); ++i) { saveBrowser.update(); }

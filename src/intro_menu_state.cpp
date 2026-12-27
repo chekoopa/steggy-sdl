@@ -138,7 +138,7 @@ void IntroMenuState::chooseStompedSet(std::size_t index)
 
 void IntroMenuState::setSaveGames(std::size_t count, int preferred)
 {
-    if (count > 9 || preferred < -1 || (preferred >= 0 && std::size_t(preferred) >= count)) {
+    if (count > 17 || preferred < -1 || (preferred >= 0 && std::size_t(preferred) >= count)) {
         throw std::invalid_argument("Invalid save catalog selection");
     }
     saveCount_ = count; saveGame_ = preferred;
