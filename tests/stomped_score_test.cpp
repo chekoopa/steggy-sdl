@@ -63,11 +63,12 @@ void testBabyOrderAndRoundBonus()
         const unsigned expected = difficulty == 1 ? 500 : difficulty == 2 ? 1000 : 2000;
         expect(score.comboIndex() == -1 && score.awardClearBonus() == expected && score.awardClearBonus() == 0,
             "Round bonus scaling, streak reset or duplicate guard differs");
-        expect(score.total() == initial+expected && score.resolveShot(triple(),1) == 0,
-            "Winning phase accepted another match or lost points");
+        const auto lateMatch = StompedScore::calculate(3,0,-1,difficulty);
+        expect(score.total() == initial+expected && score.resolveShot(triple(),1) == lateMatch,
+            "An already flying egg stopped scoring during Cleared");
         score.startRound();
-        expect(score.total() == initial+expected && score.resolveShot(triple(),1) != 0,
-            "Next round lost total score or retained its scoring lock");
+        expect(score.total() == initial+expected+lateMatch && score.resolveShot(triple(),1) != 0,
+            "Next round lost total score");
     }
 }
 void testPointBonuses()
@@ -114,7 +115,8 @@ void testBombScoring()
         expect(score.resolveBomb(indestructible) == StompedScore::calculate(10,0,2,difficulty),
             "Occupied non-removable blast target was omitted from the score");
         score.beginClear();
-        expect(score.resolveBomb(blast) == 0,"Clearing phase accepted another bomb award");
+        expect(score.resolveBomb(blast) == StompedScore::calculate(30,0,-1,difficulty)+StompedScore::calculate(25,0,-1,difficulty),
+            "An already flying bomb stopped scoring during Cleared");
     }
 }
 void testPopupAwards()

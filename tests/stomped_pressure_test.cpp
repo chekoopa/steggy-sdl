@@ -72,6 +72,10 @@ void testWarningRescueAndLoss()
         "Loss animation did not clamp at 496 before the GameOver fade");
     for (unsigned i = 0; i < 128; ++i) { state.beginTick(board,306); state.finishTick(board); }
     expect(state.gameOverAlpha() == 255,"GameOver fade did not saturate at 255");
+    const auto danger = state.dangerTicks(); board.cells[400] = 0x303;
+    state.beginTick(board,306);
+    expect(board.cell(4,0) == 0x200 && state.dangerTicks() == danger+1,
+        "Game Over stopped destroying late eggs or froze the serialized danger clock");
 
     board = grid(); board.lastRow = 10; board.originY = 39;
     StompedPressure rescued(3,board);
@@ -178,6 +182,15 @@ void testArrivalPressure()
     for (unsigned i = 0; i < 18; ++i) { early.beginArrivalTick(board,306); early.finishArrivalTick(board); }
     expect(board.originY == -266 && early.remaining() == 3,
         "Early completed shots did not replace the entry descent target with currentY+33");
+
+    // A late projectile during Cleared can produce a negative meter target.
+    // Neither the header read nor the grid reload resets that easing state.
+    early.clearRound(); early.completedShot(board); early.updateMeter();
+    expect(early.remaining() == 99 && early.meter() == -1,"Late Cleared hit did not update pressure");
+    early.loadEntry(5,board,false); early.updateMeter();
+    expect(early.remaining() == 99 && early.meter() == -2,"Round header reset the previous shot counter/meter");
+    early.loadEntry(5,board,true); early.updateMeter();
+    expect(early.remaining() == 5 && early.meter() == -3,"Body reload did not reset shots or discarded meter easing");
 }
 } // namespace
 int main()

@@ -173,7 +173,8 @@ void StompedBoardPreview::advanceRound()
     nextProgress.advance();
     auto nextArrival = arrival_;
     nextArrival.begin(next.targetWidth,next.horizontalOffset,nextGrid);
-    StompedPressure nextPressure(nextProgress.interval(next.intervalParameter),nextGrid);
+    auto nextPressure = pressure_;
+    nextPressure.loadEntry(nextProgress.interval(next.intervalParameter),nextGrid,false);
     auto nextQueue = queue_;
     nextQueue.reset(next);
     const auto egg = nextQueue.next(nextGrid,nextRandom);
@@ -194,7 +195,6 @@ void StompedBoardPreview::advanceRound()
     pendingSwap_.reset();
     if (!incoming) { loaded_.reset(); }
     else if (!reuse) { pendingSwap_ = incoming; chargeSwap_.begin(); }
-    flights_.clear(); bandFlight_.reset(); launcher_.endFlight();
     feeder_.invalidateHeld();
     resolution_ = {};
     // RNG streams continue; next round uses its own grid and the first queue entry.
@@ -273,7 +273,7 @@ std::optional<EggCellPosition> StompedBoardPreview::aimHint() const
 void StompedBoardPreview::update()
 {
     host_.update();
-    if (newGameRequested_ || paused()) { return; }
+    if (newGameRequested_ || paused() || endScreen_) { return; }
     if (!endScreen_ && !arrival_.active() && !progress_.clearing() && pressure_.phase() != StompedPressure::Phase::GameOver) { ++gameTime_; }
     launcher_.update();
     if (chargeSwap_.update() && pendingSwap_) {
@@ -293,12 +293,12 @@ void StompedBoardPreview::update()
         [](FallingEgg& egg) { return !egg.update(); }),falling_.end());
     fallingDynamites_.erase(std::remove_if(fallingDynamites_.begin(),fallingDynamites_.end(),
         [](FallingDynamite& d) { return !d.update(); }),fallingDynamites_.end());
-    if (endScreen_) { return; }
     if (progress_.clearing()) {
         aimGuide_.update((bonuses_.mask()&1) != 0);
         updateFeeder();
         updateTank();
         pressure_.updateMeter();
+        updateFlights(); // 0x406160 also runs during Cleared, before 0x411630.
         const auto previousTicks = progress_.settlementTicks();
         const bool ready = !transitionFailed_ && progress_.updateClear(grid_);
         if (previousTicks < 200 && progress_.settlementTicks() >= 200) {
@@ -331,7 +331,7 @@ void StompedBoardPreview::update()
             gridDynamites_ = std::move(prepared.dynamites);
             hatchMarks_.loaded(grid_);
             grid_.originY = RoundArrival::offscreenY(grid_);
-            pressure_.reset(roundInterval(),grid_);
+            pressure_.loadEntry(roundInterval(),grid_,true);
             pressure_.descendTo(round().grid.originY);
         }
         pressure_.finishArrivalTick(grid_);
@@ -356,7 +356,11 @@ void StompedBoardPreview::update()
     });
     // 0x406AA0 counts the grid before its projectile list updates; 0x411740 then
     // tests that cached count. A match from this tick is observed on the next tick.
-    if (!pressure_.lost() && progress_.beginClear(grid_,boardWidth())) {
+    auto clearProgress = progress_;
+    const bool beginsClear = !pressure_.lost() && clearProgress.beginClear(grid_,boardWidth());
+    updateFlights(); // The cached grid count decides the win AFTER this update.
+    if (beginsClear) {
+        progress_ = std::move(clearProgress);
         pressure_.applyRaise(grid_,bonuses_.mask());
         pressure_.clearRound();
         // The source winning branch falls through its now-inactive warning
@@ -365,20 +369,15 @@ void StompedBoardPreview::update()
         arrival_.beginClear();
         scoring_.beginClear();
         bonuses_.clearEffects();
-        flights_.clear();
-        bandFlight_.reset();
-        launcher_.endFlight();
         bonuses_.updateScene();
         return;
     }
-    updateFlights();
     pressure_.applyRaise(grid_,bonuses_.mask());
     pressure_.finishTick(grid_);
     if (pressure_.phase() == StompedPressure::Phase::Playing) { mamaWarning_.update(pressure_.remaining()); }
     else if (pressure_.phase() == StompedPressure::Phase::GameOver) { mamaWarning_.reset(); }
     arrival_.updatePlaying(progress_.hasFired());
     if (pressure_.lost()) { loaded_.reset(); }
-    if (pressure_.phase() == StompedPressure::Phase::GameOver) { flights_.clear(); bandFlight_.reset(); launcher_.endFlight(); }
     bonuses_.updateScene();
 }
 
@@ -446,7 +445,7 @@ void StompedBoardPreview::addScorePopups(bool updateImmediately)
         }
         const auto text = award.text();
         popups_.emplace_back(x,y,text,popupFont_.layout(text).width,popupFont_.height(),
-            award.kind == Kind::Clear,roundNumber() == 1);
+            progress_.clearing() || award.kind == Kind::Clear,roundNumber() == 1);
         if (updateImmediately && !popups_.back().update()) { popups_.pop_back(); }
     }
 }
@@ -666,7 +665,7 @@ void StompedBoardPreview::draw()
         // 0x40FFC0: background frame 1, cropped foreground frame 0, then Mama's portrait.
         const int meterX = 250+boardWidth()/2-7;
         field.DrawImage(mamaMeter_.texture(),{39,0,39,185},meterX,263);
-        field.DrawImage(mamaMeter_.texture(),{0,0,39,138-pressure_.meter()},meterX,263);
+        field.DrawImage(mamaMeter_.texture(),{0,0,39,138-std::clamp(pressure_.meter(),0,138)},meterX,263);
         mamaPortrait_.draw(field,250+boardWidth()/2+20-mamaPortrait_.bounds().w/2,210-mamaPortrait_.bounds().h/2);
         // 0x437EA0: carried/throwing eggs precede Steggy's body, with its own grid clipping.
         const int actorClip = grid.originY > 372.f ? int(grid.originY) : 0;

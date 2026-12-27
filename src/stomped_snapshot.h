@@ -8,6 +8,7 @@ struct ImportedStompedGame {
     int difficulty;
     std::unique_ptr<StompedBoardPreview> board;
     unsigned gameOverTicks = 0; // Elapsed part of the native 350-tick result delay.
+    std::optional<int> resultOffset; // Native game+456, only when game+306 is set.
 };
 ImportedStompedGame importNativeStomped(SDL_Renderer* renderer, Uint32 windowId,
     const ImageLoader& resources, const NativeStompedSave& save);

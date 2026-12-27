@@ -51,7 +51,7 @@ std::uint64_t StompedScore::resolveShot(const EggResolution& resolution, unsigne
 {
     awards_.clear();
     // Special eggs return before the ordinary match callback in 0x417BD0.
-    if (type == 0 || type >= 18 || clearing_) { return 0; }
+    if (type == 0 || type >= 18) { return 0; }
     if (resolution.matched.size()+resolution.detached.size() > StompedGrid::columns*StompedGrid::rows) {
         throw std::invalid_argument("Stomped score removal list exceeds the grid");
     }
@@ -73,7 +73,6 @@ std::uint64_t StompedScore::resolveShot(const EggResolution& resolution, unsigne
 std::uint64_t StompedScore::resolveBomb(const EggResolution& resolution, unsigned multiplierMask)
 {
     awards_.clear();
-    if (clearing_) { return 0; }
     if (resolution.bombHits > 18 || resolution.matched.size() > resolution.bombHits) {
         throw std::invalid_argument("Unsupported Stomped blast result");
     }

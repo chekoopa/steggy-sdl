@@ -21,7 +21,7 @@ void StompedEndScreen::ReplayButton::Draw(Sexy::Graphics* g)
         (mHeight+font_.GetAscent()-font_.GetAscent()/6-1)/2+shift);
 }
 StompedEndScreen::StompedEndScreen(SDL_Renderer* renderer, Uint32 windowId, const ImageLoader& resources,
-    const Properties& properties, StompedEndStats stats, HighScoreTable scores)
+    const Properties& properties, StompedEndStats stats, HighScoreTable scores, int initialOffset)
     : renderer_(renderer), properties_(properties), stats_(stats), scores_(std::move(scores)),
       background_(renderer,resources.load("images/dialog")), buttonImage_(renderer,resources.load("images/largedbutton")),
       large_(renderer,BitmapFont::load(resources,"data/whitefont.txt")), small_(renderer,BitmapFont::load(resources,"data/whitefontsmall.txt")),
@@ -29,7 +29,8 @@ StompedEndScreen::StompedEndScreen(SDL_Renderer* renderer, Uint32 windowId, cons
 {
     if (background_.bounds().w != 144 || background_.bounds().h != 144 || buttonImage_.bounds().w != 382 || buttonImage_.bounds().h != 65 ||
         properties.stringArray("gScoreNames").size() != 20) { throw std::runtime_error("Unsupported Stomped results resources"); }
-    host_.add(button_); layout();
+    if (initialOffset < -480 || initialOffset > 0) { throw std::runtime_error("Invalid Stomped results position"); }
+    offset_ = initialOffset; host_.add(button_); layout();
 }
 void StompedEndScreen::layout() { button_.Resize(209,offset_+370,382,65); }
 void StompedEndScreen::handleEvent(const SDL_Event& event, bool focused)

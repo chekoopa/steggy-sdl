@@ -109,11 +109,18 @@ void TitlePreview::loadNativeSave(const std::string& resource)
 {
     auto imported = importNativeStomped(renderer_,windowId_,resources_,
         NativeStompedSave::parse(resources_.readBinary(resource,32*1024*1024)));
+    std::unique_ptr<StompedEndScreen> endScreen;
+    if (imported.resultOffset) {
+        const auto& b = *imported.board;
+        endScreen = std::make_unique<StompedEndScreen>(renderer_,windowId_,resources_,properties_,
+            StompedEndStats{b.gameTime(),b.babiesHatched(),b.roundNumber()-1,b.score(),b.bestCombo()},scores_.tables[0],*imported.resultOffset);
+    }
     while (!menu_->ready()) { menu_->loadNext(); } // F5/New Game must have a drawable destination.
     activeResource_ = std::move(imported.resource); activeDifficulty_ = imported.difficulty;
     board_ = std::move(imported.board); showingMenu_ = true;
     menu_->suspendInput(); host_.setFocused(false); playRequested_ = false;
-    endScreen_.reset(); gameOverTicks_ = imported.gameOverTicks; scoreChecked_ = false;
+    endScreen_ = std::move(endScreen); gameOverTicks_ = imported.gameOverTicks; scoreChecked_ = imported.resultOffset.has_value();
+    scoreName_.reset(); // A modal name-entry dialog is not part of the SAV payload.
     status_ = "Game imported."; statusTicks_ = 200;
 }
 

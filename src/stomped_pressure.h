@@ -13,6 +13,7 @@ public:
     using OnCrush = std::function<void(EggCellPosition,std::uint32_t)>;
     StompedPressure(int interval, const StompedGrid& grid) { reset(interval,grid); }
     void reset(int interval, const StompedGrid& grid);
+    void loadEntry(int interval, const StompedGrid& grid, bool reloaded); // Preserve the native meter across both EGG reads.
     void completedShot(const StompedGrid& grid);
     void beginTick(StompedGrid& grid, int boardWidth, unsigned bonusMask = 0,
         const OnCrush& onCrush = {}); // Before the projectile update.

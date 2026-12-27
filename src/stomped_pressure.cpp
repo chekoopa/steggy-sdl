@@ -23,7 +23,7 @@ void StompedPressure::reset(int interval, const StompedGrid& grid)
 {
     validate(grid);
     const auto danger = tailWord(grid,12), flashTicks = tailWord(grid,17);
-    if (interval < 3 || danger > 326 || flashTicks > 25) {
+    if (interval < 3 || danger > 1000000 || flashTicks > 25) {
         throw std::invalid_argument("Unsupported Stomped pressure counters");
     }
     interval_ = remaining_ = interval;
@@ -36,6 +36,13 @@ void StompedPressure::reset(int interval, const StompedGrid& grid)
     flash_ = grid.serializedTail[16] != 0;
     gameOverAlpha_ = 0;
     phase_ = Phase::Playing;
+}
+void StompedPressure::loadEntry(int interval, const StompedGrid& grid, bool reloaded)
+{
+    const int remaining = remaining_, meter = meter_, target = meterTarget_;
+    reset(interval,grid);
+    if (!reloaded) { remaining_ = remaining; }
+    meter_ = meter; meterTarget_ = target;
 }
 void StompedPressure::completedShot(const StompedGrid& grid)
 {
@@ -67,9 +74,16 @@ void StompedPressure::beginGridTick(StompedGrid& grid, int boardWidth, unsigned 
     if (boardWidth < 57 || boardWidth > 490) { throw std::invalid_argument("Unsupported Stomped pressure width"); }
     updateMeter();
     cachedBottom_ = int(int(double(grid.lastRow)*33.0-16.0)+double(grid.originY));
-    if (phase_ == Phase::GameOver) { return; }
-    if (phase_ == Phase::Crushing) {
+    // 0x4174C0 samples the warning clocks even in destructive grid mode.
+    if (cachedBottom_ <= 352) { dangerTicks_ = 0; }
+    else {
+        if (dangerTicks_ == 0) { flash_ = true; flashTicks_ = 0; }
+        ++dangerTicks_;
+    }
+    if (++flashTicks_ > 25) { flashTicks_ = 0; flash_ = !flash_; }
+    if (phase_ != Phase::Playing) {
         // 0x416E30: destructive grid mode starts on the tick AFTER the loss flag.
+        // It continues in Game Over until the result panel suspends the board.
         for (int row = 0; double(row) <= grid.lastRow; ++row) {
             if (int(double(grid.originY))+row*33 < 352) { continue; }
             for (int col = 0; col < boardWidth/33+1; ++col) {
@@ -83,14 +97,6 @@ void StompedPressure::beginGridTick(StompedGrid& grid, int boardWidth, unsigned 
         }
         return;
     }
-    // 0x4174C0 computes grid+12 with two truncations, then compares it to 352.
-    const int bottom = cachedBottom_;
-    if (bottom <= 352) { dangerTicks_ = 0; }
-    else {
-        if (dangerTicks_ == 0) { flash_ = true; flashTicks_ = 0; }
-        ++dangerTicks_;
-    }
-    if (++flashTicks_ > 25) { flashTicks_ = 0; flash_ = !flash_; }
     // 0x406AA0: strict >325, checked before the projectile can rescue the grid this tick.
     if (checkLoss && dangerTicks_ > 325 && !(bonusMask & 16)) { phase_ = Phase::Crushing; }
 }

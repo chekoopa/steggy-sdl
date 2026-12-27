@@ -777,6 +777,99 @@ void testNativeChargeFlashAndLoss(SDL_Renderer* renderer, const ImageLoader& res
     std::cout << "Native charge blink, pause/reload, crushing and Game Over import passed\n";
 }
 
+void testNativeLateFlights(SDL_Renderer* renderer, const ImageLoader& resources,
+    const NativeStompedSave& source, const std::filesystem::path& parent)
+{
+    using namespace native_fixture;
+    TestDirectory directory(parent);
+    const auto import = [&](const NativeStompedSave& s) {
+        return importNativeStomped(renderer,7,resources,NativeStompedSave::parse(encode(s)));
+    };
+    const auto clear = [&] {
+        auto s = source; auto& g = s.game;
+        s.grid.cells.fill(0); s.grid.lastRow = 0; s.grid.originY = 25; s.grid.attachments.clear(); s.marks.clear();
+        s.flights.clear(); s.effects.clear(); s.scene.clear(); s.popups.clear();
+        g.words[1568] = 1; g.words[912] = g.words[914] = g.words[176] = g.words[364] = 0; g.words[913] = 1;
+        g.words[1572] = 255; g.words[1576] = 0; g.words[920] = 100; g.words[1452] = g.words[300] = 0;
+        g.words[332] = 0xffffffffu;
+        for (unsigned i = 0; i < 4; ++i) { s.grid.serializedTail[i] = std::uint8_t(100u>>(i*8)); }
+        return s;
+    };
+    auto active = clear(); active.game.words[1568] = 0; active.game.words[176] = active.game.words[364] = 1;
+    active.game.words[920] = active.game.words[916]; active.game.words[1572] = 0;
+    active.flights = {flight(3,0,250,100,0,-1),flight(2,0,250,400,1,0)};
+    auto winning = import(active); winning.board->update();
+    expect(winning.board->clearingRound() && winning.board->flyingEggs() == 2,
+        "Winning tick discarded the flights before or after their update");
+    for (unsigned tick = 0; tick < 30; ++tick) { winning.board->update(); }
+    expect(winning.board->clearingRound() && winning.board->visibleEggs() == 1 && winning.board->flyingEggs() == 1 &&
+        winning.board->pressure().remaining() == 99,"Late flight did not land during Cleared");
+
+    auto matching = clear();
+    const int left = 250-matching.game.integer(104)/2;
+    matching.grid.cells[400] = 0x103; matching.grid.cells[500] = 3;
+    matching.flights = {flight(3,0,float(left+3*33+16),45,0,-1)};
+    auto matched = import(matching); auto& b = *matched.board;
+    const auto base = b.score(); const auto babies = b.babiesHatched();
+    const auto points = StompedScore::calculate(25,0,-1,matched.difficulty)+StompedScore::calculate(3,0,-1,matched.difficulty);
+    b.update();
+    expect(!b.shotInFlight() && b.lastResolution().matched.size() == 3 && b.score() == base+points &&
+        b.babiesHatched() == babies+1 && b.pressure().remaining() == 99 && b.scorePopups().size() == 2 &&
+        b.scorePopups()[0].speed == 0 && b.scorePopups()[0].remaining == 199,
+        "A late Cleared match lost scoring, hatch effects, pressure or static popup timing");
+    saveStomped(directory.path/"late-clear.dsv",captureStomped(b,resources,matched.resource,matched.difficulty));
+    auto resumed = restoreStomped(renderer,7,resources,readStomped(directory.path/"late-clear.dsv"));
+    for (unsigned tick = 0; tick < 250; ++tick) {
+        b.update(); resumed->update();
+        if (tick%25 == 0) {
+            expect(captureStomped(b,resources,matched.resource,matched.difficulty).state ==
+                captureStomped(*resumed,resources,matched.resource,matched.difficulty).state,"Late Cleared hit diverged after F5");
+        }
+    }
+    expect(b.score() == base+points+StompedScore::calculate(100,0,-1,matched.difficulty),
+        "Late Cleared hit duplicated or suppressed the completion bonus");
+    auto negative = clear(); negative.game.words[920] = 99; negative.game.words[1448] = std::uint32_t(-3);
+    negative.game.words[1452] = std::uint32_t(int(132.0-98.0/double(negative.game.integer(916)-1)*132.0));
+    auto eased = import(negative); eased.board->update(); eased.board->draw();
+    expect(eased.board->pressure().remaining() == 99 && eased.board->pressure().meter() == -4,
+        "Native Cleared hit counters were rejected or reset");
+
+    auto crossing = clear(); crossing.grid.originY = -25; crossing.game.words[1576] = 399;
+    crossing.flights = {flight(2,0,250,400,1,0),flight(0,0,220,420,-1,0)};
+    auto carried = import(crossing); const auto index = carried.board->roundIndex();
+    carried.board->update();
+    expect(carried.board->roundIndex() != index && carried.board->flyingEggs() == 2,
+        "Next round discarded surviving egg/bomb projectiles");
+    for (unsigned tick = 0; tick < 650; ++tick) { carried.board->update(); }
+    expect(carried.board->flyingEggs() == 2 && !carried.board->enteringRound(),
+        "Body reload discarded surviving projectiles or failed to finish entry");
+
+    for (bool over : {false,true}) {
+        auto s = clear(); auto& g = s.game;
+        g.words[1568] = 0; g.words[1572] = 0; g.words[176] = g.words[304] = 1; g.words[305] = over;
+        g.words[308] = 350; g.words[320] = 0; g.words[920] = g.words[916];
+        s.grid.serializedTail[29] = 1; s.grid.originY = over ? 496.f : 200.f;
+        s.flights = {flight(3,0,float(left+3*33+16),550,0,-1),flight(2,0,250,550,1,0)};
+        if (over) {
+            // Destruction precedes projectiles: only eggs from this same tick
+            // can form a late Game Over match before the next crush pass.
+            s.flights = {flight(3,0,float(left+3*33+16),510,0,-1),flight(3,0,float(left+4*33+16),510,0,-1),
+                flight(3,0,float(left+5*33+16),510,0,-1),flight(2,0,250,550,1,0)};
+            s.grid.serializedTail[12] = 188; s.grid.serializedTail[13] = 2; // Native warning already reached 700.
+        }
+        auto lost = import(s); const auto score = lost.board->score();
+        for (unsigned tick = 0; tick < (over ? 5u : 10u); ++tick) { lost.board->update(); }
+        int remaining = int(g.words[916]);
+        for (unsigned hit = 0; hit < (over ? 3u : 1u); ++hit) { if (--remaining <= 0) { remaining = int(g.words[916]); } }
+        expect(lost.board->pressure().phase() == StompedPressure::Phase::GameOver && lost.board->flyingEggs() == 1 &&
+            lost.board->pressure().remaining() == remaining,
+            "Crushing/Game Over discarded or stopped updating a remaining flight");
+        if (over) { expect(lost.board->score() == score+StompedScore::calculate(3,0,-1,lost.difficulty),
+            "A Game Over projectile match lost its original score callback"); }
+    }
+    std::cout << "Native late flights across win, Cleared, entry, crushing and Game Over passed\n";
+}
+
 void originalTitleCapture(const std::filesystem::path& data, const std::filesystem::path& parent)
 {
     std::unique_ptr<SDL_Surface, decltype(&SDL_FreeSurface)> surface(
@@ -859,6 +952,7 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
         testNativeScene(renderer.get(),resources,native,parent);
         testNativeTransitions(renderer.get(),resources,native,parent);
         testNativeChargeFlashAndLoss(renderer.get(),resources,native,parent);
+        testNativeLateFlights(renderer.get(),resources,native,parent);
         std::cout << name << ": native grid/score/queue import, portable reload and firing passed\n";
     }
     // Continue lists all native headers, even modes whose gameplay is not ported.
@@ -1621,6 +1715,16 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
         output.write(reinterpret_cast<const char*>(bytes.data()),std::streamsize(bytes.size()));
         expect(bool(output),"Could not write the native Game Over fixture");
     }
+    importedLoss.game.words[306] = 1; importedLoss.game.words[308] = 0;
+    importedLoss.flights = {native_fixture::flight(3,0,250,550,0,-1)};
+    importedLoss.scene = {native_fixture::scene(9,220,200)};
+    for (int offset : {-480,-235,0,1}) {
+        importedLoss.game.words[456] = std::uint32_t(offset);
+        const auto bytes = native_fixture::encode(importedLoss);
+        std::ofstream output(newGameLossDirectory.path/("panel"+std::to_string(offset)+".sav"),std::ios::binary);
+        output.write(reinterpret_cast<const char*>(bytes.data()),std::streamsize(bytes.size()));
+        expect(bool(output),"Could not write the native results fixture");
+    }
     const ImageLoader newGameLossResources(newGameLossDirectory.path);
     for (unsigned remaining : {1u,350u}) {
         TitlePreview over(renderer.get(),7,newGameLossResources,"properties/default.xml");
@@ -1633,6 +1737,35 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
         expect(!over.endScreen(),"Pause advanced the imported result countdown");
         over.handleEvent(key(SDLK_ESCAPE),true); over.update(); over.draw();
         expect(over.endScreen(),"Native Game Over lost its saved result deadline");
+    }
+    for (int offset : {-480,-235,0}) {
+        TitlePreview panel(renderer.get(),7,newGameLossResources,"properties/default.xml");
+        panel.loadNativeSave("panel"+std::to_string(offset)+".sav");
+        expect(panel.endScreen() && panel.endScreen()->offset() == offset && panel.endScreen()->replayBounds().y == offset+370 &&
+            panel.endScreen()->stats().score == importedLoss.game.words.at(568) &&
+            panel.endScreen()->stats().time == importedLoss.game.words.at(460) && !panel.showingScoreName(),
+            "Native result panel lost its position, stats, replay button or repeated name entry");
+        const auto* board = panel.board(); const auto* results = panel.endScreen();
+        bool rejected = false; try { panel.loadNativeSave("panel1.sav"); } catch (const std::exception&) { rejected = true; }
+        expect(rejected && panel.board() == board && panel.endScreen() == results,"Bad native panel replaced the active game");
+        const auto x = panel.board()->debris().stars.at(0).x;
+        panel.handleEvent(key(SDLK_ESCAPE),true);
+        for (unsigned tick = 0; tick < 30; ++tick) { panel.update(); }
+        expect(panel.endScreen()->offset() == offset,"Pause advanced the restored result panel");
+        panel.handleEvent(key(SDLK_ESCAPE),true); panel.update();
+        expect(panel.endScreen()->offset() == int(double(offset)*0.89999998),"Native result panel restarted its slide");
+        for (unsigned tick = 0; tick < 80; ++tick) { panel.update(); }
+        expect(panel.endScreen()->offset() == 0 && panel.board()->flyingEggs() == 1 &&
+            panel.board()->debris().stars.at(0).x == x && panel.board()->gameTime() == importedLoss.game.words.at(460) &&
+            !panel.showingScoreName(),"Restored results advanced the board, dropped flights or repeated score entry");
+        panel.draw();
+        const auto button = panel.endScreen()->replayBounds();
+        panel.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,button.x+20,button.y+20),true);
+        panel.handleEvent(pointer(SDL_MOUSEBUTTONUP,button.x+20,button.y+20),true);
+        expect(panel.endScreen(),"Restored Replay replaced the board inside its callback");
+        panel.update();
+        expect(!panel.endScreen() && panel.board()->enteringRound() && panel.board()->score() == 0 &&
+            panel.stompedResource() == "imported.egg" && panel.difficulty() == 1,"Restored Replay lost its active set or difficulty");
     }
     TitlePreview newGameLoss(renderer.get(),7,newGameLossResources,"properties/default.xml");
     for (unsigned i = 0; i < 16 && !newGameLoss.ready(); ++i) { newGameLoss.update(); }

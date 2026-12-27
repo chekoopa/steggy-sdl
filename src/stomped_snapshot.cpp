@@ -366,14 +366,14 @@ void StompedSnapshotCodec::importNative(StompedBoardPreview& b, const NativeStom
     const auto& feeder = s.feeder;
     check(s.effects.size() <= 1024 && s.scene.size()+s.popups.size() <= 20000,"Native scene object count");
     const bool entering = g.flag(912), reloaded = g.flag(913), initial = g.flag(914), clearing = g.flag(1568);
-    const bool lost = g.flag(304), gameOver = g.flag(305);
-    check(!g.flag(306) && g.integer(124) == 0 && g.number(888) == 0,
-        "Native result panel, alternate mode or vertical impulse is not supported yet");
+    const bool lost = g.flag(304), gameOver = g.flag(305), results = g.flag(306);
+    check(g.integer(124) == 0 && g.number(888) == 0,
+        "Native alternate mode or vertical impulse is not supported yet");
     check((!gameOver || lost) && (!lost || (!entering && !clearing && g.flag(176))) &&
         g.integer(320) >= 0 && g.integer(320) <= 255 &&
-        (!lost || (g.integer(308) >= 1 && g.integer(308) <= 350)) &&
+        (!lost || (results ? g.integer(308) == 0 : g.integer(308) >= 1 && g.integer(308) <= 350)) &&
+        (!results || (gameOver && g.integer(456) >= -480 && g.integer(456) <= 0)) &&
         (!gameOver || s.grid.originY == 496.f),"Native loss phase or result clock");
-    check(!lost || s.flights.empty(),"Native loss with remaining flights is not supported yet");
     check(!(entering && clearing) && (!initial || (entering && !reloaded)) && (entering || reloaded) &&
         (entering || clearing || g.flag(176)),"Native round phase flags");
     check(!feeder.flag(48),"Native special feeder alert is not supported yet");
@@ -405,7 +405,7 @@ void StompedSnapshotCodec::importNative(StompedBoardPreview& b, const NativeStom
     b.progress_.fired_ = g.flag(364); // +1460 counts completed shots; +364 is set when firing.
     b.progress_.clearing_ = clearing; b.progress_.fade_ = nonnegative(1572); b.progress_.settlementTicks_ = nonnegative(1576);
     check(b.progress_.fade_ <= 255 && b.progress_.settlementTicks_ < 400 &&
-        (clearing || b.progress_.settlementTicks_ == 0) && (!clearing || s.flights.empty()),"Native clearing clock or in-flight clearing state");
+        (clearing || b.progress_.settlementTicks_ == 0),"Native clearing clock");
     const auto& round = b.round();
     check(g.integer(916) == b.roundInterval() && s.sequence == round.eggSequence &&
         s.restartOffset == b.levels_.rounds[first].fileOffset && g.strings.at(1497) == round.title &&
@@ -437,8 +437,8 @@ void StompedSnapshotCodec::importNative(StompedBoardPreview& b, const NativeStom
     b.pressure_.remaining_ = g.integer(920); b.pressure_.meter_ = g.integer(1448); b.pressure_.meterTarget_ = g.integer(1452);
     b.pressure_.targetY_ = g.number(892); b.pressure_.descending_ = g.flag(896); b.pressure_.cachedBottom_ = tail(0);
     check(((entering && !reloaded) ? b.pressure_.remaining_ >= 0 && b.pressure_.remaining_ <= 1000000 :
-        clearing ? b.pressure_.remaining_ == 100 : b.pressure_.remaining_ > 0 && b.pressure_.remaining_ <= b.pressure_.interval_) &&
-        b.pressure_.meter_ >= 0 && b.pressure_.meter_ <= 138 && b.pressure_.meterTarget_ >= 0 && b.pressure_.meterTarget_ <= 138,
+        clearing ? b.pressure_.remaining_ > 0 && b.pressure_.remaining_ <= 100 : b.pressure_.remaining_ > 0 && b.pressure_.remaining_ <= b.pressure_.interval_) &&
+        b.pressure_.meter_ >= -6402 && b.pressure_.meter_ <= 138 && b.pressure_.meterTarget_ >= -6402 && b.pressure_.meterTarget_ <= 138,
         "Native pressure counters");
     b.pressure_.phase_ = gameOver ? StompedPressure::Phase::GameOver : lost ? StompedPressure::Phase::Crushing : StompedPressure::Phase::Playing;
     b.pressure_.gameOverAlpha_ = nonnegative(320);
@@ -517,7 +517,7 @@ void StompedSnapshotCodec::importNative(StompedBoardPreview& b, const NativeStom
     b.debris_ = {}; b.popups_.clear(); b.nextSceneOrder_ = 1;
     for (const auto& object : s.scene) { importScene(b,object,false); }
     for (const auto& object : s.popups) { importScene(b,object,true); }
-    b.tank_ = Tank{}; b.paused_ = b.transitionFailed_ = false;
+    b.tank_ = Tank{}; b.paused_ = b.transitionFailed_ = false; b.endScreen_ = results;
     finish(b);
 }
 
@@ -533,7 +533,8 @@ ImportedStompedGame importNativeStomped(SDL_Renderer* renderer, Uint32 windowId,
     auto board = std::make_unique<StompedBoardPreview>(renderer,windowId,resources,StompedLevels::load(resources,resource),difficulty,0);
     StompedSnapshotCodec::importNative(*board,save);
     WriteArchive validation; validation.one(*board);
-    return {resource,difficulty,std::move(board),save.game.flag(305) ? 350u-unsigned(save.game.integer(308)) : 0u};
+    return {resource,difficulty,std::move(board),save.game.flag(305) ? 350u-unsigned(save.game.integer(308)) : 0u,
+        save.game.flag(306) ? std::optional<int>{save.game.integer(456)} : std::nullopt};
 }
 
 StompedSnapshot captureStomped(const StompedBoardPreview& board, const ImageLoader& resources, const std::string& resource, int difficulty, unsigned stateVersion)
