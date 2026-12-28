@@ -104,9 +104,11 @@ bool EggWowStar::update()
     x += vx; y += vy; vy += 0.1f;
     return y <= 610.f;
 }
-void EggDebris::update()
+unsigned EggDebris::update()
 {
+    const auto babies = hatchlings.size();
     updateList(whites); updateList(yolks); updateList(stars); updateList(hatchlings);
+    return unsigned(babies-hatchlings.size());
 }
 void EggDebris::pointBonus(int centerX, int centerY, const NextRandom& next, const NextOrder& order)
 {
@@ -128,7 +130,7 @@ void EggDebris::destroy(int centerX, int centerY, std::uint32_t cell, unsigned m
     if ((cell&0x1e00u) && collectBonus) { collectBonus(); }
     if (cell&0x100u) {
         const auto frame = next()%3;
-        next(); // The second draw selects a local sound variant; audio remains pending.
+        next(); // Original sound slots 6680/6684 both load mama1; retain the variant draw.
         hatchlings.emplace_back(centerX,centerY-10,frame);
         hatchlings.back().drawOrder = order ? order() : 0;
         if (!hatchlings.back().update()) { hatchlings.pop_back(); }

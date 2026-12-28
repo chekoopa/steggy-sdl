@@ -320,7 +320,7 @@ void StompedBoardPreview::update()
     }
     launcher_.setVerticalOffset(chargeSwap_.offset());
     positionLoaded();
-    debris_.update();
+    for (unsigned rewards = debris_.update(); rewards; --rewards) { playSound("reward"); }
     popups_.erase(std::remove_if(popups_.begin(),popups_.end(),[](ScorePopup& popup) { return !popup.update(); }),popups_.end());
     explosions_.erase(std::remove_if(explosions_.begin(),explosions_.end(),
         [](EggExplosion& effect) { return !effect.update(); }),explosions_.end());
@@ -384,6 +384,7 @@ void StompedBoardPreview::update()
     }
     updateChargeFlash(); // 0x406AA0: frozen during entry and Cleared.
     for (const auto& award : bonuses_.updateActive()) {
+        playSound("scoremultiplier"); // 0x4038D0, before the forty stars and point award.
         debris_.pointBonus(250+boardWidth()/2,190,[&] { return random_.nextVisual(); },[&] { return nextSceneOrder_++; });
         scoring_.awardPointBonus(award.type,award.multiplierMask);
         addScorePopups(true);
@@ -556,7 +557,9 @@ void StompedBoardPreview::addEggEffects(EggCellPosition cell, std::uint32_t word
     const int y = int(double(grid_.originY)+cell.row*33)+16;
     debris_.destroy(x,y,word,bonuses_.mask(),[&] { return random_.nextVisual(); },[&] { return nextSceneOrder_++; },[&] {
         bonuses_.collect({cell,word},grid_,boardWidth(),nextSceneOrder_++);
+        playSound("popbonus");
     });
+    if (word&0x100u) { playSound("mama1"); } // Both randomly selected native slots use this asset.
     const auto type = word&255;
     if (type >= 1 && type <= 20) {
         for (unsigned piece = 0; piece < 4; ++piece) {

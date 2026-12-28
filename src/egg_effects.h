@@ -65,7 +65,7 @@ class EggDebris {
 public:
     using NextRandom = std::function<std::uint32_t()>;
     using NextOrder = std::function<std::uint64_t()>;
-    void update();
+    unsigned update(); // Number of hatchlings removed at the off-screen boundary.
     void destroy(int centerX, int centerY, std::uint32_t cell, unsigned multiplierMask, const NextRandom& next,
         const NextOrder& order = {}, const std::function<void()>& collectBonus = {});
     void pointBonus(int centerX, int centerY, const NextRandom& next, const NextOrder& order = {});

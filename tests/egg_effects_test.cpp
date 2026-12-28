@@ -140,6 +140,14 @@ void testWowStars()
 }
 void testHatchling()
 {
+    EggDebris debris;
+    for (int y : {650,649}) {
+        debris.hatchlings.emplace_back(250,y,1);
+        debris.hatchlings.back().hold = 0; debris.hatchlings.back().vy = 6;
+    }
+    expect(debris.update() == 1 && debris.hatchlings.size() == 1 && debris.hatchlings[0].y == 650,
+        "Hatchling removal events lost the strict Y>650 boundary");
+    expect(debris.update() == 1 && debris.update() == 0,"Hatchling removal event was skipped or repeated");
     EggHatchling baby(250,100,1);
     for (unsigned i = 0; i < 50; ++i) { expect(baby.update(),"Hatchling expired during its hold"); }
     expect(baby.hold == 0 && baby.y == 100 && baby.vy == 0,"Hatchling moved before the fifty-tick hold ended");

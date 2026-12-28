@@ -83,6 +83,7 @@ private:
     std::string activeResource_, status_;
     int activeDifficulty_ = 1;
     unsigned statusTicks_ = 0;
+    unsigned welcomeTicks_ = 0;
     AudioSink* audio_ = nullptr;
     bool savePending_ = false;
     bool saveDialogPending_ = false;

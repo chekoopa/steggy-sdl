@@ -1074,6 +1074,40 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
         SDL_CreateSoftwareRenderer(surface.get()), SDL_DestroyRenderer);
     expect(bool(renderer), SDL_GetError());
     const ImageLoader resources(data);
+    {
+        RecordedAudio speech;
+        TitlePreview intro(renderer.get(),7,resources,"properties/default.xml"); intro.setAudio(&speech);
+        for (unsigned tick = 0; tick < 16 && !intro.ready(); ++tick) { intro.update(); }
+        const auto click = [&](int x, int y) {
+            intro.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,x,y),true);
+            intro.handleEvent(pointer(SDL_MOUSEBUTTONUP,x,y),true); intro.update();
+        };
+        click(320,450); expect(intro.showingMenu(),"Welcome fixture did not enter the menu");
+        for (unsigned tick = 0; tick < 174; ++tick) { intro.update(); }
+        expect(std::count(speech.sounds.begin(),speech.sounds.end(),"xwelcometodynomite") == 0,"Welcome voice played before tick 175");
+        click(90,260); expect(intro.showingOptions(),"Welcome fixture did not open modal Options");
+        for (unsigned tick = 0; tick < 50; ++tick) { intro.update(); }
+        expect(std::count(speech.sounds.begin(),speech.sounds.end(),"xwelcometodynomite") == 0,"Welcome clock advanced in modal Options");
+        intro.handleEvent(key(SDLK_RETURN),true); intro.update();
+        expect(!intro.showingOptions(),"Welcome fixture did not close Options");
+        intro.handleEvent(SDL_Event{},false); for (unsigned tick = 0; tick < 50; ++tick) { intro.update(); }
+        expect(std::count(speech.sounds.begin(),speech.sounds.end(),"xwelcometodynomite") == 0,"Welcome clock advanced without focus");
+        intro.handleEvent(SDL_Event{},true); intro.update();
+        for (unsigned tick = 0; tick < 50; ++tick) { intro.update(); }
+        expect(std::count(speech.sounds.begin(),speech.sounds.end(),"xwelcometodynomite") == 1,"Welcome was skipped or repeated");
+    }
+    {
+        RecordedAudio speech;
+        TitlePreview intro(renderer.get(),7,resources,"properties/default.xml"); intro.setAudio(&speech);
+        for (unsigned tick = 0; tick < 16 && !intro.ready(); ++tick) { intro.update(); }
+        for (const auto point : {SDL_Point{320,450},SDL_Point{480,430},SDL_Point{400,220},SDL_Point{480,430},SDL_Point{480,430}}) {
+            intro.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,point.x,point.y),true);
+            intro.handleEvent(pointer(SDL_MOUSEBUTTONUP,point.x,point.y),true); intro.update();
+        }
+        expect(intro.showingBoard(),"Welcome cancellation fixture did not start Stomped");
+        for (unsigned tick = 0; tick < 200; ++tick) { intro.update(); }
+        expect(std::count(speech.sounds.begin(),speech.sounds.end(),"xwelcometodynomite") == 0,"Menu greeting leaked into gameplay");
+    }
     // Optional, user-provided SAV fixtures never become part of the repository.
     for (const auto* name : {"SLOT2.SAV","SLOT4.SAV"}) {
         if (!std::filesystem::exists(data/name)) { continue; }
@@ -1664,6 +1698,17 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
     std::vector<std::uint32_t> boardPixels(640 * 480);
     expect(SDL_RenderReadPixels(renderer.get(), nullptr, SDL_PIXELFORMAT_ARGB8888,
         boardPixels.data(), 640 * sizeof(std::uint32_t)) == 0, SDL_GetError());
+    std::vector<SDL_Rect> dynamiteOverlays;
+    const auto& drawnGrid = title.board()->grid();
+    for (const auto cell : drawnGrid.attachments) {
+        if (const auto* d = title.board()->dynamites().at(cell)) {
+            const auto xy = GridDynamites::world(*d,drawnGrid,title.board()->boardWidth());
+            const int jitter = drawnGrid.cell(cell.column,cell.row)&0x100u ? 4 : 0;
+            dynamiteOverlays.push_back({150+xy.first-24-jitter,xy.second-24-jitter,48+2*jitter,48+2*jitter});
+            dynamiteOverlays.push_back({150+int(double(xy.first)+double(d->vx)*29.0)-5-jitter,
+                int(double(xy.second)+double(d->vy)*29.0)-5-jitter,11+2*jitter,11+2*jitter});
+        }
+    }
     unsigned checkedEggs = 0;
     for (int row = 0; row <= int(originalRound.grid.lastRow); ++row) {
         for (int column = 0; column < StompedGrid::columns; ++column) {
@@ -1671,11 +1716,21 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
             if (type < 1 || type > 19 || (title.board()->grid().cell(column,row)&0x100)) { continue; }
             const int x = 150 + 250 - originalRound.targetWidth / 2 + 16 + column * 33 + (row % 2 ? 16 : 0);
             const int y = int(title.board()->grid().originY) + row * 33;
+            const SDL_Point center{x,y};
+            // Randomly displaced dynamites can cover a neighboring egg center.
+            if (std::any_of(dynamiteOverlays.begin(),dynamiteOverlays.end(),[&](const auto& area) {
+                return SDL_PointInRect(&center,&area) == SDL_TRUE;
+            })) { continue; }
             const auto expected = eggAtlas.pixels[19 * eggAtlas.width + (type - 1) * 35 + 17];
             // The new-game announcement now covers the middle rows.
             if (x > 300 && x < 500 && y > 40 && y < 300 && (y < 95 || y > 180) && (expected >> 24) == 255) {
-                expect(boardPixels[std::size_t(y * 640 + x)] == expected,
-                    "Egg frame selection or grid placement differs from the original atlas");
+                const auto actual = boardPixels[std::size_t(y * 640 + x)];
+                if (actual != expected) {
+                    SDL_SaveBMP(surface.get(),(parent/"egg-center-mismatch.bmp").u8string().c_str());
+                    throw std::runtime_error("Egg atlas mismatch at "+std::to_string(column)+","+std::to_string(row)+
+                        " type "+std::to_string(type)+" pixel "+std::to_string(x)+","+std::to_string(y)+
+                        " expected "+std::to_string(expected)+" actual "+std::to_string(actual));
+                }
                 ++checkedEggs;
             }
         }
@@ -2193,13 +2248,24 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
     const ImageLoader bonusSnapshotResources(newGameLossDirectory.path);
     StompedBoardPreview bonusSnapshotBoard(renderer.get(),7,bonusSnapshotResources,StompedLevels::load(bonusSnapshotResources,"default.egg"),1,24690,
         StompedBoardPreview::Start::SettledSnapshot);
+    RecordedAudio hatchAudio; bonusSnapshotBoard.setAudio(&hatchAudio);
     bonusSnapshotBoard.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,400,0),true);
     for (unsigned tick = 0; tick < 200 && bonusSnapshotBoard.shotInFlight(); ++tick) { bonusSnapshotBoard.update(); }
     expect(bonusSnapshotBoard.babiesHatched() == 1 && !bonusSnapshotBoard.bonuses().collections().empty() &&
         bonusSnapshotBoard.tank().pose() == Tank::Pose::Speaking,"Active snapshot fixture did not produce bonus, hatchling and Tank reaction");
+    expect(std::count(hatchAudio.sounds.begin(),hatchAudio.sounds.end(),"mama1") == 1 &&
+        std::count(hatchAudio.sounds.begin(),hatchAudio.sounds.end(),"popbonus") == 1 &&
+        std::count(hatchAudio.sounds.begin(),hatchAudio.sounds.end(),"reward") == 0,"Hatch/pickup sounds were skipped or reward played at hatch time");
     auto activeRestored = restoreStomped(renderer.get(),7,bonusSnapshotResources,captureStomped(bonusSnapshotBoard,bonusSnapshotResources,"default.egg",1));
-    for (unsigned tick = 0; tick < 100; ++tick) {
+    RecordedAudio resumedHatchAudio; activeRestored->setAudio(&resumedHatchAudio);
+    bonusSnapshotBoard.handleEvent(key(SDLK_ESCAPE),true);
+    for (unsigned tick = 0; tick < 200; ++tick) { bonusSnapshotBoard.update(); }
+    expect(std::count(hatchAudio.sounds.begin(),hatchAudio.sounds.end(),"reward") == 0,"Hatch reward advanced during pause");
+    bonusSnapshotBoard.handleEvent(key(SDLK_ESCAPE),true);
+    for (unsigned tick = 0; tick < 180; ++tick) {
         bonusSnapshotBoard.update(); activeRestored->update();
+        expect(std::count(hatchAudio.sounds.begin(),hatchAudio.sounds.end(),"reward") ==
+            (bonusSnapshotBoard.debris().hatchlings.empty() ? 1 : 0),"Reward did not follow hatchling off-screen removal exactly once");
         if (tick%10 == 0) {
             bonusSnapshotBoard.draw(); activeRestored->draw();
             expect(captureStomped(bonusSnapshotBoard,bonusSnapshotResources,"default.egg",1).state ==
@@ -2208,8 +2274,14 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
         if (tick == 30) {
             expect(activeRestored->bonuses().active(1),"Restored bonus did not activate after collection");
             activeRestored = restoreStomped(renderer.get(),7,bonusSnapshotResources,captureStomped(*activeRestored,bonusSnapshotResources,"default.egg",1));
+            activeRestored->setAudio(&resumedHatchAudio);
         }
     }
+    expect(bonusSnapshotBoard.debris().hatchlings.empty(),"Reward fixture did not reach hatchling removal");
+    expect(std::count(resumedHatchAudio.sounds.begin(),resumedHatchAudio.sounds.end(),"reward") == 1 &&
+        std::count(resumedHatchAudio.sounds.begin(),resumedHatchAudio.sounds.end(),"mama1") == 0 &&
+        std::count(resumedHatchAudio.sounds.begin(),resumedHatchAudio.sounds.end(),"popbonus") == 0,
+        "Restored hatchling lost its later reward or replayed birth/pickup sounds");
 
     // Body loading happens before initial charges and again on geometry readiness.
     auto randomLevels = originalLevels;
@@ -2922,6 +2994,7 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
         bonusRound.extraSequence.fill(0);
         bonusRound.extraSequence[0] = std::uint8_t(bonusType);
         auto bonusBoard = settledBoard(renderer.get(),7,resources,std::move(bonusLevels),1,24690);
+        RecordedAudio bonusAudio; bonusBoard.setAudio(&bonusAudio);
         expect(bonusBoard.loadedBonus() == bonusType,"Supported timed bonus queue entry did not load");
         bonusBoard.handleEvent(pointer(SDL_MOUSEMOTION,400,0),true);
         bonusBoard.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,400,0),true);
@@ -2929,6 +3002,8 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
         expect(bonusBoard.score() == 10 && bonusBoard.bonuses().collections().size() == 1 &&
             bonusBoard.bonuses().collections()[0].type == bonusType && bonusBoard.bonuses().mask() == 0,
             "Timed bonus affected its collecting match or lost its icon type");
+        expect(std::count(bonusAudio.sounds.begin(),bonusAudio.sounds.end(),"popbonus") == 1 &&
+            std::count(bonusAudio.sounds.begin(),bonusAudio.sounds.end(),"scoremultiplier") == 0,"Pickup sound or delayed point sound timing differs");
         for (unsigned i = 0; i < 19; ++i) { bonusBoard.update(); }
         expect(bonusBoard.score() == 10 && bonusBoard.bonuses().mask() == 0,
             "Bonus acted on arrival instead of the next active update");
@@ -2939,6 +3014,8 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
         }
         bonusBoard.update();
         constexpr unsigned pointAwards[] = {20,50,70};
+        expect(std::count(bonusAudio.sounds.begin(),bonusAudio.sounds.end(),"scoremultiplier") == (bonusType >= 8 ? 1 : 0),
+            "Point-bonus sound did not coincide with its scoring update");
         const unsigned pickupAward = bonusType >= 8 ? pointAwards[bonusType-8] : 0;
         expect(bonusBoard.score() == 10+pickupAward,"Point pickup used the wrong award or difficulty rounding");
         const unsigned expectedMask = bonusType < 8 ? 1u<<(bonusType-1) : 0;

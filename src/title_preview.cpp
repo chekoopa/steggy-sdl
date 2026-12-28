@@ -140,6 +140,7 @@ void TitlePreview::ButtonDepress(int id)
 
 void TitlePreview::returnToMenu()
 {
+    welcomeTicks_ = 175;
     if (audio_) { audio_->music(MusicCue::Intro); }
     endScreen_.reset(); board_.reset(); menu_->suspendInput(); menu_->returnToMain(); menu_->update();
 }
@@ -152,6 +153,7 @@ void TitlePreview::startBoard(bool replay)
         StompedLevels::load(resources_,resource),difficulty);
     activeResource_ = resource; activeDifficulty_ = difficulty;
     menu_->suspendInput(); endScreen_.reset(); board_ = std::move(board);
+    welcomeTicks_ = 0;
     if (audio_) { audio_->music(MusicCue::Stomped); board_->setAudio(audio_); }
     gameOverTicks_ = 0; scoreChecked_ = false;
 }
@@ -169,6 +171,7 @@ void TitlePreview::loadNativeSave(const std::string& resource)
     while (!menu_->ready()) { menu_->loadNext(); } // F5/New Game must have a drawable destination.
     activeResource_ = std::move(imported.resource); activeDifficulty_ = imported.difficulty;
     board_ = std::move(imported.board); showingMenu_ = true;
+    welcomeTicks_ = 0;
     menu_->suspendInput(); host_.setFocused(false); playRequested_ = false;
     endScreen_ = std::move(endScreen); gameOverTicks_ = imported.gameOverTicks; scoreChecked_ = imported.resultOffset.has_value();
     scoreName_.reset(); // A modal name-entry dialog is not part of the SAV payload.
@@ -179,6 +182,9 @@ void TitlePreview::loadNativeSave(const std::string& resource)
 void TitlePreview::update()
 {
     if (quitRequested_) { return; }
+    if (showingMenu_ && !board_ && !paused() && focused_ && welcomeTicks_ && !--welcomeTicks_) {
+        if (audio_) { audio_->sound("xwelcometodynomite"); }
+    }
     if (statusTicks_ && !--statusTicks_) { status_.clear(); }
     if (saveDialogPending_) {
         try {
@@ -382,6 +388,7 @@ void TitlePreview::update()
         // After the complete event batch, not from a widget callback.
         host_.setFocused(false);
         showingMenu_ = true;
+        welcomeTicks_ = 175;
         playRequested_ = false;
     }
     if (showingMenu_) {
@@ -402,6 +409,7 @@ void TitlePreview::update()
                 auto board = restoreStomped(renderer_,windowId_,resources_,snapshot);
                 activeResource_ = snapshot.resource; activeDifficulty_ = snapshot.difficulty;
                 menu_->suspendInput(); endScreen_.reset(); board_ = std::move(board);
+                welcomeTicks_ = 0;
                 if (audio_) { audio_->music(MusicCue::Stomped); board_->setAudio(audio_); }
                 gameOverTicks_ = 0; scoreChecked_ = false; status_ = "Game restored."; statusTicks_ = 200;
             } catch (const std::exception& e) {

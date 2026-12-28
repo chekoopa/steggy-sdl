@@ -79,8 +79,9 @@ int main(int argc, char** argv)
             GameSettings settings; settings.musicVolume = 0; audio.volume(settings);
             SDL_Delay(50); output.nonzero = false; SDL_Delay(100);
             expect(!output.nonzero && audio.musicPlaying(),"Music mute stopped playback or leaked PCM output");
-            for (const auto* name : {"click","rubbershot","egglands","breakegg","explosion","warning","footfall","footlands","inchypop","xgameover"}) { audio.sound(name); }
-            expect(audio.loadedEffects() == 10,"User Ogg/WAV effects did not decode");
+            for (const auto* name : {"click","rubbershot","egglands","breakegg","explosion","warning","footfall","footlands","inchypop","xgameover",
+                "popbonus","scoremultiplier","mama1","reward","xwelcometodynomite"}) { audio.sound(name); }
+            expect(audio.loadedEffects() == 15,"User Ogg/WAV effects did not decode");
             audio.loop(SoundLoop::Grind,true); audio.loop(SoundLoop::Rumble,true);
             expect(Mix_Playing(0) && Mix_Playing(1),"User loop files did not decode");
         }
