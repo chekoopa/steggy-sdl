@@ -5,6 +5,7 @@
 
 class ScoreNameDialog : private Sexy::ButtonListener {
 public:
+    void setAudio(AudioSink* audio) { host_.setAudio(audio); }
     enum class Purpose { HighScore, SaveDescription };
     enum class Result { Pending, Okay, Cancel };
     ScoreNameDialog(SDL_Renderer* renderer, Uint32 windowId, const ImageLoader& resources,

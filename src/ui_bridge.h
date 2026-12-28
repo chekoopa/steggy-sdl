@@ -1,4 +1,5 @@
 #pragma once
+#include "audio_sink.h"
 
 #include "UiWidgets.h"
 #include "text_renderer.h"
@@ -81,6 +82,7 @@ private:
 // Callbacks must not mutate the list. Only left-pointer input is supported yet.
 class WidgetHost {
 public:
+    void setAudio(AudioSink* audio) { audio_ = audio; }
     explicit WidgetHost(Uint32 windowId) : windowId_(windowId) {}
     void add(Sexy::Widget& widget) { widget.mHasFocus = focused_; widgets_.push_back(&widget); }
     void setFocused(bool focused);
@@ -96,4 +98,5 @@ private:
     std::vector<Sexy::Widget*> widgets_;
     Sexy::Widget* over_ = nullptr;
     Sexy::Widget* capture_ = nullptr;
+    AudioSink* audio_ = nullptr;
 };

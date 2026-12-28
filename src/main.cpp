@@ -1,3 +1,4 @@
+#include "game_audio.h"
 #include <SDL.h>
 #include "image_loader.h"
 #include "bitmap_font.h"
@@ -206,8 +207,10 @@ int runPlatform(const Options& options)
         resources.emplace(options.dataDirectory);
     }
 
+    std::unique_ptr<GameAudio> audio;
     std::unique_ptr<TitlePreview> titlePreview;
     if (options.titlePreview) {
+        audio = std::make_unique<GameAudio>(*resources,settings);
         titlePreview = std::make_unique<TitlePreview>(renderer.get(), SDL_GetWindowID(window.get()),
             *resources, options.propertiesFile,settings,[&](const GameSettings& proposed) {
                 const Uint32 previous = SDL_GetWindowFlags(window.get())&SDL_WINDOW_FULLSCREEN_DESKTOP;
@@ -223,6 +226,7 @@ int runPlatform(const Options& options)
                 SDL_ShowCursor(proposed.customCursors ? SDL_DISABLE : SDL_ENABLE);
                 return true;
             },[](const std::string& url) { return SDL_OpenURL(url.c_str()) == 0; },settingsPath.parent_path()/"dynomite-sdl-scores",settingsPath.parent_path()/"dynomite-sdl-save"/"stomped.dsv");
+        titlePreview->setAudio(audio.get());
         SDL_ShowCursor(settings.customCursors ? SDL_DISABLE : SDL_ENABLE);
         if (!options.nativeSave.empty()) { titlePreview->loadNativeSave(options.nativeSave); }
         std::cout << "Title -> IntroScreen preview (loading, modes, difficulty, Fossil rules)\n";
@@ -279,11 +283,19 @@ int runPlatform(const Options& options)
     PlatformState platform(SDL_GetWindowID(window.get()),
         (SDL_GetWindowFlags(window.get()) & SDL_WINDOW_INPUT_FOCUS) != 0);
     UpdateClock updateClock(SDL_GetTicks64());
+    const auto syncAudio = [&] {
+        if (!audio || !titlePreview) { return; }
+        audio->volume(titlePreview->options() ? titlePreview->options()->settings() : titlePreview->settings());
+        audio->pause(!platform.focused() || titlePreview->paused());
+    };
+    syncAudio();
     const auto handleEvent = [&](const SDL_Event& event) {
         platform.handleEvent(event);
+        syncAudio();
         if (titlePreview) {
             const bool wasPaused = titlePreview->paused();
             titlePreview->handleEvent(event, platform.focused());
+            syncAudio();
             if (wasPaused != titlePreview->paused()) {
                 // Discard any queued/partial game time at either pause boundary.
                 updateClock.beginFrame(SDL_GetTicks64(), true);
@@ -340,6 +352,7 @@ int runPlatform(const Options& options)
             if (titlePreview) {
                 const bool wasPaused = titlePreview->paused();
                 titlePreview->update();
+                syncAudio();
                 if (wasPaused != titlePreview->paused()) { updateClock.beginFrame(SDL_GetTicks64(),true); }
                 if (titlePreview->quitRequested()) { platform.requestQuit(); }
             }

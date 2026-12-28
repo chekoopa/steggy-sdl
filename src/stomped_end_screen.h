@@ -11,6 +11,7 @@ struct StompedEndStats {
 
 class StompedEndScreen : private Sexy::ButtonListener {
 public:
+    void setAudio(AudioSink* audio) { host_.setAudio(audio); }
     StompedEndScreen(SDL_Renderer* renderer, Uint32 windowId, const ImageLoader& resources,
         const Properties& properties, StompedEndStats stats, HighScoreTable scores, int initialOffset = -480);
     void handleEvent(const SDL_Event& event, bool focused);

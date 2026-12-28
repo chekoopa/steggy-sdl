@@ -5,6 +5,7 @@
 
 class SaveGameDialog : private Sexy::ButtonListener {
 public:
+    void setAudio(AudioSink* audio) { host_.setAudio(audio); }
     enum class Result { Pending, Save, Cancel };
     SaveGameDialog(SDL_Renderer*, Uint32, const ImageLoader&, const Properties&, std::array<SaveGameEntry,8>);
     void handleEvent(const SDL_Event&, bool focused);

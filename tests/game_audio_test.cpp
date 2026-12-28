@@ -1,0 +1,90 @@
+#include "game_audio.h"
+#include <SDL.h>
+#include <SDL_mixer.h>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <chrono>
+#include <atomic>
+
+namespace {
+void expect(bool v, const char* message) { if (!v) { throw std::runtime_error(message); } }
+struct Directory {
+    std::filesystem::path path;
+    explicit Directory(const std::filesystem::path& parent) : path(parent/("audio-test-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()))) { std::filesystem::create_directories(path/"sounds"); }
+    ~Directory() { std::error_code e; std::filesystem::remove_all(path,e); }
+};
+void silentWave(const std::filesystem::path& path) {
+    std::ofstream out(path,std::ios::binary);
+    const auto word = [&](unsigned value, unsigned bytes) { for (unsigned i = 0; i < bytes; ++i) { out.put(char(value>>(8*i))); } };
+    out.write("RIFF",4); word(16036,4); out.write("WAVEfmt ",8); word(16,4); word(1,2); word(1,2);
+    word(8000,4); word(16000,4); word(2,2); word(16,2); out.write("data",4); word(16000,4);
+    for (unsigned i = 0; i < 16000; ++i) { out.put(0); }
+    expect(bool(out),"Could not write silent audio fixture");
+}
+struct OutputProbe {
+    std::atomic<bool> nonzero{false};
+    OutputProbe() { Mix_SetPostMix([](void* data, Uint8* bytes, int size) {
+        for (int i = 0; i < size; ++i) { if (bytes[i]) { static_cast<OutputProbe*>(data)->nonzero = true; break; } }
+    },this); }
+    ~OutputProbe() { Mix_SetPostMix(nullptr,nullptr); }
+};
+}
+int main(int argc, char** argv)
+{
+    try {
+        expect(argc == 2 || argc == 3,"Expected build directory and optional original data");
+        SDL_SetMainReady(); SDL_setenv("SDL_AUDIODRIVER","dummy",1);
+        Directory directory(std::filesystem::u8path(argv[1]));
+        for (const char* name : {"click.wav","cached_grind.wav","footfallrumble.wav"}) { silentWave(directory.path/"sounds"/name); }
+        const ImageLoader resources(directory.path);
+        {
+            GameAudio audio(resources); expect(audio.available(),"Dummy audio device did not open");
+            GameSettings settings; settings.musicVolume = .25; settings.soundVolume = .5; audio.volume(settings);
+            expect(Mix_VolumeMusic(-1) == 32 && Mix_Volume(0,-1) == 64,"Independent music/effect volume differs");
+            audio.sound("click"); expect(Mix_Playing(-1) == 1,"WAV effect did not play");
+            audio.loop(SoundLoop::Grind,true); audio.loop(SoundLoop::Rumble,true);
+            expect(Mix_Playing(0) && Mix_Playing(1),"Reserved loops or cached WAV fallback failed");
+            audio.loop(SoundLoop::Grind,true); audio.pause(true);
+            expect(Mix_Paused(0) && Mix_Paused(1),"Pause failed to stop active loop clocks");
+            const int count = Mix_Playing(-1); audio.sound("ignored-during-pause");
+            expect(Mix_Playing(-1) == count,"Paused gameplay accepted a new effect");
+            audio.pause(false); expect(!Mix_Paused(0),"Loop did not resume");
+            settings.musicVolume = settings.soundVolume = 0; audio.volume(settings);
+            expect(Mix_VolumeMusic(-1) == 0 && Mix_Volume(1,-1) == 0,"Mute did not apply to current voices");
+            audio.loop(SoundLoop::Grind,false); expect(!Mix_Playing(0) && Mix_Playing(1),"Stopping one loop stopped its neighbor");
+            audio.music(MusicCue::Silent); expect(!Mix_Playing(-1),"Scene change leaked effect channels");
+        }
+        SDL_setenv("SDL_AUDIODRIVER","dynomite-test-unavailable",1);
+        {
+            GameAudio audio(resources); expect(!audio.available(),"Invalid driver unexpectedly opened audio");
+            audio.sound("click"); audio.loop(SoundLoop::Grind,true); audio.music(MusicCue::Intro); audio.pause(true);
+        }
+        SDL_setenv("SDL_AUDIODRIVER","dummy",1);
+        if (argc == 3) {
+            const ImageLoader original(std::filesystem::u8path(argv[2])); GameAudio audio(original);
+            expect(audio.available(),"Original-data audio device did not open");
+            OutputProbe output;
+            for (const auto cue : {MusicCue::Intro,MusicCue::Stomped,MusicCue::GameOver}) {
+                output.nonzero = false;
+                audio.music(cue); SDL_Delay(100);
+                expect(audio.musicPlaying(),"User IT file failed to decode");
+                expect(audio.musicOrder() == (cue == MusicCue::Intro ? 22 : cue == MusicCue::GameOver ? 35 : 0),"IT player started at the wrong order");
+                expect(output.nonzero,"IT callback produced no PCM output");
+                audio.pause(true); expect(Mix_PausedMusic(),"IT music pause failed");
+                const int order = audio.musicOrder(); SDL_Delay(50); output.nonzero = false; SDL_Delay(100);
+                expect(!output.nonzero,"Paused music continued producing PCM output");
+                expect(audio.musicOrder() == order,"Paused IT module advanced"); audio.pause(false);
+            }
+            GameSettings settings; settings.musicVolume = 0; audio.volume(settings);
+            SDL_Delay(50); output.nonzero = false; SDL_Delay(100);
+            expect(!output.nonzero && audio.musicPlaying(),"Music mute stopped playback or leaked PCM output");
+            for (const auto* name : {"click","rubbershot","egglands","breakegg","explosion","warning","footfall","footlands","inchypop","xgameover"}) { audio.sound(name); }
+            expect(audio.loadedEffects() == 10,"User Ogg/WAV effects did not decode");
+            audio.loop(SoundLoop::Grind,true); audio.loop(SoundLoop::Rumble,true);
+            expect(Mix_Playing(0) && Mix_Playing(1),"User loop files did not decode");
+        }
+        SDL_Quit(); std::cout << "Audio device, WAV/cache decode, loops, independent volume and pause passed\n";
+        return 0;
+    } catch (const std::exception& e) { std::cerr << e.what() << '\n'; SDL_Quit(); return 1; }
+}

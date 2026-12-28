@@ -52,6 +52,13 @@ TitlePreview::TitlePreview(SDL_Renderer* renderer, Uint32 windowId, const ImageL
     host_.add(play_);
 }
 
+void TitlePreview::setAudio(AudioSink* audio)
+{
+    audio_ = audio; host_.setAudio(audio); menu_->setAudio(audio);
+    if (audio_) { audio_->music(board_ ? (board_->pressure().phase() == StompedPressure::Phase::GameOver ? MusicCue::GameOver : MusicCue::Stomped) : MusicCue::Intro); }
+    if (board_) { board_->setAudio(audio); }
+}
+
 void TitlePreview::handleEvent(const SDL_Event& event, bool focused)
 {
     focused_ = focused;
@@ -63,16 +70,16 @@ void TitlePreview::handleEvent(const SDL_Event& event, bool focused)
         pointerInside_ = false;
     }
     if (saveDialogPending_ || savePending_ || replayPending_ || highScoresPending_ || newGamePending_ || creditsPending_ || optionsPending_ || exitPending_ || quitRequested_) { return; }
-    if (saveOverwrite_) { saveOverwrite_->handleEvent(event,focused); return; }
-    if (saveDescription_) { saveDescription_->handleEvent(event,focused); return; }
-    if (saveDialog_) { saveDialog_->handleEvent(event,focused); return; }
-    if (scoreName_) { scoreName_->handleEvent(event,focused); return; }
-    if (newGame_) { newGame_->handleEvent(event,focused); return; }
-    if (highScores_) { highScores_->handleEvent(event,focused); return; }
-    if (credits_) { credits_->handleEvent(event,focused); return; }
-    if (exit_) { exit_->handleEvent(event,focused); return; }
+    if (saveOverwrite_) { saveOverwrite_->setAudio(audio_); saveOverwrite_->handleEvent(event,focused); return; }
+    if (saveDescription_) { saveDescription_->setAudio(audio_); saveDescription_->handleEvent(event,focused); return; }
+    if (saveDialog_) { saveDialog_->setAudio(audio_); saveDialog_->handleEvent(event,focused); return; }
+    if (scoreName_) { scoreName_->setAudio(audio_); scoreName_->handleEvent(event,focused); return; }
+    if (newGame_) { newGame_->setAudio(audio_); newGame_->handleEvent(event,focused); return; }
+    if (highScores_) { highScores_->setAudio(audio_); highScores_->handleEvent(event,focused); return; }
+    if (credits_) { credits_->setAudio(audio_); credits_->handleEvent(event,focused); return; }
+    if (exit_) { exit_->setAudio(audio_); exit_->handleEvent(event,focused); return; }
     if (options_) {
-        options_->handleEvent(event,focused);
+        options_->setAudio(audio_); options_->handleEvent(event,focused);
         if (options_->takeHighScoresRequest()) { highScoresPending_ = true; options_->suspendInput(); }
         if (options_->takeCreditsRequest()) { creditsPending_ = true; options_->suspendInput(); }
         return;
@@ -89,7 +96,7 @@ void TitlePreview::handleEvent(const SDL_Event& event, bool focused)
     if (board_) {
         board_->handleEvent(event, focused);
         if (endScreen_) {
-            endScreen_->handleEvent(event,focused && !board_->paused());
+            endScreen_->setAudio(audio_); endScreen_->handleEvent(event,focused && !board_->paused());
             if (endScreen_->takeReplayRequest()) { replayPending_ = true; endScreen_->suspendInput(); board_->setModalPaused(true); return; }
         }
     } else if (showingMenu_) {
@@ -133,6 +140,7 @@ void TitlePreview::ButtonDepress(int id)
 
 void TitlePreview::returnToMenu()
 {
+    if (audio_) { audio_->music(MusicCue::Intro); }
     endScreen_.reset(); board_.reset(); menu_->suspendInput(); menu_->returnToMain(); menu_->update();
 }
 
@@ -144,6 +152,7 @@ void TitlePreview::startBoard(bool replay)
         StompedLevels::load(resources_,resource),difficulty);
     activeResource_ = resource; activeDifficulty_ = difficulty;
     menu_->suspendInput(); endScreen_.reset(); board_ = std::move(board);
+    if (audio_) { audio_->music(MusicCue::Stomped); board_->setAudio(audio_); }
     gameOverTicks_ = 0; scoreChecked_ = false;
 }
 
@@ -163,6 +172,7 @@ void TitlePreview::loadNativeSave(const std::string& resource)
     menu_->suspendInput(); host_.setFocused(false); playRequested_ = false;
     endScreen_ = std::move(endScreen); gameOverTicks_ = imported.gameOverTicks; scoreChecked_ = imported.resultOffset.has_value();
     scoreName_.reset(); // A modal name-entry dialog is not part of the SAV payload.
+    if (audio_) { audio_->music(board_->pressure().phase() == StompedPressure::Phase::GameOver ? MusicCue::GameOver : MusicCue::Stomped); board_->setAudio(audio_); }
     status_ = "Game imported."; statusTicks_ = 200;
 }
 
@@ -392,6 +402,7 @@ void TitlePreview::update()
                 auto board = restoreStomped(renderer_,windowId_,resources_,snapshot);
                 activeResource_ = snapshot.resource; activeDifficulty_ = snapshot.difficulty;
                 menu_->suspendInput(); endScreen_.reset(); board_ = std::move(board);
+                if (audio_) { audio_->music(MusicCue::Stomped); board_->setAudio(audio_); }
                 gameOverTicks_ = 0; scoreChecked_ = false; status_ = "Game restored."; statusTicks_ = 200;
             } catch (const std::exception& e) {
                 menu_->suspendInput(); std::cerr << "Could not continue Stomped: " << e.what() << '\n';

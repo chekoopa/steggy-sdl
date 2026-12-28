@@ -5,6 +5,7 @@
 
 class OptionsDialog : private Sexy::ButtonListener, private Sexy::SliderListener, private Sexy::CheckboxListener {
 public:
+    void setAudio(AudioSink* audio) { host_.setAudio(audio); }
     OptionsDialog(SDL_Renderer* renderer, Uint32 windowId, const ImageLoader& resources,
         const Properties& properties, GameSettings settings);
     void handleEvent(const SDL_Event& event, bool focused);

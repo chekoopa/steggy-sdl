@@ -285,6 +285,7 @@ void WidgetHost::handleEvent(const SDL_Event& event)
             capture_ = nullptr;
             recipient->mIsDown = false;
             if (recipient->mVisible && !recipient->mDisabled) {
+                if (audio_ && recipient == over_ && dynamic_cast<Sexy::ButtonWidget*>(recipient)) { audio_->sound("click"); }
                 recipient->MouseUp(event.button.x - recipient->mX, event.button.y - recipient->mY,
                     0, event.button.clicks);
             }

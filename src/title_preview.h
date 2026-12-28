@@ -25,6 +25,7 @@ public:
     void update();
     void draw();
     // Load a user-provided original SLOTn.SAV resource before entering the loop.
+    void setAudio(AudioSink* audio);
     void loadNativeSave(const std::string& resource);
     bool ready() const { return menu_->ready(); }
     bool showingMenu() const { return showingMenu_; }
@@ -82,6 +83,7 @@ private:
     std::string activeResource_, status_;
     int activeDifficulty_ = 1;
     unsigned statusTicks_ = 0;
+    AudioSink* audio_ = nullptr;
     bool savePending_ = false;
     bool saveDialogPending_ = false;
     std::unique_ptr<SaveGameDialog> saveDialog_;

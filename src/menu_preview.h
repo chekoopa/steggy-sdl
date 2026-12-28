@@ -11,6 +11,7 @@
 // Supported IntroScreen pages, recovered from 0x425790 cases 0, 1, 2 and 6.
 class MenuPreview : private Sexy::ButtonListener {
 public:
+    void setAudio(AudioSink* audio) { host_.setAudio(audio); }
     MenuPreview(SDL_Renderer* renderer, Uint32 windowId, const ImageLoader& resources,
         const Properties& properties, std::filesystem::path portSave = {});
     MenuPreview(MenuPreview&&) = delete;

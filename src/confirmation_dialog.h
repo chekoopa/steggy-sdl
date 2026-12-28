@@ -5,6 +5,7 @@
 // Native app NewDialog geometry and Yes/No labels; consumers decide the action.
 class ConfirmationDialog : private Sexy::ButtonListener {
 public:
+    void setAudio(AudioSink* audio) { host_.setAudio(audio); }
     enum class Result { Pending, Yes, No };
     ConfirmationDialog(SDL_Renderer* renderer, Uint32 windowId, const ImageLoader& resources,
         const Properties& properties, std::string heading, std::string message);

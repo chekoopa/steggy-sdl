@@ -33,6 +33,7 @@ public:
     void handleEvent(const SDL_Event& event, bool focused);
     void update();
     void draw();
+    void setAudio(AudioSink* audio);
     bool takeNewGameRequest() { const bool value = newGameRequested_; newGameRequested_ = false; return value; }
     bool paused() const { return paused_ || modalPaused_; }
     void setModalPaused(bool paused);
@@ -86,6 +87,9 @@ private:
     std::optional<QueuedEgg> nextQueuedEgg();
     void updateFeeder();
     void updateTank();
+    void reactTank(unsigned matched);
+    void syncAudioLoops();
+    void playSound(const char* name, unsigned delay = 0);
     void updateFlights();
     void positionLoaded();
     void updateChargeFlash();
@@ -159,4 +163,8 @@ private:
     bool transitionFailed_ = false;
     bool paused_ = false, modalPaused_ = false, optionsRequested_ = false, exitRequested_ = false;
     bool saveRequested_ = false;
+    AudioSink* audio_ = nullptr;
+    struct PendingSound { unsigned ticks; const char* name; };
+    std::vector<PendingSound> pendingSounds_;
+    bool audioDanger_ = false;
 };

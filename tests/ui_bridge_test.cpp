@@ -47,6 +47,15 @@ struct Listener : Sexy::ButtonListener {
     void ButtonMouseMove(int, int localX, int localY) override { x = localX; y = localY; }
 };
 
+struct RecordedAudio : AudioSink {
+    std::vector<std::string> sounds;
+    std::vector<MusicCue> musicCues;
+    std::array<bool,2> loops{};
+    void sound(const char* name) override { sounds.emplace_back(name); }
+    void music(MusicCue cue) override { musicCues.push_back(cue); loops.fill(false); }
+    void loop(SoundLoop which, bool enabled) override { loops.at(unsigned(which)) = enabled; }
+};
+
 SDL_Event pointer(Uint32 type, int x, int y, Uint32 windowId = 7, Uint8 button = SDL_BUTTON_LEFT)
 {
     SDL_Event event{};
@@ -83,6 +92,7 @@ void testInput()
     Sexy::HyperlinkWidget widget(2, listener);
     widget.Resize(10, 20, 40, 30);
     WidgetHost host(7);
+    RecordedAudio audio; host.setAudio(&audio);
     host.add(widget);
     host.setFocused(true);
     host.handleEvent(pointer(SDL_MOUSEMOTION, 13, 24));
@@ -134,6 +144,7 @@ void testInput()
     host.handleEvent(pointer(SDL_MOUSEBUTTONDOWN, 13, 24));
     host.handleEvent(pointer(SDL_MOUSEBUTTONUP, 13, 24));
     expect(upperListener.releases == 1 && listener.releases == 1, "Top widget does not receive input");
+    expect(audio.sounds == std::vector<std::string>({"click","click"}),"Canceled/disabled/foreign clicks produced audio or accepted clicks were silent");
 }
 
 class TestDirectory {
@@ -742,6 +753,7 @@ void testNativeChargeFlashAndLoss(SDL_Renderer* renderer, const ImageLoader& res
         return s;
     };
     auto crushing = loss(false); auto game = import(crushing); auto& b = *game.board;
+    RecordedAudio lossAudio; b.setAudio(&lossAudio);
     expect(b.pressure().phase() == StompedPressure::Phase::Crushing,"Native loss was restored as an active game");
     const auto score = b.score(), time = b.gameTime();
     const auto warning = b.mamaWarning().ticks();
@@ -756,6 +768,15 @@ void testNativeChargeFlashAndLoss(SDL_Renderer* renderer, const ImageLoader& res
     expect(b.pressure().phase() == StompedPressure::Phase::GameOver && b.grid().originY == 496 &&
         b.pressure().gameOverAlpha() == 0 && b.gameTime() == time+10,"Native crushing/Game Over boundary differs");
     b.update(); expect(b.pressure().gameOverAlpha() == 2 && b.gameTime() == time+10,"Imported Game Over advanced time or lost fade");
+    expect(lossAudio.musicCues == std::vector<MusicCue>{MusicCue::GameOver} &&
+        std::count(lossAudio.sounds.begin(),lossAudio.sounds.end(),"footlands") == 1,
+        "Defeat did not switch music and emit one landing sound");
+    b.handleEvent(key(SDLK_ESCAPE),true); for (unsigned tick = 0; tick < 40; ++tick) { b.update(); }
+    b.handleEvent(key(SDLK_ESCAPE),true);
+    for (unsigned tick = 1; tick < 174; ++tick) { b.update(); }
+    expect(std::count(lossAudio.sounds.begin(),lossAudio.sounds.end(),"xgameover") == 0,"Game Over voice ignored its delay or advanced while paused");
+    b.update();
+    expect(std::count(lossAudio.sounds.begin(),lossAudio.sounds.end(),"xgameover") == 1,"Game Over voice did not fire at tick 175");
     for (unsigned countdown : {350u,1u}) {
         const auto saved = loss(true,countdown); auto over = import(saved);
         expect(over.board->pressure().phase() == StompedPressure::Phase::GameOver && over.board->pressure().gameOverAlpha() == 254 &&
@@ -1061,7 +1082,9 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
         TestDirectory importedDirectory(parent);
         const auto importedFile = importedDirectory.path/"imported.dsv";
         TitlePreview imported(renderer.get(),7,resources,"properties/default.xml",{}, {}, {}, {},importedFile);
+        RecordedAudio transitions; imported.setAudio(&transitions);
         imported.loadNativeSave(name);
+        expect(transitions.musicCues == std::vector<MusicCue>({MusicCue::Intro,MusicCue::Stomped}),"Native import did not select scene music");
         const auto* b = imported.board();
         const auto importedResource = imported.stompedResource();
         const auto importedDifficulty = imported.difficulty();
@@ -1086,6 +1109,7 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
         expect(SDL_SaveBMP(surface.get(),(parent/(std::string("imported-")+name+".bmp")).u8string().c_str()) == 0,SDL_GetError());
         SDL_Event saveEvent{}; saveEvent.type = SDL_KEYDOWN; saveEvent.key.windowID = 7; saveEvent.key.keysym.sym = SDLK_F5;
         imported.handleEvent(saveEvent,true); imported.update(); imported.draw();
+        expect(transitions.musicCues.back() == MusicCue::Intro,"F5 return to menu retained game music");
         expect(!imported.showingBoard() && imported.menuPage() == IntroPage::Main && readStomped(importedFile).state == snapshot.state,
             "F5 after import did not save exactly or return to a drawable menu");
         for (const auto point : {SDL_Point{400,270},SDL_Point{480,430},SDL_Point{480,430}}) {
@@ -1096,6 +1120,7 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
             captureStomped(*imported.board(),resources,importedResource,importedDifficulty).state == snapshot.state,
             "Continue after native import lost the resource, difficulty or simulation");
         auto running = restoreStomped(renderer.get(),7,resources,readStomped(importedFile));
+        RecordedAudio effects; running->setAudio(&effects);
         for (unsigned tick = 0; tick < 200; ++tick) {
             if (tick == 0 || tick == 70) {
                 const auto shot = pointer(SDL_MOUSEBUTTONDOWN,400,0);
@@ -1108,6 +1133,8 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
                     "Imported game diverged after file reload and firing");
             }
         }
+        expect(std::count(effects.sounds.begin(),effects.sounds.end(),"rubbershot") == 2,
+            "Restored board did not emit exactly one sound per accepted shot");
         for (unsigned kind = 0; kind < 4; ++kind) {
             auto damaged = bytes;
             if (kind == 0) { damaged.resize(14442); }
@@ -2453,6 +2480,7 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
 
     // Original Easy: bank the first red egg into the upper pair; the entire chain detaches.
     auto cleared = settledBoard(renderer.get(),7,resources,originalLevels,1,24690);
+    RecordedAudio clearAudio; cleared.setAudio(&clearAudio);
     cleared.handleEvent(pointer(SDL_MOUSEMOTION,151,0),true);
     cleared.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,151,0),true);
     for (unsigned i = 0; i < 200 && cleared.shotInFlight(); ++i) { cleared.update(); }
@@ -2460,6 +2488,9 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
     cleared.draw();
     expect(SDL_SaveBMP(surface.get(),(parent / "stomped-dynamites-falling.bmp").u8string().c_str()) == 0,SDL_GetError());
     cleared.update();
+    for (const char* sound : {"rubbershot","egglands","breakegg","explosion","chime"}) {
+        expect(std::find(clearAudio.sounds.begin(),clearAudio.sounds.end(),sound) != clearAudio.sounds.end(),"Winning shot omitted a sound event");
+    }
     expect(cleared.clearingRound() && cleared.loadedType() == 4 && cleared.visibleEggs() == 0 &&
         cleared.lastResolution().matched.size() == 3 && cleared.lastResolution().detached.size() == 8,
         "Original Easy bank shot did not clear the round");

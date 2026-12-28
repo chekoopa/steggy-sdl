@@ -12,7 +12,7 @@ void EggFeeder::reset(int centerX, std::optional<QueuedEgg> held)
     held_.reset(); thrown_.reset(); hidden_ = 0; bob_ = -5; phase_ = 0; throwVy_ = -8;
     blocked_ = !held.has_value();
     invalid_ = selectPending_ = specialAlert_ = false;
-    alertTicks_ = 0; alertVisible_ = false;
+    alertTicks_ = 0; alertVisible_ = alertSound_ = false;
     if (held) { held_ = CarriedEgg{*held}; }
     positionHeld(centerX);
 }
@@ -26,6 +26,7 @@ void EggFeeder::shoot()
 }
 std::optional<CarriedEgg> EggFeeder::update(int centerX, bool gameOver, const NextEgg& next, bool active)
 {
+    alertSound_ = false;
     if (gameOver) { return std::nullopt; }
     if (selectPending_) {
         const auto egg = next(); held_.reset(); selectPending_ = false; blocked_ = !egg;
@@ -57,6 +58,7 @@ std::optional<CarriedEgg> EggFeeder::update(int centerX, bool gameOver, const Ne
     // Both passes use the same clock, in this order (0x438010 / 0x4381D4).
     if (hidden_ <= 0 && active && specialAlert_ && --alertTicks_ <= 0) {
         alertVisible_ = !alertVisible_; alertTicks_ = 35;
+        alertSound_ = alertVisible_;
     }
     if (--alertTicks_ <= 0) { alertVisible_ = !alertVisible_; alertTicks_ = 5; }
     return delivered;

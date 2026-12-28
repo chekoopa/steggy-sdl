@@ -124,6 +124,7 @@ void StompedBoardPreview::handleEvent(const SDL_Event& event, bool focused)
         event.button.y >= 0 && event.button.y < 480 && loaded_) {
         const auto id = nextFlightId_++;
         flights_.push_back({*loaded_,0,id});
+        playSound("rubbershot");
         bandFlight_ = id;
         feeder_.shoot();
         launcher_.hand(SlingshotMotion::EggPosition{loaded_->x(),loaded_->y()});
@@ -138,12 +139,14 @@ void StompedBoardPreview::setPaused(bool paused)
     paused_ = paused;
     pauseButton_.setCrops({this->paused() ? 50 : 0,0,25,24},{this->paused() ? 75 : 25,0,25,24});
     host_.setFocused(false); // Cancel a captured press across the mode change.
+    syncAudioLoops();
 }
 void StompedBoardPreview::setModalPaused(bool value)
 {
     modalPaused_ = value;
     pauseButton_.setCrops({paused() ? 50 : 0,0,25,24},{paused() ? 75 : 25,0,25,24});
     host_.setFocused(false);
+    syncAudioLoops();
 }
 void StompedBoardPreview::ButtonDepress(int id)
 {
@@ -226,6 +229,7 @@ void StompedBoardPreview::updateFeeder()
     const auto egg = feeder_.update(250+horizontalOffset(),
         pressure_.phase() == StompedPressure::Phase::GameOver,[&] { return nextQueuedEgg(); },
         !arrival_.active() && !progress_.clearing());
+    if (feeder_.alertSound()) { playSound("alert"); }
     if (egg && !loaded_ && !pressure_.lost()) {
         // 0x4011F0 transfers ownership. The sling recomputes its aimed position next update.
         loaded_ = EggFlight::launch(250+horizontalOffset(),angle_,egg->egg.type,egg->egg.bonus);
@@ -236,6 +240,31 @@ void StompedBoardPreview::updateFeeder()
 void StompedBoardPreview::updateTank()
 {
     tank_.update([&] { return random_.nextVisual(); });
+}
+void StompedBoardPreview::setAudio(AudioSink* audio)
+{
+    audio_ = audio; host_.setAudio(audio); pendingSounds_.clear(); audioDanger_ = false; syncAudioLoops();
+}
+void StompedBoardPreview::playSound(const char* name, unsigned delay)
+{
+    if (!audio_) { return; }
+    if (delay) { pendingSounds_.push_back({delay,name}); }
+    else { audio_->sound(name); }
+}
+void StompedBoardPreview::syncAudioLoops()
+{
+    if (!audio_) { return; }
+    const bool running = !paused() && !endScreen_;
+    audio_->loop(SoundLoop::Grind,running && arrival_.geometryMoving());
+    audio_->loop(SoundLoop::Rumble,running && !arrival_.active() && !progress_.clearing() && !pressure_.lost() && pressure_.remaining() == 1);
+}
+void StompedBoardPreview::reactTank(unsigned matched)
+{
+    tank_.react(matched,pressure_.dangerTicks() != 0,[&] { return random_.nextVisual(); });
+    if (tank_.pose() == Tank::Pose::Speaking) {
+        constexpr const char* phrases[] = {"","fireinthehole","charge","kaboom","blastit"};
+        playSound(phrases[tank_.wordFrame()]);
+    }
 }
 
 void StompedBoardPreview::positionLoaded()
@@ -278,6 +307,10 @@ void StompedBoardPreview::update()
 {
     host_.update();
     if (newGameRequested_ || paused() || endScreen_) { return; }
+    for (auto i = pendingSounds_.begin(); i != pendingSounds_.end();) {
+        if (--i->ticks == 0) { if (audio_) { audio_->sound(i->name); } i = pendingSounds_.erase(i); }
+        else { ++i; }
+    }
     if (!endScreen_ && !arrival_.active() && !progress_.clearing() && pressure_.phase() != StompedPressure::Phase::GameOver) { ++gameTime_; }
     launcher_.update();
     if (chargeSwap_.update() && pendingSwap_) {
@@ -305,6 +338,9 @@ void StompedBoardPreview::update()
         updateFlights(); // 0x406160 also runs during Cleared, before 0x411630.
         const auto previousTicks = progress_.settlementTicks();
         const bool ready = !transitionFailed_ && progress_.updateClear(grid_);
+        for (unsigned tick : {50u,90u,130u,200u}) {
+            if (previousTicks < tick && progress_.settlementTicks() >= tick) { playSound("inchypop"); }
+        }
         if (previousTicks < 200 && progress_.settlementTicks() >= 200) {
             scoring_.awardClearBonus();
             addScorePopups(false); // 0x411630 awards after this tick's scene updates.
@@ -317,9 +353,11 @@ void StompedBoardPreview::update()
             }
         }
         bonuses_.updateScene();
+        syncAudioLoops();
         return;
     }
     if (arrival_.active()) {
+        if (audio_) { audio_->loop(SoundLoop::Grind,!paused() && arrival_.geometryMoving()); }
         aimGuide_.update((bonuses_.mask()&1) != 0);
         updateFeeder();
         updateTank();
@@ -341,6 +379,7 @@ void StompedBoardPreview::update()
         pressure_.finishArrivalTick(grid_);
         if (!arrival_.active()) { ++gameTime_; }
         bonuses_.updateScene();
+        if (audio_) { audio_->loop(SoundLoop::Rumble,false); }
         return;
     }
     updateChargeFlash(); // 0x406AA0: frozen during entry and Cleared.
@@ -358,6 +397,8 @@ void StompedBoardPreview::update()
         // 0x416F16 masks out both baby and bonus flags before 0x415A20.
         addEggEffects(cell,word&255,false);
     });
+    if (pressure_.dangerTicks() && !audioDanger_ && !pressure_.lost()) { playSound("aooga"); }
+    audioDanger_ = pressure_.dangerTicks() != 0;
     // 0x406AA0 counts the grid before its projectile list updates; 0x411740 then
     // tests that cached count. A match from this tick is observed on the next tick.
     auto clearProgress = progress_;
@@ -373,16 +414,25 @@ void StompedBoardPreview::update()
         arrival_.beginClear();
         scoring_.beginClear();
         bonuses_.clearEffects();
+        playSound("chime");
         bonuses_.updateScene();
+        syncAudioLoops();
         return;
     }
     pressure_.applyRaise(grid_,bonuses_.mask());
+    const auto previousPhase = pressure_.phase();
     pressure_.finishTick(grid_);
+    if (previousPhase != StompedPressure::Phase::GameOver && pressure_.phase() == StompedPressure::Phase::GameOver) {
+        if (audio_) { audio_->music(MusicCue::GameOver); }
+        playSound("footlands"); playSound("xgameover",175);
+    }
     if (pressure_.phase() == StompedPressure::Phase::Playing) { mamaWarning_.update(pressure_.remaining()); }
     else if (pressure_.phase() == StompedPressure::Phase::GameOver) { mamaWarning_.reset(); }
+    if (pressure_.phase() == StompedPressure::Phase::Playing && pressure_.remaining() > 0 && pressure_.remaining() < 4 && mamaWarning_.ticks() == 125) { playSound("warning"); }
     arrival_.updatePlaying(progress_.hasFired());
     if (pressure_.lost()) { loaded_.reset(); }
     bonuses_.updateScene();
+    syncAudioLoops();
 }
 
 void StompedBoardPreview::updateFlights()
@@ -400,23 +450,32 @@ void StompedBoardPreview::updateFlights()
             std::cerr << "Stomped shot stopped outside supported flight geometry\n";
         } else {
             if (flight.egg.type() == 0) {
-                tank_.react(100,pressure_.dangerTicks() != 0,[&] { return random_.nextVisual(); });
+                reactTank(100); playSound("explosion");
                 resolution_ = resolveBombBlast(grid_,flight.egg.landing());
                 scoring_.resolveBomb(resolution_,bonuses_.mask());
             } else {
+                playSound("egglands");
+                const int combo = scoring_.comboIndex();
                 resolution_ = resolveEggMatch(grid_,flight.egg.landing(),flight.egg.type());
                 scoring_.resolveShot(resolution_,flight.egg.type(),bonuses_.mask());
+                if (resolution_.matched.size() >= 3) {
+                    playSound("breakegg"); playSound("explosion");
+                    if (bonuses_.mask()&14) { playSound("scoremultiplier"); }
+                    constexpr const char* voices[] = {"xcombo","xsupercombo","xcambriancombo","xtriassiccombo","xjurassiccombo","xcretaceouscombo","xdynamitecombo"};
+                    if (combo >= 1 && combo <= 7) { playSound(voices[combo-1],50); }
+                }
             }
             addScorePopups(true);
             addDestructionEffects(flight.egg.type() == 0 ? std::optional<EggCellPosition>(flight.egg.landing()) : std::nullopt);
             if (flight.egg.type() && !resolution_.matched.empty()) {
-                tank_.react(unsigned(resolution_.matched.size()),pressure_.dangerTicks() != 0,[&] { return random_.nextVisual(); });
+                reactTank(unsigned(resolution_.matched.size()));
             }
             for (const auto& egg : resolution_.detached) {
                 falling_.emplace_back(egg,grid_,boardWidth());
                 falling_.back().sceneOrder = nextSceneOrder_++;
                 removeDynamite(egg.position,false);
             }
+            if (pressure_.remaining() <= 1) { playSound("footfall"); }
             pressure_.completedShot(grid_);
         }
         if (bandFlight_ == flight.id) { bandFlight_.reset(); launcher_.endFlight(); }

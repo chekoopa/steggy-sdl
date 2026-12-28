@@ -27,6 +27,7 @@ public:
     double bodyOffset() const { return double(bob_)+hidden_; }
     float hidden() const { return hidden_; }
     bool alertVisible() const { return alertVisible_; }
+    bool alertSound() const { return alertSound_; }
 private:
     void positionHeld(int centerX);
     std::optional<CarriedEgg> held_, thrown_;
@@ -37,4 +38,5 @@ private:
     bool specialAlert_ = false; // Native character+48: extra alert-clock pass while visible and active.
     int alertTicks_ = 0;
     bool alertVisible_ = false;
+    bool alertSound_ = false; // Output event from the last update, never saved.
 };

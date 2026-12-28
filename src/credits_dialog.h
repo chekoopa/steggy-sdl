@@ -5,6 +5,7 @@
 
 class CreditsDialog : private Sexy::ButtonListener {
 public:
+    void setAudio(AudioSink* audio) { host_.setAudio(audio); }
     CreditsDialog(SDL_Renderer* renderer, Uint32 windowId, const ImageLoader& resources);
     void handleEvent(const SDL_Event& event, bool focused);
     void update() { host_.update(); }

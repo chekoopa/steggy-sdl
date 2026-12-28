@@ -16,6 +16,7 @@ public:
     void beginClear() { titleAlpha_ = 0; }
     static float offscreenY(const StompedGrid& grid);
     bool active() const { return active_; }
+    bool geometryMoving() const { return active_ && !initialSnap_ && (width_ != targetWidth_ || offset_ != targetOffset_); }
     bool inputBlocked() const { return active_ && !reloaded_ && !initialSnap_; }
     int width() const { return width_; }
     int offset() const { return offset_; }
