@@ -1105,8 +1105,15 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
             intro.handleEvent(pointer(SDL_MOUSEBUTTONUP,point.x,point.y),true); intro.update();
         }
         expect(intro.showingBoard(),"Welcome cancellation fixture did not start Stomped");
+        expect(speech.musicCues.back() == MusicCue::StompedReady &&
+            std::count(speech.musicCues.begin(),speech.musicCues.end(),MusicCue::Stomped) == 0,"Fresh Stomped started music before shooting");
         for (unsigned tick = 0; tick < 200; ++tick) { intro.update(); }
         expect(std::count(speech.sounds.begin(),speech.sounds.end(),"xwelcometodynomite") == 0,"Menu greeting leaked into gameplay");
+        intro.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,400,0),true);
+        expect(speech.musicCues.back() == MusicCue::Stomped && intro.board()->shotInFlight(),"First accepted shot did not start game music");
+        for (unsigned tick = 0; tick < 100; ++tick) { intro.update(); }
+        intro.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,400,0),true);
+        expect(std::count(speech.musicCues.begin(),speech.musicCues.end(),MusicCue::Stomped) == 1,"Later shot restarted the music");
     }
     // Optional, user-provided SAV fixtures never become part of the repository.
     for (const auto* name : {"SLOT2.SAV","SLOT4.SAV"}) {

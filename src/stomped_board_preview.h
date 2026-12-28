@@ -19,6 +19,7 @@ struct StompedSnapshotCodec;
 #include "stomped_pressure.h"
 #include "mama_warning.h"
 #include "ui_bridge.h"
+#include "audio_state.h"
 #include <optional>
 
 // Stomped simulation and drawing; snapshots can skip the initial entrance.
@@ -34,6 +35,7 @@ public:
     void update();
     void draw();
     void setAudio(AudioSink* audio);
+    void startMusicOnShot() { audioStartOnShot_ = true; }
     bool takeNewGameRequest() { const bool value = newGameRequested_; newGameRequested_ = false; return value; }
     bool paused() const { return paused_ || modalPaused_; }
     void setModalPaused(bool paused);
@@ -167,4 +169,6 @@ private:
     struct PendingSound { unsigned ticks; const char* name; };
     std::vector<PendingSound> pendingSounds_;
     bool audioDanger_ = false;
+    bool audioStartOnShot_ = false;
+    ComboAnnouncements announcements_;
 };

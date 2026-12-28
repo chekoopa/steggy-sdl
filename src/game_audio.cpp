@@ -1,4 +1,5 @@
 #include "game_audio.h"
+#include "audio_state.h"
 #include <SDL.h>
 #include <SDL_mixer.h>
 #include <xmp.h>
@@ -12,11 +13,24 @@
 struct GameAudio::Impl {
     const ImageLoader& resources;
     bool initialized = false, device = false, mixerInitialized = false;
-    std::atomic<bool> paused{false}, musicActive{false};
-    std::atomic<int> order{-1}, musicVolume{MIX_MAX_VOLUME};
+    std::atomic<bool> paused{false};
+    std::atomic<int> musicVolume{MIX_MAX_VOLUME};
     std::map<std::string,Mix_Chunk*> chunks;
-    xmp_context player = nullptr;
-    bool loaded = false, started = false;
+    struct Player {
+        xmp_context context = nullptr;
+        bool loaded = false, started = false;
+        std::atomic<bool> enabled{false}, finished{false};
+        std::atomic<double> gain{0};
+        std::atomic<int> order{-1};
+        ~Player() {
+            if (started) { xmp_end_player(context); }
+            if (loaded) { xmp_release_module(context); }
+            if (context) { xmp_free_context(context); }
+        }
+    };
+    std::array<std::unique_ptr<Player>,3> players;
+    MusicFades fades;
+    MusicCue cue = MusicCue::Silent;
     std::array<bool,2> loops{};
     explicit Impl(const ImageLoader& r) : resources(r) {}
     ~Impl() {
@@ -30,24 +44,36 @@ struct GameAudio::Impl {
         // Hook replacement takes the mixer's device lock. After detaching, the
         // audio thread can no longer access the old libxmp context.
         Mix_HookMusic(nullptr,nullptr);
-        musicActive = false; order = -1;
-        if (started) { xmp_end_player(player); }
-        if (loaded) { xmp_release_module(player); }
-        if (player) { xmp_free_context(player); }
-        player = nullptr; loaded = started = false;
+        for (auto& player : players) { player.reset(); }
+        fades.transition(MusicCue::Silent); cue = MusicCue::Silent;
+    }
+    void publishFades() {
+        for (unsigned i = 0; i < players.size(); ++i) {
+            if (auto* p = players[i].get()) {
+                p->gain = fades.track(i).gain;
+                p->enabled = fades.track(i).active && !p->finished;
+            }
+        }
     }
     static void SDLCALL renderMusic(void* userdata, Uint8* stream, int length) {
         auto& self = *static_cast<Impl*>(userdata);
         SDL_memset(stream,0,length);
-        if (self.paused || !self.musicActive) { return; }
+        if (self.paused) { return; }
         std::array<Sint16,4096> pcm{};
-        while (length > 0) {
-            const int size = std::min(length,int(sizeof(pcm)));
-            const int result = xmp_play_buffer(self.player,pcm.data(),size,0);
-            SDL_MixAudioFormat(stream,reinterpret_cast<const Uint8*>(pcm.data()),AUDIO_S16SYS,size,self.musicVolume);
-            xmp_frame_info frame{}; xmp_get_frame_info(self.player,&frame); self.order = frame.pos;
-            if (result != 0) { self.musicActive = false; break; }
-            stream += size; length -= size;
+        for (const auto& owned : self.players) {
+            if (!owned || !owned->enabled) { continue; }
+            auto& player = *owned;
+            auto* destination = stream;
+            int remaining = length;
+            const int volume = int(std::lround(player.gain.load()*self.musicVolume.load()));
+            while (remaining > 0) {
+                const int size = std::min(remaining,int(sizeof(pcm)));
+                const int result = xmp_play_buffer(player.context,pcm.data(),size,0);
+                SDL_MixAudioFormat(destination,reinterpret_cast<const Uint8*>(pcm.data()),AUDIO_S16SYS,size,volume);
+                xmp_frame_info frame{}; xmp_get_frame_info(player.context,&frame); player.order = frame.pos;
+                if (result != 0) { player.finished = true; player.enabled = false; break; }
+                destination += size; remaining -= size;
+            }
         }
     }
     Mix_Chunk* chunk(const std::string& name) {
@@ -76,8 +102,21 @@ GameAudio::GameAudio(const ImageLoader& resources, const GameSettings& settings)
 }
 GameAudio::~GameAudio() = default;
 bool GameAudio::available() const { return impl_->device; }
-bool GameAudio::musicPlaying() const { return impl_->musicActive; }
-int GameAudio::musicOrder() const { return impl_->order; }
+bool GameAudio::musicPlaying() const { return musicStreams() != 0; }
+unsigned GameAudio::musicStreams() const {
+    unsigned count = 0; for (const auto& p : impl_->players) { if (p && p->enabled) { ++count; } } return count;
+}
+int GameAudio::musicOrder() const {
+    const auto i = unsigned(impl_->cue);
+    return i < impl_->players.size() && impl_->players[i] ? impl_->players[i]->order.load() : -1;
+}
+double GameAudio::musicGain(MusicCue cue) const {
+    const auto i = unsigned(cue); return i < 3 ? impl_->fades.track(i).gain : 0;
+}
+void GameAudio::update() {
+    if (!available() || impl_->paused) { return; }
+    impl_->fades.update(); impl_->publishFades();
+}
 std::size_t GameAudio::loadedEffects() const
 {
     std::size_t count = 0; for (const auto& entry : impl_->chunks) { if (entry.second) { ++count; } } return count;
@@ -114,22 +153,33 @@ void GameAudio::loop(SoundLoop which, bool enabled)
 void GameAudio::music(MusicCue cue)
 {
     if (!available()) { return; }
-    impl_->stopMusic(); Mix_HaltChannel(-1); impl_->loops.fill(false);
-    if (cue == MusicCue::Silent) { return; }
-    if (unsigned(cue) > unsigned(MusicCue::GameOver)) { return; }
+    if (cue == MusicCue::Silent) { impl_->stopMusic(); Mix_HaltChannel(-1); impl_->loops.fill(false); return; }
+    if (unsigned(cue) > unsigned(MusicCue::StompedReady)) { return; }
+    // Keep outgoing audio running while the incoming module is read and decoded.
+    std::unique_ptr<Impl::Player> incoming;
     try {
-        const auto bytes = impl_->resources.readBinary(cue == MusicCue::Stomped ? "music/omniphilia.it" : "music/amazonas.it",32*1024*1024);
-        impl_->player = xmp_create_context();
-        if (!impl_->player) { throw std::runtime_error("Cannot create libxmp context"); }
-        if (xmp_load_module_from_memory(impl_->player,bytes.data(),long(bytes.size())) != 0) { throw std::runtime_error("Cannot decode IT module"); }
-        impl_->loaded = true;
-        if (xmp_start_player(impl_->player,48000,0) != 0) { throw std::runtime_error("Cannot start IT player"); }
-        impl_->started = true;
-        const int order = cue == MusicCue::Intro ? 22 : cue == MusicCue::GameOver ? 35 : 0;
-        const int position = xmp_set_position(impl_->player,order);
-        if (position < 0 && !(order == 0 && position == -1)) { throw std::runtime_error("Cannot select IT order"); }
-        impl_->musicActive = true;
-        Mix_HookMusic(Impl::renderMusic,impl_.get());
-        if (!impl_->paused) { Mix_ResumeMusic(); }
-    } catch (const std::exception& e) { impl_->stopMusic(); std::cerr << "Music unavailable: " << e.what() << '\n'; }
+        if (cue != MusicCue::StompedReady) {
+            const auto bytes = impl_->resources.readBinary(cue == MusicCue::Stomped ? "music/omniphilia.it" : "music/amazonas.it",32*1024*1024);
+            auto player = std::make_unique<Impl::Player>();
+            player->context = xmp_create_context();
+            if (!player->context) { throw std::runtime_error("Cannot create libxmp context"); }
+            if (xmp_load_module_from_memory(player->context,bytes.data(),long(bytes.size())) != 0) { throw std::runtime_error("Cannot decode IT module"); }
+            player->loaded = true;
+            if (xmp_start_player(player->context,48000,0) != 0) { throw std::runtime_error("Cannot start IT player"); }
+            player->started = true;
+            const int order = cue == MusicCue::Intro ? 22 : cue == MusicCue::GameOver ? 35 : 0;
+            const int position = xmp_set_position(player->context,order);
+            if (position < 0 && !(order == 0 && position == -1)) { throw std::runtime_error("Cannot select IT order"); }
+            incoming = std::move(player);
+        }
+    } catch (const std::exception& e) { std::cerr << "Music unavailable: " << e.what() << '\n'; }
+    // Detaching synchronizes with the mixer thread before changing player ownership.
+    Mix_HookMusic(nullptr,nullptr);
+    if (!(cue == MusicCue::Stomped && impl_->cue == MusicCue::StompedReady)) {
+        Mix_HaltChannel(-1); impl_->loops.fill(false);
+    }
+    impl_->cue = cue; impl_->fades.transition(cue);
+    if (cue != MusicCue::StompedReady) { impl_->players[unsigned(cue)] = std::move(incoming); }
+    impl_->publishFades(); Mix_HookMusic(Impl::renderMusic,impl_.get());
+    if (!impl_->paused) { Mix_ResumeMusic(); }
 }

@@ -124,6 +124,10 @@ void StompedBoardPreview::handleEvent(const SDL_Event& event, bool focused)
         event.button.y >= 0 && event.button.y < 480 && loaded_) {
         const auto id = nextFlightId_++;
         flights_.push_back({*loaded_,0,id});
+        if (audioStartOnShot_) {
+            audioStartOnShot_ = false;
+            if (audio_) { audio_->music(MusicCue::Stomped); }
+        }
         playSound("rubbershot");
         bandFlight_ = id;
         feeder_.shoot();
@@ -243,7 +247,7 @@ void StompedBoardPreview::updateTank()
 }
 void StompedBoardPreview::setAudio(AudioSink* audio)
 {
-    audio_ = audio; host_.setAudio(audio); pendingSounds_.clear(); audioDanger_ = false; syncAudioLoops();
+    audio_ = audio; host_.setAudio(audio); pendingSounds_.clear(); announcements_ = {}; audioDanger_ = false; syncAudioLoops();
 }
 void StompedBoardPreview::playSound(const char* name, unsigned delay)
 {
@@ -307,6 +311,7 @@ void StompedBoardPreview::update()
 {
     host_.update();
     if (newGameRequested_ || paused() || endScreen_) { return; }
+    announcements_.update([&](unsigned rank) { playSound(ComboAnnouncements::sound(rank)); });
     for (auto i = pendingSounds_.begin(); i != pendingSounds_.end();) {
         if (--i->ticks == 0) { if (audio_) { audio_->sound(i->name); } i = pendingSounds_.erase(i); }
         else { ++i; }
@@ -462,8 +467,7 @@ void StompedBoardPreview::updateFlights()
                 if (resolution_.matched.size() >= 3) {
                     playSound("breakegg"); playSound("explosion");
                     if (bonuses_.mask()&14) { playSound("scoremultiplier"); }
-                    constexpr const char* voices[] = {"xcombo","xsupercombo","xcambriancombo","xtriassiccombo","xjurassiccombo","xcretaceouscombo","xdynamitecombo"};
-                    if (combo >= 1 && combo <= 7) { playSound(voices[combo-1],50); }
+                    if (audio_ && combo >= 1 && combo <= 7) { announcements_.request(unsigned(combo)); }
                 }
             }
             addScorePopups(true);

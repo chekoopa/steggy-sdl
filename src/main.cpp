@@ -353,6 +353,7 @@ int runPlatform(const Options& options)
                 const bool wasPaused = titlePreview->paused();
                 titlePreview->update();
                 syncAudio();
+                if (audio) { audio->update(); }
                 if (wasPaused != titlePreview->paused()) { updateClock.beginFrame(SDL_GetTicks64(),true); }
                 if (titlePreview->quitRequested()) { platform.requestQuit(); }
             }

@@ -154,7 +154,7 @@ void TitlePreview::startBoard(bool replay)
     activeResource_ = resource; activeDifficulty_ = difficulty;
     menu_->suspendInput(); endScreen_.reset(); board_ = std::move(board);
     welcomeTicks_ = 0;
-    if (audio_) { audio_->music(MusicCue::Stomped); board_->setAudio(audio_); }
+    if (audio_) { audio_->music(MusicCue::StompedReady); board_->setAudio(audio_); board_->startMusicOnShot(); }
     gameOverTicks_ = 0; scoreChecked_ = false;
 }
 

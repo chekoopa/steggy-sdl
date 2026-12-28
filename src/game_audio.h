@@ -15,9 +15,12 @@ public:
     void music(MusicCue) override;
     void volume(const GameSettings&);
     void pause(bool);
+    void update(); // One 10 ms output tick; paused output clocks remain frozen.
     bool available() const;
     bool musicPlaying() const;
     int musicOrder() const;
+    double musicGain(MusicCue) const;
+    unsigned musicStreams() const;
     std::size_t loadedEffects() const;
 private:
     struct Impl;

@@ -6,6 +6,7 @@
 #include <iostream>
 #include <chrono>
 #include <atomic>
+#include <cmath>
 
 namespace {
 void expect(bool v, const char* message) { if (!v) { throw std::runtime_error(message); } }
@@ -67,21 +68,42 @@ int main(int argc, char** argv)
             OutputProbe output;
             for (const auto cue : {MusicCue::Intro,MusicCue::Stomped,MusicCue::GameOver}) {
                 output.nonzero = false;
-                audio.music(cue); SDL_Delay(100);
+                audio.music(cue);
+                for (unsigned tick = 0; tick < 100; ++tick) { audio.update(); }
+                SDL_Delay(100);
                 expect(audio.musicPlaying(),"User IT file failed to decode");
                 expect(audio.musicOrder() == (cue == MusicCue::Intro ? 22 : cue == MusicCue::GameOver ? 35 : 0),"IT player started at the wrong order");
                 expect(output.nonzero,"IT callback produced no PCM output");
                 audio.pause(true); expect(Mix_PausedMusic(),"IT music pause failed");
+                const double gain = audio.musicGain(cue);
+                for (unsigned tick = 0; tick < 50; ++tick) { audio.update(); }
+                expect(audio.musicGain(cue) == gain,"Paused fade advanced");
                 const int order = audio.musicOrder(); SDL_Delay(50); output.nonzero = false; SDL_Delay(100);
                 expect(!output.nonzero,"Paused music continued producing PCM output");
                 expect(audio.musicOrder() == order,"Paused IT module advanced"); audio.pause(false);
             }
+            audio.music(MusicCue::Intro);
+            expect(audio.musicStreams() == 2 && audio.musicGain(MusicCue::Intro) == 0 && audio.musicGain(MusicCue::GameOver) == 1,
+                "Return to menu did not retain the outgoing IT stream");
+            for (unsigned tick = 0; tick < 125; ++tick) { audio.update(); }
+            expect(std::abs(audio.musicGain(MusicCue::Intro)-.25) < 1e-10 && std::abs(audio.musicGain(MusicCue::GameOver)-.5) < 1e-10,
+                "Independent IT fade slopes differ");
+            for (unsigned tick = 0; tick < 125; ++tick) { audio.update(); }
+            expect(audio.musicStreams() == 1,"Faded-out IT stream remained active");
+            audio.music(MusicCue::StompedReady);
+            for (unsigned tick = 0; tick < 125; ++tick) { audio.update(); }
+            expect(!audio.musicPlaying(),"Fresh game did not let menu music fade to silence");
+            audio.sound("xgameover"); audio.loop(SoundLoop::Grind,true);
+            audio.music(MusicCue::Stomped);
+            expect(Mix_Playing(0) && Mix_Playing(-1) >= 2,"Starting music on the first shot stopped existing effects");
+            audio.loop(SoundLoop::Grind,false); Mix_HaltChannel(-1);
+            for (unsigned tick = 0; tick < 100; ++tick) { audio.update(); }
             GameSettings settings; settings.musicVolume = 0; audio.volume(settings);
             SDL_Delay(50); output.nonzero = false; SDL_Delay(100);
             expect(!output.nonzero && audio.musicPlaying(),"Music mute stopped playback or leaked PCM output");
             for (const auto* name : {"click","rubbershot","egglands","breakegg","explosion","warning","footfall","footlands","inchypop","xgameover",
                 "popbonus","scoremultiplier","mama1","reward","xwelcometodynomite"}) { audio.sound(name); }
-            expect(audio.loadedEffects() == 15,"User Ogg/WAV effects did not decode");
+            expect(audio.loadedEffects() == 16,"User Ogg/WAV effects did not decode"); // Includes grind loaded before the first shot.
             audio.loop(SoundLoop::Grind,true); audio.loop(SoundLoop::Rumble,true);
             expect(Mix_Playing(0) && Mix_Playing(1),"User loop files did not decode");
         }
