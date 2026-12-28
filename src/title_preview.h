@@ -29,6 +29,9 @@ public:
     void loadNativeSave(const std::string& resource);
     bool ready() const { return menu_->ready(); }
     bool showingMenu() const { return showingMenu_; }
+    unsigned introTicks() const { return introTicks_; }
+    InchyIntroPose introPose() const { return inchyIntroPose(introGreeting_ ? InchyIntroKind::Welcome : InchyIntroKind::Silent,introTicks_); }
+    InchyIntroPose gameOverPose() const { return inchyIntroPose(InchyIntroKind::GameOver,gameOverTicks_); }
     double progress() const { return menu_->progress(); }
     int menuSelection() const { return menu_->selection(); }
     IntroPage menuPage() const { return menu_->page(); }
@@ -83,7 +86,8 @@ private:
     std::string activeResource_, status_;
     int activeDifficulty_ = 1;
     unsigned statusTicks_ = 0;
-    unsigned welcomeTicks_ = 0;
+    unsigned introTicks_ = 0;
+    bool introGreeting_ = true;
     AudioSink* audio_ = nullptr;
     bool savePending_ = false;
     bool saveDialogPending_ = false;

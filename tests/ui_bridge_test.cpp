@@ -1083,16 +1083,36 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
             intro.handleEvent(pointer(SDL_MOUSEBUTTONUP,x,y),true); intro.update();
         };
         click(320,450); expect(intro.showingMenu(),"Welcome fixture did not enter the menu");
-        for (unsigned tick = 0; tick < 174; ++tick) { intro.update(); }
+        for (unsigned tick = 0; tick < 124; ++tick) { intro.update(); }
+        expect(intro.introPose().body == 1 && std::count(speech.sounds.begin(),speech.sounds.end(),"inchypop") == 0,"Inchy body popped before tick 125");
+        intro.update(); expect(intro.introPose().body == 0 && std::count(speech.sounds.begin(),speech.sounds.end(),"inchypop") == 1,"Inchy body/sound did not pop on tick 125");
+        for (unsigned tick = 125; tick < 174; ++tick) { intro.update(); }
         expect(std::count(speech.sounds.begin(),speech.sounds.end(),"xwelcometodynomite") == 0,"Welcome voice played before tick 175");
         click(90,260); expect(intro.showingOptions(),"Welcome fixture did not open modal Options");
         for (unsigned tick = 0; tick < 50; ++tick) { intro.update(); }
+        expect(intro.introTicks() == 174 && intro.introPose().mouth == -1,"Modal window advanced Inchy's face");
         expect(std::count(speech.sounds.begin(),speech.sounds.end(),"xwelcometodynomite") == 0,"Welcome clock advanced in modal Options");
         intro.handleEvent(key(SDLK_RETURN),true); intro.update();
         expect(!intro.showingOptions(),"Welcome fixture did not close Options");
         intro.handleEvent(SDL_Event{},false); for (unsigned tick = 0; tick < 50; ++tick) { intro.update(); }
         expect(std::count(speech.sounds.begin(),speech.sounds.end(),"xwelcometodynomite") == 0,"Welcome clock advanced without focus");
         intro.handleEvent(SDL_Event{},true); intro.update();
+        expect(intro.introPose().mouth == 0,"Welcome mouth did not start with the voice");
+        intro.draw();
+        std::vector<std::uint32_t> closed(640*480), open(640*480);
+        expect(SDL_RenderReadPixels(renderer.get(),nullptr,SDL_PIXELFORMAT_ARGB8888,closed.data(),640*4) == 0,SDL_GetError());
+        for (unsigned tick = 0; tick < 5; ++tick) { intro.update(); }
+        expect(intro.introPose().mouth == 1,"Welcome mouth frame did not change after five ticks");
+        intro.draw();
+        expect(SDL_RenderReadPixels(renderer.get(),nullptr,SDL_PIXELFORMAT_ARGB8888,open.data(),640*4) == 0,SDL_GetError());
+        unsigned changed = 0;
+        for (int y = 0; y < 480; ++y) { for (int x = 0; x < 640; ++x) {
+            if (closed[std::size_t(y)*640+x] != open[std::size_t(y)*640+x]) {
+                expect(x >= 242 && x < 265 && y >= 108 && y < 130,"Welcome animation changed pixels outside its mouth"); ++changed;
+            }
+        } }
+        expect(changed > 0,"Welcome mouth frames rendered identically");
+        expect(SDL_SaveBMP(surface.get(),(parent/"inchy-welcome-speaking.bmp").u8string().c_str()) == 0,SDL_GetError());
         for (unsigned tick = 0; tick < 50; ++tick) { intro.update(); }
         expect(std::count(speech.sounds.begin(),speech.sounds.end(),"xwelcometodynomite") == 1,"Welcome was skipped or repeated");
     }
@@ -1153,6 +1173,10 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
         expect(transitions.musicCues.back() == MusicCue::Intro,"F5 return to menu retained game music");
         expect(!imported.showingBoard() && imported.menuPage() == IntroPage::Main && readStomped(importedFile).state == snapshot.state,
             "F5 after import did not save exactly or return to a drawable menu");
+        for (unsigned tick = 0; tick < 180; ++tick) { imported.update(); }
+        expect(imported.introPose().body == 0 && imported.introPose().mouth == -1 &&
+            std::count(transitions.sounds.begin(),transitions.sounds.end(),"xwelcometodynomite") == 0,
+            "Return from a saved party repeated the first-entry greeting");
         for (const auto point : {SDL_Point{400,270},SDL_Point{480,430},SDL_Point{480,430}}) {
             imported.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,point.x,point.y),true);
             imported.handleEvent(pointer(SDL_MOUSEBUTTONUP,point.x,point.y),true); imported.update();
@@ -1973,7 +1997,7 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
         output.write(reinterpret_cast<const char*>(importedLoss.embedded.data()),std::streamsize(importedLoss.embedded.size()));
         expect(bool(output),"Could not copy the native loss EGG");
     }
-    for (unsigned remaining : {1u,350u}) {
+    for (unsigned remaining : {1u,350u,226u,176u}) {
         importedLoss.game.words[308] = remaining;
         const auto bytes = native_fixture::encode(importedLoss);
         std::ofstream output(newGameLossDirectory.path/("over"+std::to_string(remaining)+".sav"),std::ios::binary);
@@ -1991,6 +2015,25 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
         expect(bool(output),"Could not write the native results fixture");
     }
     const ImageLoader newGameLossResources(newGameLossDirectory.path);
+    {
+        RecordedAudio speech;
+        TitlePreview over(renderer.get(),7,newGameLossResources,"properties/default.xml"); over.setAudio(&speech);
+        over.loadNativeSave("over226.sav");
+        expect(over.gameOverPose().body == 1,"Imported Inchy pop clock was reset");
+        over.update();
+        expect(over.gameOverPose().body == 0 && std::count(speech.sounds.begin(),speech.sounds.end(),"inchypop") == 1,
+            "Imported Game Over did not pop on its saved tick 125");
+        over.loadNativeSave("over176.sav");
+        expect(over.gameOverPose().mouth == -1,"Imported Game Over started its mouth before tick 175");
+        over.update(); expect(over.gameOverPose().mouth == 2,"Imported Game Over mouth did not resume at tick 175");
+        over.handleEvent(key(SDLK_ESCAPE),true);
+        for (unsigned tick = 0; tick < 40; ++tick) { over.update(); }
+        expect(over.gameOverPose().mouth == 2,"Pause advanced the Game Over mouth");
+        over.handleEvent(key(SDLK_ESCAPE),true);
+        for (unsigned tick = 0; tick < 5; ++tick) { over.update(); }
+        expect(over.gameOverPose().mouth == 1,"Game Over mouth did not resume from pause");
+        over.draw(); expect(SDL_SaveBMP(surface.get(),(parent/"inchy-game-over-speaking.bmp").u8string().c_str()) == 0,SDL_GetError());
+    }
     for (unsigned remaining : {1u,350u}) {
         TitlePreview over(renderer.get(),7,newGameLossResources,"properties/default.xml");
         over.loadNativeSave("over"+std::to_string(remaining)+".sav");
@@ -3432,6 +3475,7 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
     for (const auto* name : {"properties/default.xml", "images/title.jpg", "images/greenbar.jpg",
         "images/sidebar.jpg", "images/introscreen.jpg", "images/sidebarbuttons.gif",
         "images/welcomescreen.gif", "images/_welcomescreen.gif", "images/wizardgraphics.jpg",
+        "images/inchy-large.gif", "images/_inchy-large.gif", "images/inchy-large-mouth.gif",
         "images/_wizardgraphics.jpg", "images/whitefont.png", "images/whitefontsmall.png",
         "images/wizardfont.gif", "images/_wizardfont.gif", "images/tinyfont.gif", "images/_tinyfont.gif",
         "images/scorefont.gif", "images/_scorefont.gif", "images/announcefont.gif", "images/_announcefont.gif",

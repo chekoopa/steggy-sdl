@@ -1,4 +1,5 @@
 #include "audio_state.h"
+#include "inchy_intro_state.h"
 #include <cmath>
 #include <iostream>
 #include <stdexcept>
@@ -54,8 +55,30 @@ void testCombos() {
     expect(played == std::vector<unsigned>({7,1}),"Already queued combo was incorrectly discarded by Dynamite");
     expect(queue.request(3),"An older queued announcement did not replace the terminal mouth state");
 }
+void testInchyIntro() {
+    expect(inchyIntroPose(InchyIntroKind::Welcome,124).body == 1 &&
+        inchyIntroPose(InchyIntroKind::Welcome,125).body == 0,"Inchy body did not change on tick 125");
+    constexpr int frames[] = {0,1,-1,3,0,2,0,3,1};
+    constexpr unsigned durations[] = {5,8,5,10,10,10,10,10,10};
+    unsigned tick = 175;
+    expect(inchyIntroPose(InchyIntroKind::Welcome,174).mouth == -1,"Welcome mouth started early");
+    for (unsigned i = 0; i < 9; ++i) {
+        for (unsigned j = 0; j < durations[i]; ++j) {
+            expect(inchyIntroPose(InchyIntroKind::Welcome,tick++).mouth == frames[i],"Welcome mouth frame or duration differs");
+        }
+    }
+    expect(tick == 253 && inchyIntroPose(InchyIntroKind::Welcome,tick).mouth == -1,"Welcome mouth did not finish at tick 253");
+    expect(inchyIntroPose(InchyIntroKind::GameOver,175).mouth == 2 &&
+        inchyIntroPose(InchyIntroKind::GameOver,180).mouth == 1 &&
+        inchyIntroPose(InchyIntroKind::GameOver,195).mouth == 3 &&
+        inchyIntroPose(InchyIntroKind::GameOver,205).mouth == 0 &&
+        inchyIntroPose(InchyIntroKind::GameOver,220).mouth == 2 &&
+        inchyIntroPose(InchyIntroKind::GameOver,230).mouth == -1,"Game Over mouth boundaries differ");
+    expect(inchyIntroPose(InchyIntroKind::Silent,175).mouth == -1 &&
+        inchyIntroPose(InchyIntroKind::Silent,10000).body == 0,"Returning menu repeated its greeting");
+}
 }
 int main() {
-    try { testFades(); testCombos(); std::cout << "Music fade rates, crossfades and native combo queue rules passed\n"; }
+    try { testFades(); testCombos(); testInchyIntro(); std::cout << "Music fades, native combo queue and Inchy intro sequences passed\n"; }
     catch (const std::exception& e) { std::cerr << e.what() << '\n'; return 1; }
 }

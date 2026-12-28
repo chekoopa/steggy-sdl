@@ -89,7 +89,10 @@ void MenuPreview::loadNext()
     case 0: sidebar_ = image("images/sidebar"); break;
     case 1: intro_ = image("images/introscreen"); break;
     case 2: sidebarButtons_ = image("images/sidebarbuttons"); break;
-    case 3: welcome_ = image("images/welcomescreen"); break;
+    case 3:
+        welcome_ = image("images/welcomescreen");
+        inchy_ = std::make_unique<InchyIntroView>(renderer_,resources_);
+        break;
     case 4: wizard_ = image("images/wizardgraphics"); break;
     case 5: white_ = font("data/whitefontsmall.txt"); break;
     case 6: heading_ = font("data/WizardFont.txt"); break;
@@ -207,7 +210,7 @@ void MenuPreview::handleEvent(const SDL_Event& event, bool focused)
     if (!state_.transitionPending()) { host_.handleEvent(event); }
 }
 
-void MenuPreview::draw()
+void MenuPreview::draw(unsigned introTicks, bool greeting)
 {
     if (!ready()) { throw std::runtime_error("Menu drawn before resource loading completed"); }
     SdlUiGraphics screen(renderer_);
@@ -253,6 +256,7 @@ void MenuPreview::draw()
         }
     }
     main.DrawImage(welcome_->texture(), {1,1,266,42}, 180, 35);
+    drawInchy(main,20,20,greeting ? InchyIntroKind::Welcome : InchyIntroKind::Silent,introTicks);
     host_.draw(renderer_);
 }
 

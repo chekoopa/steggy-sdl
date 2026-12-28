@@ -140,7 +140,7 @@ void TitlePreview::ButtonDepress(int id)
 
 void TitlePreview::returnToMenu()
 {
-    welcomeTicks_ = 175;
+    introTicks_ = 0; introGreeting_ = false;
     if (audio_) { audio_->music(MusicCue::Intro); }
     endScreen_.reset(); board_.reset(); menu_->suspendInput(); menu_->returnToMain(); menu_->update();
 }
@@ -153,7 +153,7 @@ void TitlePreview::startBoard(bool replay)
         StompedLevels::load(resources_,resource),difficulty);
     activeResource_ = resource; activeDifficulty_ = difficulty;
     menu_->suspendInput(); endScreen_.reset(); board_ = std::move(board);
-    welcomeTicks_ = 0;
+    introTicks_ = 0; introGreeting_ = false;
     if (audio_) { audio_->music(MusicCue::StompedReady); board_->setAudio(audio_); board_->startMusicOnShot(); }
     gameOverTicks_ = 0; scoreChecked_ = false;
 }
@@ -171,7 +171,7 @@ void TitlePreview::loadNativeSave(const std::string& resource)
     while (!menu_->ready()) { menu_->loadNext(); } // F5/New Game must have a drawable destination.
     activeResource_ = std::move(imported.resource); activeDifficulty_ = imported.difficulty;
     board_ = std::move(imported.board); showingMenu_ = true;
-    welcomeTicks_ = 0;
+    introTicks_ = 0; introGreeting_ = false;
     menu_->suspendInput(); host_.setFocused(false); playRequested_ = false;
     endScreen_ = std::move(endScreen); gameOverTicks_ = imported.gameOverTicks; scoreChecked_ = imported.resultOffset.has_value();
     scoreName_.reset(); // A modal name-entry dialog is not part of the SAV payload.
@@ -182,8 +182,10 @@ void TitlePreview::loadNativeSave(const std::string& resource)
 void TitlePreview::update()
 {
     if (quitRequested_) { return; }
-    if (showingMenu_ && !board_ && !paused() && focused_ && welcomeTicks_ && !--welcomeTicks_) {
-        if (audio_) { audio_->sound("xwelcometodynomite"); }
+    if (showingMenu_ && !board_ && !paused() && focused_ && introTicks_ < 350) {
+        ++introTicks_;
+        if (audio_ && introTicks_ == 125) { audio_->sound("inchypop"); }
+        if (audio_ && introTicks_ == 175 && introGreeting_) { audio_->sound("xwelcometodynomite"); }
     }
     if (statusTicks_ && !--statusTicks_) { status_.clear(); }
     if (saveDialogPending_) {
@@ -361,6 +363,7 @@ void TitlePreview::update()
     if (board_) {
         const bool endedTick = !board_->paused() && board_->pressure().phase() == StompedPressure::Phase::GameOver;
         board_->update();
+        if (endedTick && !scoreChecked_ && gameOverTicks_ == 124 && audio_) { audio_->sound("inchypop"); }
         if (endScreen_ && !board_->paused()) { endScreen_->update(); }
         if (endedTick && !scoreChecked_ && ++gameOverTicks_ >= 350) {
             scoreChecked_ = true;
@@ -388,7 +391,7 @@ void TitlePreview::update()
         // After the complete event batch, not from a widget callback.
         host_.setFocused(false);
         showingMenu_ = true;
-        welcomeTicks_ = 175;
+        introTicks_ = 0;
         playRequested_ = false;
     }
     if (showingMenu_) {
@@ -409,7 +412,7 @@ void TitlePreview::update()
                 auto board = restoreStomped(renderer_,windowId_,resources_,snapshot);
                 activeResource_ = snapshot.resource; activeDifficulty_ = snapshot.difficulty;
                 menu_->suspendInput(); endScreen_.reset(); board_ = std::move(board);
-                welcomeTicks_ = 0;
+                introTicks_ = 0; introGreeting_ = false;
                 if (audio_) { audio_->music(MusicCue::Stomped); board_->setAudio(audio_); }
                 gameOverTicks_ = 0; scoreChecked_ = false; status_ = "Game restored."; statusTicks_ = 200;
             } catch (const std::exception& e) {
@@ -433,7 +436,7 @@ void TitlePreview::update()
 void TitlePreview::draw()
 {
     if (board_) { board_->draw(); }
-    else if (showingMenu_) { menu_->draw(); }
+    else if (showingMenu_) { menu_->draw(introTicks_,introGreeting_); }
     else {
         SdlUiGraphics graphics(renderer_);
         title_.draw(graphics, 0, 0);
@@ -447,6 +450,10 @@ void TitlePreview::draw()
         host_.draw(renderer_);
     }
     if (endScreen_) { endScreen_->draw(); }
+    if (board_ && board_->pressure().phase() == StompedPressure::Phase::GameOver) {
+        SdlUiGraphics field(renderer_,150,0); field.ClipRect(0,0,490,480);
+        menu_->drawInchy(field,40,60,InchyIntroKind::GameOver,gameOverTicks_);
+    }
     if (options_) { options_->draw(); }
     if (exit_) { exit_->draw(); }
     if (newGame_) { newGame_->draw(); }

@@ -5,6 +5,7 @@
 #include "intro_menu_state.h"
 #include "stomped_picker.h"
 #include "save_game_picker.h"
+#include "inchy_intro_view.h"
 
 #include <array>
 
@@ -21,7 +22,10 @@ public:
     void loadNext();
     void handleEvent(const SDL_Event& event, bool focused);
     void update();
-    void draw();
+    void draw(unsigned introTicks = 350, bool greeting = false);
+    void drawInchy(Sexy::Graphics& graphics, int x, int y, InchyIntroKind kind, unsigned ticks) const {
+        if (inchy_) { inchy_->draw(graphics,x,y,kind,ticks); }
+    }
     int selection() const { return state_.mainSelection(); }
     IntroPage page() const { return state_.page(); }
     GameMode mode() const { return state_.mode(); }
@@ -55,6 +59,7 @@ private:
     unsigned loadStep_ = 0;
     IntroMenuState state_;
     std::unique_ptr<UiImage> sidebar_, intro_, sidebarButtons_, welcome_, wizard_, score_;
+    std::unique_ptr<InchyIntroView> inchy_;
     std::unique_ptr<SdlUiFont> white_, heading_, tiny_, emptyFont_;
     StompedCatalog catalog_;
     std::unique_ptr<StompedPicker> picker_;
