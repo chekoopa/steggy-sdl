@@ -183,10 +183,21 @@ void testRewardBonus()
     expect(queue.pendingBonus() == 0,"Round reset retained a reward");
     queue.reward(); queue.clearReward(); expect(queue.pendingBonus() == 0,"Winning branch retained a reward");
 }
+void testSharedAppRandom()
+{
+    auto shared = std::make_shared<Sexy::LegacyMTRand>(24690);
+    Sexy::LegacyMTRand reference(24690);
+    EggRandom game(12345,0,shared);
+    expect(game.nextVisual() == reference.Next() && shared->Next() == reference.Next(),"App and game did not share the MT stream");
+    auto prepared = game; prepared.nextVisual();
+    expect(game.nextVisual() == reference.Next(),"Preparing a round mutated the live app MT before commit");
+    prepared.nextVisual(); game = std::move(prepared); reference.Next();
+    expect(game.visualRandom() == shared && shared->Next() == reference.Next(),"Committing a round lost the shared MT identity or position");
+}
 } // namespace
 int main()
 {
-    try { testStreams(); testQueueAndCutoff(); testCandidateRules(); testSharedVisualStream(); testRewardBonus(); }
+    try { testStreams(); testQueueAndCutoff(); testCandidateRules(); testSharedVisualStream(); testRewardBonus(); testSharedAppRandom(); }
     catch (const std::exception& error) { std::cerr << error.what() << '\n'; return 1; }
     std::cout << "Legacy game RNG streams, scripted queue and random color selection checks passed\n";
 }

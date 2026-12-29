@@ -10,12 +10,13 @@
 #include "properties.h"
 
 StompedBoardPreview::StompedBoardPreview(SDL_Renderer* renderer, Uint32 windowId,
-    const ImageLoader& resources, StompedLevels levels, int difficulty, std::uint32_t randomSeed, Start start)
+    const ImageLoader& resources, StompedLevels levels, int difficulty, std::uint32_t randomSeed, Start start,
+    std::shared_ptr<ComboAnnouncements> announcer, std::shared_ptr<Sexy::LegacyMTRand> visual)
     : renderer_(renderer), windowId_(windowId), scoreTag_(randomSeed), levels_(std::move(levels)),
       progress_(levels_,difficulty), scoring_(difficulty), grid_(round().grid), eggShake_(randomSeed),
       pressure_(progress_.interval(round().intervalParameter),grid_),
       arrival_(round().targetWidth,round().horizontalOffset),
-      queue_(round()), random_(randomSeed >> 1,randomSeed),
+      queue_(round()), random_(randomSeed >> 1,randomSeed,std::move(visual)),
       sidebar_(renderer, resources.load("images/sidebar")), background_(renderer, resources.load("images/jungleback")),
       eggs_(renderer, resources.load("images/eggsheet")), bomb_(renderer, resources.load("images/bomb")),
       sparks_(renderer, resources.load("images/sparksheet")), buttons_(renderer, resources.load("images/sidebarbuttons")),
@@ -42,9 +43,7 @@ StompedBoardPreview::StompedBoardPreview(SDL_Renderer* renderer, Uint32 windowId
       tankMouth_(renderer, resources.load("images/tankmouthsheet")), tankTerror_(renderer, resources.load("images/tankterror")),
       tankSweat_(renderer, resources.load("images/tanksweat")), textBalloons_(renderer, resources.load("images/textballoons")),
       textWords_(renderer, resources.load("images/textwords")),
-      inchySmall_(renderer, resources.load("images/inchysmallsheet")),
-      inchyMouth_(renderer, resources.load("images/inchysmallmouthsheet")),
-      comboText_(renderer, resources.load("images/combotext")),
+      inchyView_(renderer,resources),
       popupFont_(BitmapFont::load(resources,"data/AnnounceFont.txt")), popupText_(renderer,popupFont_),
       newGame_(0, *this, buttons_, {0,0,102,52}, {103,0,102,52}),
       optionsButton_(1, *this, buttons_, {207,0,89,32}, {207,34,89,33}),
@@ -68,9 +67,6 @@ StompedBoardPreview::StompedBoardPreview(SDL_Renderer* renderer, Uint32 windowId
         throw std::runtime_error("Unsupported Stomped snapshot geometry or egg atlas");
     }
     validateRound(round());
-    if (inchySmall_.bounds().w != 219 || inchySmall_.bounds().h != 73 ||
-        inchyMouth_.bounds().w != 40 || inchyMouth_.bounds().h != 14 ||
-        comboText_.bounds().w != 568 || comboText_.bounds().h != 24) { throw std::runtime_error("Unsupported Inchy combo atlas"); }
     if (eggPiles_.bounds().w != 434 || eggPiles_.bounds().h != 95 || rope_.bounds().w != 26 || rope_.bounds().h != 8 ||
         ceiling_.bounds().w != 49 || ceiling_.bounds().h != 22 || foot_.bounds().w != 291 || foot_.bounds().h != 480 ||
         tankSheet_.bounds().w != 324 || tankSheet_.bounds().h != 122 || tankEyes_.bounds().w != 56 || tankEyes_.bounds().h != 13 ||
@@ -99,7 +95,9 @@ StompedBoardPreview::StompedBoardPreview(SDL_Renderer* renderer, Uint32 windowId
     loadNextEgg();
     feeder_.reset(250+horizontalOffset(),nextQueuedEgg());
     mouseX_ = 250+horizontalOffset();
-    announcements_.show(100);
+    appSidebar_ = bool(announcer);
+    announcements_ = announcer ? std::move(announcer) : std::make_shared<ComboAnnouncements>();
+    announcements_->show(100);
     if (start == Start::Arrival) {
         arrival_.beginInitial(grid_);
         pressure_.reset(roundInterval(),grid_);
@@ -318,7 +316,7 @@ void StompedBoardPreview::update()
 {
     host_.update();
     if (newGameRequested_ || paused() || endScreen_) { return; }
-    announcements_.update([&](unsigned rank) { playSound(ComboAnnouncements::sound(rank)); });
+    if (!appSidebar_) { announcements_->update([&](unsigned rank) { playSound(ComboAnnouncements::sound(rank)); },[&] { return random_.nextVisual(); }); }
     for (auto i = pendingSounds_.begin(); i != pendingSounds_.end();) {
         if (--i->ticks == 0) { if (audio_) { audio_->sound(i->name); } i = pendingSounds_.erase(i); }
         else { ++i; }
@@ -417,7 +415,7 @@ void StompedBoardPreview::update()
         // 0x416F16 masks out both baby and bonus flags before 0x415A20.
         addEggEffects(cell,word&255,false);
     });
-    if (!previouslyLost && pressure_.lost()) { announcements_.hide(); }
+    if (!previouslyLost && pressure_.lost()) { announcements_->hide(); }
     if (pressure_.dangerTicks() && !audioDanger_ && !pressure_.lost()) { playSound("aooga"); }
     audioDanger_ = pressure_.dangerTicks() != 0;
     // 0x406AA0 counts the grid before its projectile list updates; 0x411740 then
@@ -483,7 +481,7 @@ void StompedBoardPreview::updateFlights()
                 if (resolution_.matched.size() >= 3) {
                     playSound("breakegg"); playSound("explosion");
                     if (bonuses_.mask()&14) { playSound("scoremultiplier"); }
-                    if (combo >= 1 && combo <= 7) { announcements_.request(unsigned(combo)); }
+                    if (combo >= 1 && combo <= 7) { announcements_->request(unsigned(combo)); }
                 }
             }
             addScorePopups(true);
@@ -843,16 +841,7 @@ void StompedBoardPreview::draw()
         }
     }
     host_.draw(renderer_);
-    if (const int body = announcements_.body(); body >= 0) {
-        screen.DrawImage(inchySmall_.texture(),{body*73,0,73,73},40,313);
-        if (const int mouth = announcements_.mouth(); mouth >= 0) {
-            screen.DrawImage(inchyMouth_.texture(),{mouth*10,0,10,14},74,355);
-        }
-    }
-    if (const auto rank = announcements_.caption()) {
-        screen.DrawImage(textBalloons_.texture(),{240,0,120,71},36,266);
-        screen.DrawImage(comboText_.texture(),{int(rank-1)*71,0,71,24},62,285);
-    }
+    if (!appSidebar_) { drawSidebar(); }
 }
 
 void StompedBoardPreview::drawScorePopup(const ScorePopup& popup)

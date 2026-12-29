@@ -925,7 +925,7 @@ void testNativeLateFlights(SDL_Renderer* renderer, const ImageLoader& resources,
                 expect(surface != nullptr,SDL_GetError());
                 const int saved = SDL_SaveBMP(surface,(parent/"inchy-sidebar-combo.bmp").u8string().c_str());
                 SDL_FreeSurface(surface); expect(saved == 0,SDL_GetError());
-                for (const auto offset : {41u,33u,25u,17u,9u}) {
+                for (const auto offset : {50u,42u,34u,26u,18u}) {
                     auto bad = snapshot(); bad.state[bad.state.size()-offset] = 255;
                     bool rejected = false;
                     try { restoreStomped(renderer,7,resources,bad); } catch (const std::exception&) { rejected = true; }
@@ -1236,6 +1236,67 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
         for (unsigned tick = 0; tick < 100; ++tick) { intro.update(); }
         intro.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,400,0),true);
         expect(std::count(speech.musicCues.begin(),speech.musicCues.end(),MusicCue::Stomped) == 1,"Later shot restarted the music");
+    }
+    {
+        TestDirectory directory(parent);
+        const auto save = directory.path/"sidebar.dsv";
+        TitlePreview app(renderer.get(),7,resources,"properties/default.xml",{}, {}, {}, {},save);
+        for (unsigned i = 0; i < 16 && !app.ready(); ++i) { app.update(); }
+        const auto click = [&](int x, int y) {
+            app.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,x,y),true);
+            app.handleEvent(pointer(SDL_MOUSEBUTTONUP,x,y),true); app.update();
+        };
+        click(320,450);
+        for (unsigned i = 0; i < 51; ++i) { app.update(); }
+        expect(app.sidebarAnnouncer().body() == -1 && app.sidebarAnnouncer().blinkClock() >= 249,
+            "Hidden menu sidebar did not advance its MT clock");
+        const auto* identity = &app.sidebarAnnouncer();
+        for (const auto point : {SDL_Point{480,430},SDL_Point{400,220},SDL_Point{480,430},SDL_Point{480,430}}) { click(point.x,point.y); }
+        expect(app.showingBoard() && &app.board()->announcer() == &app.sidebarAnnouncer(),"Game did not share the app sidebar actor");
+        for (unsigned i = 0; i < 200; ++i) { app.update(); }
+        for (unsigned i = 0; i < 500 && app.sidebarAnnouncer().blinkClock() != 30; ++i) { app.update(); }
+        expect(app.sidebarAnnouncer().body() == 2 && app.sidebarAnnouncer().blinkClock() == 30,"Blink fixture did not reach its visible boundary");
+        app.draw(); std::vector<std::uint32_t> before(640*480), after(640*480);
+        expect(SDL_RenderReadPixels(renderer.get(),nullptr,SDL_PIXELFORMAT_ARGB8888,before.data(),640*4) == 0,SDL_GetError());
+        app.update(); app.draw();
+        expect(app.sidebarAnnouncer().blinkClock() == 29 && app.sidebarAnnouncer().blinking(),"App advanced the sidebar twice or missed the first blink");
+        expect(SDL_RenderReadPixels(renderer.get(),nullptr,SDL_PIXELFORMAT_ARGB8888,after.data(),640*4) == 0,SDL_GetError());
+        unsigned changed = 0;
+        for (int y = 313; y < 386; ++y) { for (int x = 40; x < 113; ++x) {
+            if (before[y*640+x] != after[y*640+x]) { ++changed; expect(x >= 69 && x < 84 && y >= 342 && y < 349,"Blink changed pixels outside its 15x7 mask"); }
+        } }
+        expect(changed > 0,"Blink mask did not change the portrait");
+        expect(SDL_SaveBMP(surface.get(),(parent/"inchy-sidebar-blinking.bmp").u8string().c_str()) == 0,SDL_GetError());
+        app.handleEvent(key(SDLK_p),true); const int frozen = app.sidebarAnnouncer().blinkClock();
+        for (unsigned i = 0; i < 20; ++i) { app.update(); }
+        expect(app.sidebarAnnouncer().blinkClock() == frozen,"Manual pause advanced the app sidebar");
+        app.handleEvent(key(SDLK_p),true);
+        app.handleEvent(key(SDLK_F5),true); app.update();
+        const auto saved = readStomped(save);
+        auto resumed = restoreStomped(renderer.get(),7,resources,saved);
+        for (unsigned invalid = 0; invalid < 2; ++invalid) {
+            auto bad = saved;
+            if (invalid) { bad.state.back() = 2; }
+            else { bad.state[bad.state.size()-9] = 255; bad.state[bad.state.size()-8] = 127; }
+            bool rejected = false;
+            try { restoreStomped(renderer.get(),7,resources,bad); } catch (const std::exception&) { rejected = true; }
+            expect(rejected,"Malformed app sidebar blink state was accepted");
+        }
+        click(400,270); click(480,430); click(480,430);
+        expect(app.showingBoard(),"Sidebar fixture did not Continue after F5");
+        for (unsigned i = 0; i < 120; ++i) {
+            app.update(); resumed->update();
+            expect(captureStomped(*app.board(),resources,app.stompedResource(),app.difficulty()).state ==
+                captureStomped(*resumed,resources,saved.resource,saved.difficulty).state,"App sidebar/MT diverged from standalone DSV continuation");
+        }
+        identity = &app.sidebarAnnouncer();
+        click(70,170); expect(app.newGameConfirmation(),"Sidebar fixture did not open New Game");
+        const auto yes = app.newGameConfirmation()->yesBounds(); click(yes.x+20,yes.y+16);
+        expect(!app.showingBoard() && &app.sidebarAnnouncer() == identity,"Returning to the menu destroyed the sidebar actor");
+        for (unsigned i = 0; i < 7; ++i) { app.update(); }
+        expect(app.sidebarAnnouncer().body() == -1,"Menu did not complete the sidebar hide animation");
+        const int menuClock = app.sidebarAnnouncer().blinkClock(); app.update();
+        expect(app.sidebarAnnouncer().blinkClock() == menuClock-1 || menuClock == -50,"Hidden menu stopped the global blink clock");
     }
     // Optional, user-provided SAV fixtures never become part of the repository.
     for (const auto* name : {"SLOT2.SAV","SLOT4.SAV"}) {
@@ -3582,6 +3643,8 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
         "images/sidebar.jpg", "images/introscreen.jpg", "images/sidebarbuttons.gif",
         "images/welcomescreen.gif", "images/_welcomescreen.gif", "images/wizardgraphics.jpg",
         "images/inchy-large.gif", "images/_inchy-large.gif", "images/inchy-large-mouth.gif",
+        "images/inchysmallsheet.gif", "images/inchysmallmouthsheet.gif", "images/inchysmallblink.gif",
+        "images/combotext.gif", "images/textballoons.gif",
         "images/_wizardgraphics.jpg", "images/whitefont.png", "images/whitefontsmall.png",
         "images/wizardfont.gif", "images/_wizardfont.gif", "images/tinyfont.gif", "images/_tinyfont.gif",
         "images/scorefont.gif", "images/_scorefont.gif", "images/announcefont.gif", "images/_announcefont.gif",

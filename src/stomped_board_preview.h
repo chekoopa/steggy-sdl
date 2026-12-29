@@ -20,6 +20,7 @@ struct StompedSnapshotCodec;
 #include "mama_warning.h"
 #include "ui_bridge.h"
 #include "audio_state.h"
+#include "inchy_sidebar_view.h"
 #include <optional>
 
 // Stomped simulation and drawing; snapshots can skip the initial entrance.
@@ -28,7 +29,8 @@ class StompedBoardPreview : private Sexy::ButtonListener {
 public:
     enum class Start { Arrival, SettledSnapshot };
     StompedBoardPreview(SDL_Renderer* renderer, Uint32 windowId, const ImageLoader& resources,
-        StompedLevels levels, int difficulty, std::uint32_t randomSeed = SDL_GetTicks(), Start start = Start::Arrival);
+        StompedLevels levels, int difficulty, std::uint32_t randomSeed = SDL_GetTicks(), Start start = Start::Arrival,
+        std::shared_ptr<ComboAnnouncements> announcer = {}, std::shared_ptr<Sexy::LegacyMTRand> visual = {});
     StompedBoardPreview(StompedBoardPreview&&) = delete;
     StompedBoardPreview& operator=(StompedBoardPreview&&) = delete;
     void handleEvent(const SDL_Event& event, bool focused);
@@ -36,7 +38,13 @@ public:
     void draw();
     void setAudio(AudioSink* audio);
     void startMusicOnShot() { audioStartOnShot_ = true; }
-    const ComboAnnouncements& announcer() const { return announcements_; }
+    const ComboAnnouncements& announcer() const { return *announcements_; }
+    std::shared_ptr<ComboAnnouncements> sidebarActor() const { return announcements_; }
+    std::shared_ptr<Sexy::LegacyMTRand> visualRandom() const { return random_.visualRandom(); }
+    void bindSidebar(std::shared_ptr<ComboAnnouncements> actor, std::shared_ptr<Sexy::LegacyMTRand> visual) {
+        announcements_ = std::move(actor); random_.bindVisualRandom(std::move(visual)); appSidebar_ = true;
+    }
+    void drawSidebar() const { SdlUiGraphics screen(renderer_); inchyView_.draw(screen,*announcements_); }
     unsigned pendingEggBonus() const { return queue_.pendingBonus(); }
     bool takeNewGameRequest() { const bool value = newGameRequested_; newGameRequested_ = false; return value; }
     bool paused() const { return paused_ || modalPaused_; }
@@ -128,7 +136,7 @@ private:
     UiImage gameOver_, mamaMeter_, mamaPortrait_, thermoGlow_;
     UiImage booms_, yolkSheet_, eggWhite_, wowStars_, babySheet_, rubberBand_, handSheet_, steggy_, steggyTerror_, alert_;
     UiImage eggPiles_, rope_, ceiling_, foot_, tankSheet_, tankEyes_, tankMouth_, tankTerror_, tankSweat_, textBalloons_, textWords_;
-    UiImage inchySmall_, inchyMouth_, comboText_;
+    InchySidebarView inchyView_;
     std::vector<UiImage> shellAtlases_;
     BitmapFont popupFont_;
     TextRenderer popupText_;
@@ -173,5 +181,6 @@ private:
     std::vector<PendingSound> pendingSounds_;
     bool audioDanger_ = false;
     bool audioStartOnShot_ = false;
-    ComboAnnouncements announcements_;
+    std::shared_ptr<ComboAnnouncements> announcements_;
+    bool appSidebar_ = false;
 };

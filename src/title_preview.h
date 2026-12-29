@@ -65,6 +65,7 @@ public:
     const OptionsDialog* options() const { return options_.get(); }
     const GameSettings& settings() const { return settings_; }
     const StompedBoardPreview* board() const { return board_.get(); }
+    const ComboAnnouncements& sidebarAnnouncer() const { return *sidebarActor_; }
     std::string boardTitle() const { return board_ ? board_->round().title : ""; }
     std::size_t boardRound() const { return board_ ? board_->roundIndex() : 0; }
 private:
@@ -72,6 +73,7 @@ private:
     void ensureCursors();
     void returnToMenu();
     void startBoard(bool replay = false);
+    void adoptSidebar();
     void drawCursor();
     void requestSaveDialog();
     void openSaveDescription();
@@ -89,6 +91,8 @@ private:
     unsigned introTicks_ = 0;
     bool introGreeting_ = true;
     AudioSink* audio_ = nullptr;
+    std::shared_ptr<ComboAnnouncements> sidebarActor_ = std::make_shared<ComboAnnouncements>();
+    std::shared_ptr<Sexy::LegacyMTRand> sidebarRandom_ = std::make_shared<Sexy::LegacyMTRand>(SDL_GetTicks());
     bool savePending_ = false;
     bool saveDialogPending_ = false;
     std::unique_ptr<SaveGameDialog> saveDialog_;

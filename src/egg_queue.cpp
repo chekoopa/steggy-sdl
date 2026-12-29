@@ -4,11 +4,24 @@
 #include <cmath>
 #include <stdexcept>
 
-EggRandom::EggRandom(std::uint32_t selectionSeed, std::uint32_t fallbackSeed) : fallback_(fallbackSeed)
+EggRandom::EggRandom(std::uint32_t selectionSeed, std::uint32_t fallbackSeed,
+    std::shared_ptr<Sexy::LegacyMTRand> visual)
+    : fallback_(visual ? std::move(visual) : std::make_shared<Sexy::LegacyMTRand>(fallbackSeed))
 {
     state_[0] = selectionSeed & 0x3fffffffu;
     state_[1] = 1;
     for (std::size_t i = 2; i < state_.size(); ++i) { state_[i] = (state_[i-2]+state_[i-1]) & 0x3fffffffu; }
+}
+EggRandom::EggRandom(const EggRandom& other)
+    : state_(other.state_), first_(other.first_), second_(other.second_),
+      fallback_(std::make_shared<Sexy::LegacyMTRand>(*other.fallback_)) {}
+EggRandom& EggRandom::operator=(const EggRandom& other)
+{
+    if (this != &other) {
+        state_ = other.state_; first_ = other.first_; second_ = other.second_;
+        *fallback_ = *other.fallback_;
+    }
+    return *this;
 }
 unsigned EggRandom::range(unsigned bound)
 {

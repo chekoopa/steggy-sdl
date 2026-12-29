@@ -4,7 +4,7 @@
 
 struct StompedSnapshotCodec;
 
-// 0x423010/0x423040/0x423250/0x423650. Presentation only, with no RNG draws.
+// 0x423010/0x423040/0x423250/0x423650; blinking consumes the shared app MT.
 class ComboAnnouncements {
     friend struct StompedSnapshotCodec;
 public:
@@ -14,7 +14,11 @@ public:
     }
     void show(unsigned delay = 100) { if (!phase_) { pending_.push_back({delay,0}); } }
     void hide() { if (phase_ == 5) { pending_.push_back({0,1}); } }
-    template<class Emit> void update(const Emit& emit) {
+    void enableBlink() { blinkEnabled_ = true; }
+    int blinkClock() const { return blinkTicks_; }
+    bool blinking() const { return phase_ == 5 && ((blinkTicks_ > 20 && blinkTicks_ < 30) || (blinkTicks_ > 0 && blinkTicks_ < 10)); }
+    template<class Emit> void update(const Emit& emit) { update(emit,[] { return 0u; }); }
+    template<class Emit, class Next> void update(const Emit& emit, const Next& next) {
         if (phase_ && phase_ != 5 && --phaseTicks_ == 0) {
             if (phase_ == 1) { phase_ = 2; phaseTicks_ = 3; }
             else if (phase_ == 2) { phase_ = 5; }
@@ -22,6 +26,7 @@ public:
             else { phase_ = 0; }
         }
         if (phase_ == 5 && mouthRank_ && !speaking()) { balloon_ = false; }
+        if (blinkEnabled_ && --blinkTicks_ < -50) { blinkTicks_ = int(next()%100)+250; }
         if (speaking()) { ++mouthTicks_; }
         for (auto i = pending_.begin(); i != pending_.end();) {
             if (i->ticks) { --i->ticks; }
@@ -77,4 +82,6 @@ private:
     unsigned phase_ = 0, phaseTicks_ = 0;
     unsigned rank_ = 0, mouthRank_ = 0, mouthTicks_ = 0;
     bool balloon_ = false;
+    int blinkTicks_ = 0;
+    bool blinkEnabled_ = false; // Standalone diagnostics omit the app sidebar consumer.
 };

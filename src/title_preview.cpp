@@ -42,6 +42,7 @@ TitlePreview::TitlePreview(SDL_Renderer* renderer, Uint32 windowId, const ImageL
         throw std::runtime_error("Title preview requires the original 640x480 title image");
     }
     if (settings_.customCursors) { ensureCursors(); }
+    sidebarActor_->enableBlink();
     play_.mLabel = properties_.string("CLICK_HERE_TO_PLAY");
     play_.mFont = &font_;
     play_.mColor = {255, 255, 0, 255};
@@ -140,6 +141,7 @@ void TitlePreview::ButtonDepress(int id)
 
 void TitlePreview::returnToMenu()
 {
+    sidebarActor_->hide();
     introTicks_ = 0; introGreeting_ = false;
     if (audio_) { audio_->music(MusicCue::Intro); }
     endScreen_.reset(); board_.reset(); menu_->suspendInput(); menu_->returnToMain(); menu_->update();
@@ -149,13 +151,21 @@ void TitlePreview::startBoard(bool replay)
 {
     const auto resource = replay ? activeResource_ : menu_->stompedResource();
     const int difficulty = replay ? activeDifficulty_ : menu_->difficulty();
+    auto actor = std::make_shared<ComboAnnouncements>(*sidebarActor_);
+    auto visual = std::make_shared<Sexy::LegacyMTRand>(*sidebarRandom_);
     auto board = std::make_unique<StompedBoardPreview>(renderer_,windowId_,resources_,
-        StompedLevels::load(resources_,resource),difficulty);
+        StompedLevels::load(resources_,resource),difficulty,SDL_GetTicks(),StompedBoardPreview::Start::Arrival,actor,visual);
     activeResource_ = resource; activeDifficulty_ = difficulty;
     menu_->suspendInput(); endScreen_.reset(); board_ = std::move(board);
+    adoptSidebar();
     introTicks_ = 0; introGreeting_ = false;
     if (audio_) { audio_->music(MusicCue::StompedReady); board_->setAudio(audio_); board_->startMusicOnShot(); }
     gameOverTicks_ = 0; scoreChecked_ = false;
+}
+void TitlePreview::adoptSidebar()
+{
+    sidebarActor_ = board_->sidebarActor(); sidebarRandom_ = board_->visualRandom();
+    board_->bindSidebar(sidebarActor_,sidebarRandom_);
 }
 
 void TitlePreview::loadNativeSave(const std::string& resource)
@@ -171,6 +181,9 @@ void TitlePreview::loadNativeSave(const std::string& resource)
     while (!menu_->ready()) { menu_->loadNext(); } // F5/New Game must have a drawable destination.
     activeResource_ = std::move(imported.resource); activeDifficulty_ = imported.difficulty;
     board_ = std::move(imported.board); showingMenu_ = true;
+    board_->bindSidebar(sidebarActor_,sidebarRandom_);
+    if (board_->pressure().lost()) { sidebarActor_->hide(); }
+    else { sidebarActor_->show(100); }
     introTicks_ = 0; introGreeting_ = false;
     menu_->suspendInput(); host_.setFocused(false); playRequested_ = false;
     endScreen_ = std::move(endScreen); gameOverTicks_ = imported.gameOverTicks; scoreChecked_ = imported.resultOffset.has_value();
@@ -182,6 +195,10 @@ void TitlePreview::loadNativeSave(const std::string& resource)
 void TitlePreview::update()
 {
     if (quitRequested_) { return; }
+    if (ready() && showingMenu_ && focused_ && !paused()) {
+        sidebarActor_->update([&](unsigned rank) { if (audio_) { audio_->sound(ComboAnnouncements::sound(rank)); } },
+            [&] { return sidebarRandom_->Next(); });
+    }
     if (showingMenu_ && !board_ && !paused() && focused_ && introTicks_ < 350) {
         ++introTicks_;
         if (audio_ && introTicks_ == 125) { audio_->sound("inchypop"); }
@@ -412,6 +429,8 @@ void TitlePreview::update()
                 auto board = restoreStomped(renderer_,windowId_,resources_,snapshot);
                 activeResource_ = snapshot.resource; activeDifficulty_ = snapshot.difficulty;
                 menu_->suspendInput(); endScreen_.reset(); board_ = std::move(board);
+                adoptSidebar();
+                if (snapshot.stateVersion < 10) { sidebarActor_->enableBlink(); }
                 introTicks_ = 0; introGreeting_ = false;
                 if (audio_) { audio_->music(MusicCue::Stomped); board_->setAudio(audio_); }
                 gameOverTicks_ = 0; scoreChecked_ = false; status_ = "Game restored."; statusTicks_ = 200;
@@ -450,6 +469,10 @@ void TitlePreview::draw()
         host_.draw(renderer_);
     }
     if (endScreen_) { endScreen_->draw(); }
+    if (showingMenu_) {
+        if (board_) { board_->drawSidebar(); }
+        else { SdlUiGraphics screen(renderer_); menu_->drawSidebar(screen,*sidebarActor_); }
+    }
     if (board_ && board_->pressure().phase() == StompedPressure::Phase::GameOver) {
         SdlUiGraphics field(renderer_,150,0); field.ClipRect(0,0,490,480);
         menu_->drawInchy(field,40,60,InchyIntroKind::GameOver,gameOverTicks_);

@@ -116,8 +116,28 @@ void testSidebarInchy() {
         actor.update(emit); expect(actor.caption() == 0,"Finished combo caption did not disappear");
     }
 }
+void testSidebarBlink() {
+    ComboAnnouncements actor; unsigned draws = 0;
+    const auto emit = [](unsigned) {};
+    const auto next = [&] { ++draws; return 42u; };
+    actor.enableBlink();
+    for (unsigned i = 0; i < 50; ++i) { actor.update(emit,next); }
+    expect(actor.body() == -1 && actor.blinkClock() == -50 && draws == 0,"Hidden blink timer crossed its first boundary early");
+    actor.update(emit,next);
+    expect(actor.blinkClock() == 292 && draws == 1,"Hidden sidebar did not consume its first MT draw on tick 51");
+    actor.show(0);
+    for (unsigned i = 0; i < 7; ++i) { actor.update(emit,next); }
+    while (actor.blinkClock() > 30) { actor.update(emit,next); }
+    for (int tick = 30; tick >= -50; --tick) {
+        expect(actor.blinkClock() == tick && actor.blinking() == ((tick > 20 && tick < 30) || (tick > 0 && tick < 10)),
+            "Sidebar blink differs at 30/29/21/20/10/9/1/0 boundaries");
+        if (tick != -50) { actor.update(emit,next); }
+    }
+    expect(draws == 1,"Blink windows consumed extra random numbers");
+    actor.update(emit,next); expect(draws == 2 && actor.blinkClock() == 292,"Next blink cycle did not consume exactly one MT draw");
+}
 }
 int main() {
-    try { testFades(); testCombos(); testInchyIntro(); testSidebarInchy(); std::cout << "Music fades, combo queue and both Inchy presenters passed\n"; }
+    try { testFades(); testCombos(); testInchyIntro(); testSidebarInchy(); testSidebarBlink(); std::cout << "Music fades, combo queue and both Inchy presenters passed\n"; }
     catch (const std::exception& e) { std::cerr << e.what() << '\n'; return 1; }
 }

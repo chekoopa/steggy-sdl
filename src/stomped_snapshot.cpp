@@ -55,7 +55,7 @@ struct StompedSnapshotCodec {
         check(t.lastRow >= -1 && t.lastRow < 100 && std::abs(t.originY) <= 10000,"Grid geometry");
     }
     template<class A> static void visit(A& a, EggRandom& t) {
-        a(t.state_,t.first_,t.second_,t.fallback_);
+        a(t.state_,t.first_,t.second_,*t.fallback_);
         check(t.first_ < 55 && t.second_ < 55,"Selection RNG index");
     }
     template<class A> static void visit(A& a, Sexy::LegacyMTRand& t) {
@@ -210,6 +210,8 @@ struct StompedSnapshotCodec {
     }
     template<class A> static void visit(A& a, ComboAnnouncements& t) {
         a(t.pending_,t.phase_,t.phaseTicks_,t.rank_,t.mouthRank_,t.mouthTicks_,t.balloon_);
+        if (a.version >= 10) { a(t.blinkTicks_,t.blinkEnabled_); }
+        check(t.blinkTicks_ >= -50 && t.blinkTicks_ <= 349 && (t.blinkEnabled_ || t.blinkTicks_ == 0),"Announcer blink clock");
         check(t.phase_ <= 5 && t.phaseTicks_ <= 3 &&
             ((t.phase_ == 0 || t.phase_ == 5) ? t.phaseTicks_ == 0 : t.phaseTicks_ != 0),"Announcer body clock");
         check(t.rank_ <= 7 && t.mouthRank_ <= 7 && t.mouthTicks_ <= ComboAnnouncements::duration(t.mouthRank_) &&
@@ -220,7 +222,8 @@ struct StompedSnapshotCodec {
         if (a.version >= 5) { a(t.chargeFlash_); }
         else { check(!t.chargeFlash_,"Charge flash needs version 5"); }
         // Versions 1..7 predate the sidebar presenter and retain its fresh default.
-        if (a.version >= 8) { a(t.announcements_); }
+        if (a.version < 10) { check(!t.announcements_->blinkEnabled_,"App sidebar needs version 10"); }
+        if (a.version >= 8) { a(*t.announcements_); }
         check(t.progress_.count_ == t.levels_.rounds.size() && t.progress_.first_ == t.levels_.startingRound(t.scoring_.difficulty_) && t.angle_ >= 0 && t.angle_ < 360,"Board resources or angle"); t.validateRound(t.round());
     }
     template<class A> static void visit(A& a, StompedSnapshot& t) {
@@ -230,7 +233,7 @@ struct StompedSnapshotCodec {
         check(t.description.size() <= 19,"Save description length");
         if (t.thumbnail) { check(t.thumbnail->width == 60 && t.thumbnail->height == 60 && t.thumbnail->pixels.size() == 3600,"Save thumbnail"); }
         check(t.difficulty >= 1 && t.difficulty <= 3 && !t.resource.empty() && t.resource.size() <= 512,"Save metadata");
-        check(t.stateVersion >= 1 && t.stateVersion <= 9,"Unsupported version");
+        check(t.stateVersion >= 1 && t.stateVersion <= 10,"Unsupported version");
     }
     template<class A> static void visit(A& a, Image& t) { a(t.width,t.height,t.pixels); }
     template<class A> static void visit(A& a, StompedSet& t) { a(t.resource,t.name,t.difficultyEntries,t.difficultyMask,t.thumbnail,t.bodyOffset); }
@@ -259,7 +262,7 @@ template<> FallingEgg makeValue() { return FallingEgg({{0,0},1},StompedGrid{},49
 
 struct WriteArchive {
     std::vector<std::uint8_t> bytes;
-    unsigned version = 9;
+    unsigned version = 10;
     void word(std::uint64_t value, unsigned size = 8) { for (unsigned i = 0; i < size; ++i) { bytes.push_back(std::uint8_t(value>>(i*8))); } }
     template<class... T> void operator()(const T&... values) { (one(values),...); }
     void one(bool value) { word(value,1); }
@@ -279,7 +282,7 @@ struct WriteArchive {
 struct ReadArchive {
     const std::vector<std::uint8_t>& bytes;
     std::size_t offset = 0;
-    unsigned version = 9;
+    unsigned version = 10;
     std::uint64_t word(unsigned size = 8) {
         check(size <= bytes.size()-offset,"Truncated field"); std::uint64_t value = 0;
         for (unsigned i = 0; i < size; ++i) { value |= std::uint64_t(bytes[offset++])<<(i*8); } return value;
@@ -545,7 +548,7 @@ void StompedSnapshotCodec::importNative(StompedBoardPreview& b, const NativeStom
     for (const auto& object : s.scene) { importScene(b,object,false); }
     for (const auto& object : s.popups) { importScene(b,object,true); }
     b.tank_ = Tank{}; b.paused_ = b.transitionFailed_ = false; b.endScreen_ = results;
-    if (lost) { b.announcements_ = {}; }
+    if (lost) { *b.announcements_ = {}; }
     finish(b);
 }
 
@@ -567,7 +570,7 @@ ImportedStompedGame importNativeStomped(SDL_Renderer* renderer, Uint32 windowId,
 
 StompedSnapshot captureStomped(const StompedBoardPreview& board, const ImageLoader& resources, const std::string& resource, int difficulty, unsigned stateVersion)
 {
-    check(stateVersion >= 1 && stateVersion <= 9,"Unsupported version");
+    check(stateVersion >= 1 && stateVersion <= 10,"Unsupported version");
     check(!board.pressure().lost(),"Finished game");
     check(StompedSnapshotCodec::difficulty(board) == difficulty,"Difficulty metadata");
     WriteArchive actualLevels, expectedLevels;
@@ -579,7 +582,7 @@ StompedSnapshot captureStomped(const StompedBoardPreview& board, const ImageLoad
 std::unique_ptr<StompedBoardPreview> restoreStomped(SDL_Renderer* renderer, Uint32 windowId, const ImageLoader& resources, const StompedSnapshot& snapshot)
 {
     check(snapshot.difficulty >= 1 && snapshot.difficulty <= 3,"Difficulty");
-    check(snapshot.stateVersion >= 1 && snapshot.stateVersion <= 9,"Unsupported version");
+    check(snapshot.stateVersion >= 1 && snapshot.stateVersion <= 10,"Unsupported version");
     check(stamp(resources.readBinary(snapshot.resource,32*1024*1024)) == snapshot.resourceStamp,"The EGG data changed");
     auto board = std::make_unique<StompedBoardPreview>(renderer,windowId,resources,StompedLevels::load(resources,snapshot.resource),snapshot.difficulty,0);
     ReadArchive reader{snapshot.state,0,snapshot.stateVersion}; reader.one(*board); check(reader.offset == snapshot.state.size(),"Trailing simulation data");
@@ -610,7 +613,7 @@ StompedSnapshot readStomped(const std::filesystem::path& path)
     ReadArchive checksum{bytes,std::size_t(size)-8}; const auto stored = checksum.word(); bytes.resize(bytes.size()-8);
     check(stamp(bytes) == stored,"Integrity stamp");
     check(std::string(bytes.begin(),bytes.begin()+8) == "DYNSTP01","File type");
-    ReadArchive reader{bytes,8}; const auto version = reader.word(); check(version >= 1 && version <= 9,"Unsupported version");
+    ReadArchive reader{bytes,8}; const auto version = reader.word(); check(version >= 1 && version <= 10,"Unsupported version");
     StompedSnapshot snapshot; snapshot.stateVersion = unsigned(version); reader.version = unsigned(version); reader.one(snapshot);
     check(reader.offset == bytes.size(),"Trailing save data"); return snapshot;
 }

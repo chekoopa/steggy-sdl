@@ -92,6 +92,7 @@ void MenuPreview::loadNext()
     case 3:
         welcome_ = image("images/welcomescreen");
         inchy_ = std::make_unique<InchyIntroView>(renderer_,resources_);
+        smallInchy_ = std::make_unique<InchySidebarView>(renderer_,resources_);
         break;
     case 4: wizard_ = image("images/wizardgraphics"); break;
     case 5: white_ = font("data/whitefontsmall.txt"); break;

@@ -4,6 +4,7 @@ struct StompedSnapshotCodec;
 
 #include "stomped_levels.h"
 #include "LegacyMTRand.h"
+#include <memory>
 
 class EggRandomSource {
 public:
@@ -16,14 +17,19 @@ public:
 class EggRandom : public EggRandomSource {
     friend struct StompedSnapshotCodec;
 public:
-    EggRandom(std::uint32_t selectionSeed, std::uint32_t fallbackSeed);
+    EggRandom(std::uint32_t selectionSeed, std::uint32_t fallbackSeed,
+        std::shared_ptr<Sexy::LegacyMTRand> visual = {});
+    EggRandom(const EggRandom& other);
+    EggRandom& operator=(const EggRandom& other);
+    std::shared_ptr<Sexy::LegacyMTRand> visualRandom() const { return fallback_; }
+    void bindVisualRandom(std::shared_ptr<Sexy::LegacyMTRand> visual) { fallback_ = std::move(visual); }
     unsigned range(unsigned bound) override;
-    std::uint32_t fallback() override { return fallback_.Next(); }
-    std::uint32_t nextVisual() { return fallback_.Next(); } // Same app MT stream as the post-bomb fallback.
+    std::uint32_t fallback() override { return fallback_->Next(); }
+    std::uint32_t nextVisual() { return fallback_->Next(); } // Same app MT stream as the post-bomb fallback.
 private:
     std::array<std::uint32_t,55> state_{};
     unsigned first_ = 0, second_ = 31;
-    Sexy::LegacyMTRand fallback_;
+    std::shared_ptr<Sexy::LegacyMTRand> fallback_;
 };
 
 struct QueuedEgg { unsigned type, bonus; };
