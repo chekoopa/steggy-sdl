@@ -561,11 +561,7 @@ NativeStompedSave StompedSnapshotCodec::exportNative(const StompedBoardPreview& 
     check(!b.chargeFlash_,"SAV export does not yet support charge flash");
     check(!b.feeder_.blocked_,"SAV export does not support a blocked egg selection");
     check(b.flights_.size() <= 1024 && b.chargeSwap_.pending_ == bool(b.pendingSwap_),"Native projectile or replacement state");
-    check(b.bonuses_.effects_.empty() && b.bonuses_.collections_.empty() && b.bonuses_.mask_ == 0,
-        "SAV export does not yet support active bonuses");
-    check(b.falling_.empty() && b.fallingDynamites_.empty() && b.explosions_.empty() && b.shells_.empty() && b.popups_.empty() &&
-        b.debris_.whites.empty() && b.debris_.yolks.empty() && b.debris_.stars.empty() && b.debris_.hatchlings.empty(),
-        "SAV export does not yet support transient scene objects");
+    check(b.bonuses_.effects_.size() <= 1024,"Native active bonus count");
     const auto signedCounter = [](std::uint64_t value) {
         check(value <= std::uint64_t(std::numeric_limits<std::int32_t>::max()),"Counter exceeds the original signed 32-bit range");
         return std::uint32_t(value);
@@ -583,6 +579,7 @@ NativeStompedSave StompedSnapshotCodec::exportNative(const StompedBoardPreview& 
     g.words[104] = b.arrival_.width_; g.words[108] = b.arrival_.width_/2; g.words[112] = 250; g.words[116] = 352;
     g.words[176] = g.words[177] = 1; g.words[260] = std::uint32_t(int(b.grid_.originY)); g.words[256] = 1;
     g.words[264] = b.queue_.pendingBonus_; g.words[292] = b.bonuses_.nextOffset_; g.words[296] = b.bonuses_.angle_;
+    g.words[300] = b.bonuses_.mask_;
     g.words[308] = 350; g.words[332] = std::uint32_t(b.scoring_.comboIndex_); g.words[344] = std::uint32_t(b.arrival_.offset_);
     g.words[348] = std::uint32_t(b.queue_.excluded_); g.words[352] = std::uint32_t(b.queue_.previous_); g.words[456] = std::uint32_t(-480);
     g.words[460] = signedCounter(b.gameTime_); g.words[464] = b.scoring_.bestCombo_; g.words[468] = signedCounter(b.babiesHatched_);
@@ -644,6 +641,71 @@ NativeStompedSave StompedSnapshotCodec::exportNative(const StompedBoardPreview& 
         real(f,12,flight.spark); real(f,24,flight.egg.x_); real(f,28,flight.egg.y_);
         real(f,36,flight.egg.vx_); real(f,40,flight.egg.vy_);
         s.flights.push_back(std::move(f));
+    }
+    for (const auto& effect : b.bonuses_.effects_) {
+        NativeSaveFields f;
+        f.words = {{8,effect.offset},{12,b.bonuses_.angle_},{16,effect.type},{20,std::uint32_t(effect.remaining)},
+            {24,effect.type >= 8 ? 20u : 500u},{32,effect.visible},{36,std::uint32_t(effect.blinkTicks)},{40,1u<<(effect.type-1)}};
+        real(f,28,float(effect.radius)); s.effects.push_back(std::move(f));
+    }
+    // The native scene is one ordered list. Port models keep separate typed
+    // vectors; restore their shared insertion order before writing the SAV.
+    std::vector<std::pair<std::uint64_t,NativeSavedObject>> scene;
+    const auto object = [&](unsigned kind, float x, float y) {
+        NativeSavedObject o; o.kind = kind; real(o.fields,4,x); real(o.fields,8,y); return o;
+    };
+    for (const auto& egg : b.falling_) {
+        check(bool(egg.sceneOrder),"SAV export requires ordered falling eggs (DSV 3 or newer)");
+        auto o = object(1,egg.x_,egg.y_); auto& f = o.fields;
+        f.words[20] = egg.cell_&255u; f.words[24] = (egg.cell_>>9)&15u;
+        check(f.words[20] >= 1 && f.words[20] <= 19,"Native falling egg sprite");
+        real(f,28,egg.velocity_); real(f,32,egg.acceleration_); scene.emplace_back(*egg.sceneOrder,std::move(o));
+    }
+    const auto dropping = [&](const auto& particles, bool yolk) {
+        for (const auto& p : particles) {
+            auto o = object(2,p.x,p.y); auto& f = o.fields; f.words[20] = yolk; f.words[24] = p.frame;
+            real(f,28,p.vy); real(f,32,p.gravity); scene.emplace_back(p.drawOrder,std::move(o));
+        }
+    };
+    dropping(b.fallingDynamites_,false); dropping(b.debris_.yolks,true);
+    for (const auto& p : b.debris_.whites) {
+        auto o = object(3,p.x,p.y); real(o.fields,20,p.vx); real(o.fields,24,p.vy); scene.emplace_back(p.drawOrder,std::move(o));
+    }
+    for (const auto& p : b.explosions_) {
+        auto o = object(4,p.x,p.y); real(o.fields,20,p.phase); real(o.fields,24,p.speed); o.fields.words[28] = p.large;
+        scene.emplace_back(p.drawOrder,std::move(o));
+    }
+    for (const auto& p : b.shells_) {
+        auto o = object(5,p.x,p.y); auto& f = o.fields; f.words[20] = p.type; f.words[24] = p.quadrant;
+        real(f,28,p.vx); real(f,32,p.vy); real(f,36,p.gravity); scene.emplace_back(p.drawOrder,std::move(o));
+    }
+    for (const auto& p : b.popups_) {
+        auto o = object(6,p.x,p.y); auto& f = o.fields; f.strings[16] = p.text; f.words[20] = std::uint32_t(p.text.size());
+        f.words[24] = p.yellow; f.words[28] = std::uint32_t(p.blink); f.words[32] = std::uint32_t(p.remaining); real(f,36,p.speed);
+        if (p.sceneOrder) { scene.emplace_back(*p.sceneOrder,std::move(o)); }
+        else { s.popups.push_back(std::move(o)); }
+    }
+    for (const auto& p : b.debris_.hatchlings) {
+        auto o = object(7,p.x,p.y); auto& f = o.fields; f.words[20] = p.frame; f.words[24] = p.hold;
+        real(f,28,p.vy); real(f,32,p.gravity); scene.emplace_back(p.drawOrder,std::move(o));
+    }
+    for (const auto& p : b.bonuses_.collections_) {
+        auto o = object(8,p.x,p.y); auto& f = o.fields;
+        // Destination is not retained by the port and is unused after loading;
+        // write the standard collection target. Saved velocity drives updates.
+        real(f,16,float(250+b.boardWidth()/2)); real(f,20,190.f); real(f,24,p.vx); real(f,28,p.vy);
+        f.words[32] = p.type; f.words[40] = p.ticks; scene.emplace_back(p.drawOrder,std::move(o));
+    }
+    for (const auto& p : b.debris_.stars) {
+        auto o = object(9,p.x,p.y); auto& f = o.fields; f.words[20] = p.frame; real(f,24,p.vx); real(f,28,p.vy);
+        scene.emplace_back(p.drawOrder,std::move(o));
+    }
+    check(scene.size()+s.popups.size() <= 20000,"Native scene object count");
+    std::sort(scene.begin(),scene.end(),[](const auto& a, const auto& c) { return a.first < c.first; });
+    std::uint64_t previousOrder = 0;
+    for (auto& entry : scene) {
+        check(entry.first > previousOrder,"SAV export requires unique scene order (DSV 3 or newer)");
+        previousOrder = entry.first; s.scene.push_back(std::move(entry.second));
     }
     s.caption.words = {{12,0},{16,0},{28,0},{20,0},{24,1}};
     return s;

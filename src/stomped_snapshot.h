@@ -29,7 +29,7 @@ std::unique_ptr<StompedBoardPreview> restoreStomped(SDL_Renderer* renderer, Uint
     const ImageLoader& resources, const StompedSnapshot& snapshot);
 void saveStomped(const std::filesystem::path& path, const StompedSnapshot& snapshot);
 StompedSnapshot readStomped(const std::filesystem::path& path);
-// Ordinary Stomped with stationary grid, including flights and charge replacement.
+// Ordinary Stomped with stationary grid: flights, charge replacement, bonuses and ordered scene.
 // SAV reseeds RNG and
 // reconstructs unsaved decorative state, as the original loader does.
 NativeStompedSave captureNativeStomped(const StompedBoardPreview& board, const ImageLoader& resources,

@@ -1235,6 +1235,110 @@ void testNativeImpulseAndAlert(SDL_Renderer* renderer, const ImageLoader& resour
     std::cout << "Native impulse/damping, suspended entry/clear, special alert and F5 passed\n";
 }
 
+void testNativeSceneExport(SDL_Renderer* renderer, const ImageLoader& resources, NativeStompedSave base,
+    const std::string& resource, int difficulty, const std::filesystem::path& parent)
+{
+    using namespace native_fixture;
+    base.grid.serializedTail[23] = 0; base.marks.clear();
+    for (auto& cell : base.grid.cells) { cell &= ~0x100u; }
+    const auto project = [&](const StompedBoardPreview& board) {
+        return captureNativeStomped(board,resources,resource,difficulty,"Scene export",base.thumbnail,12345);
+    };
+    const auto verify = [&](NativeStompedSave fixture, const std::string& artifact, unsigned ticks) {
+        auto source = importNativeStomped(renderer,7,resources,NativeStompedSave::parse(encode(fixture)));
+        const auto before = captureStomped(*source.board,resources,resource,difficulty);
+        const auto exported = project(*source.board);
+        expect(captureStomped(*source.board,resources,resource,difficulty).state == before.state,
+            "Native scene export changed live particles, bonuses or RNG");
+        // These two fields are unused caches not retained by the port.
+        for (auto& f : fixture.effects) { f.words[12] = fixture.game.words.at(296); }
+        for (auto& o : fixture.scene) { if (o.kind == 8) { number(o.fields,16,float(250+source.board->boardWidth()/2)); number(o.fields,20,190.f); } }
+        fixture.description = "Scene export";
+        expect(exported.encode() == encode(fixture),"Native bonus/scene projection differs from the independent fixture fields or order");
+        auto restored = importNativeStomped(renderer,7,resources,NativeStompedSave::parse(exported.encode()));
+        expect(project(*restored.board).encode() == exported.encode(),"Native scene changed on repeated export");
+        if (!artifact.empty()) { saveStomped(parent/(artifact+".dsv"),before); }
+        std::vector<std::uint32_t> first(640*480), second(first.size());
+        std::ofstream trace, fields;
+        if (!artifact.empty()) {
+            trace.open(parent/(artifact+".csv")); trace.precision(9);
+            trace << "tick,gameTime,score,mask,effects,collections,falling,dynamite,explosions,shells,whites,yolks,stars,hatchlings,popups\n";
+            if (artifact == "native-scene-mixed") {
+                fields.open(parent/(artifact+"-fields.csv")); fields.precision(9);
+                fields << "gameTime,list,index,kind,offset,format,value\n";
+            }
+        }
+        for (unsigned tick = 0; tick <= ticks; ++tick) {
+            if (trace.is_open()) {
+                const auto& b = *restored.board; const auto& d = b.debris();
+                trace << tick << ',' << b.gameTime() << ',' << b.score() << ',' << b.bonuses().mask() << ',' << b.bonuses().effects().size()
+                    << ',' << b.bonuses().collections().size() << ',' << b.fallingEggs() << ',' << b.fallingDynamites() << ',' << b.explosions()
+                    << ',' << b.shellFragments() << ',' << d.whites.size() << ',' << d.yolks.size() << ',' << d.stars.size()
+                    << ',' << d.hatchlings.size() << ',' << b.scorePopups().size() << '\n';
+            }
+            if (fields.is_open()) {
+                const auto s = project(*restored.board);
+                const auto dump = [&](const auto& objects, const char* list) {
+                    for (std::size_t i = 0; i < objects.size(); ++i) {
+                        const auto& o = objects[i];
+                        for (const auto& word : o.fields.words) {
+                            const auto offset = word.first;
+                            const bool floating = offset == 4 || offset == 8 ||
+                                (o.kind == 1 || o.kind == 2 || o.kind == 7 ? offset == 28 || offset == 32 :
+                                o.kind == 3 || o.kind == 4 ? offset == 20 || offset == 24 :
+                                o.kind == 5 ? offset >= 28 : o.kind == 6 ? offset == 36 :
+                                o.kind == 8 ? offset >= 16 && offset <= 28 : o.kind == 9 && offset >= 24);
+                            fields << s.game.integer(460) << ',' << list << ',' << i << ',' << o.kind << ',' << offset << ',' << (floating ? "float" : "word") << ',';
+                            if (floating) { fields << o.fields.number(offset); } else { fields << o.fields.integer(offset); }
+                            fields << '\n';
+                        }
+                    }
+                };
+                dump(s.scene,"scene"); dump(s.popups,"popups");
+            }
+            if (tick%10 == 0) {
+                clearFrame(renderer); source.board->draw();
+                expect(SDL_RenderReadPixels(renderer,nullptr,SDL_PIXELFORMAT_ARGB8888,first.data(),640*4) == 0,SDL_GetError());
+                clearFrame(renderer); restored.board->draw();
+                expect(SDL_RenderReadPixels(renderer,nullptr,SDL_PIXELFORMAT_ARGB8888,second.data(),640*4) == 0,SDL_GetError());
+                expect(first == second,"Native scene export changed particle layering or bonus drawing");
+                if (!artifact.empty() && tick == 0) {
+                    SDL_Surface* image = SDL_CreateRGBSurfaceWithFormatFrom(first.data(),640,480,32,640*4,SDL_PIXELFORMAT_ARGB8888);
+                    expect(image != nullptr,SDL_GetError()); const int saved = SDL_SaveBMP(image,(parent/(artifact+".bmp")).u8string().c_str());
+                    SDL_FreeSurface(image); expect(saved == 0,SDL_GetError());
+                }
+            }
+            expect(captureStomped(*source.board,resources,resource,difficulty).state == captureStomped(*restored.board,resources,resource,difficulty).state,
+                "Native export/reload changed bonus awards, particle physics or removal timing");
+            if (tick < ticks) { source.board->update(); restored.board->update(); }
+        }
+        expect((!trace.is_open() || bool(trace)) && (!fields.is_open() || bool(fields)),"Could not write native scene runtime trace");
+    };
+    for (unsigned type = 1; type <= 10; ++type) {
+        auto s = base; s.effects = {effect(type,type <= 4 ? 499 : type <= 7 ? 2 : 1)};
+        s.game.words[300] = type <= 7 ? 1u<<(type-1) : 0;
+        verify(s,"",30);
+    }
+    for (const bool multiplierFirst : {true,false}) {
+        auto s = base; s.effects = multiplierFirst ? std::vector<NativeSaveFields>{effect(2),effect(8)} : std::vector<NativeSaveFields>{effect(8),effect(2)};
+        s.game.words[300] = 2;
+        verify(s,multiplierFirst ? "native-scene-award-first" : "native-scene-award-last",35);
+    }
+    for (const unsigned remaining : {0u,1u}) {
+        auto s = base; s.effects = {effect(1,remaining)}; s.game.words[300] = 1; verify(s,"",3);
+    }
+    auto mixed = base; mixed.effects = {effect(1,700),effect(2,700)}; mixed.game.words[300] = 3;
+    // Deliberately interleave types, with both variants of kind 2 and text lists.
+    for (const unsigned kind : {9u,1u,6u,2u,5u,8u,7u,3u,4u}) { mixed.scene.push_back(scene(kind)); }
+    mixed.scene[5].fields.words[32] = 1; mixed.scene[5].fields.words[40] = 20;
+    auto dynamite = scene(2,300,250); dynamite.fields.words[20] = 0; dynamite.fields.words[24] = 2; mixed.scene.push_back(dynamite);
+    mixed.popups = {scene(6,250,300)};
+    verify(mixed,"native-scene-mixed",100);
+    auto collection = base; collection.scene = {scene(8)}; collection.scene[0].fields.words[40] = 1;
+    verify(collection,"",4);
+    std::cout << "Native SAV bonus 1-10, award order/expiry, all scene kinds, layered text, pixels and continuation passed\n";
+}
+
 void testNativeMotionExport(SDL_Renderer* renderer, const ImageLoader& resources, NativeStompedSave base,
     const std::string& resource, int difficulty, const std::filesystem::path& parent)
 {
@@ -1384,7 +1488,10 @@ void testNativeExport(SDL_Renderer* renderer, const ImageLoader& resources, cons
         freshReloaded.board->roundNumber() == 1 && freshReloaded.board->score() == 0,"Fresh port game did not survive original SAV projection");
     saveStomped(parent/("native-export-fresh-"+std::to_string(imported.difficulty)+".dsv"),
         captureStomped(fresh,resources,imported.resource,imported.difficulty));
-    if (imported.difficulty == 1) { testNativeMotionExport(renderer,resources,freshSave,imported.resource,imported.difficulty,parent); }
+    if (imported.difficulty == 1) {
+        testNativeMotionExport(renderer,resources,freshSave,imported.resource,imported.difficulty,parent);
+        testNativeSceneExport(renderer,resources,freshSave,imported.resource,imported.difficulty,parent);
+    }
     std::cout << "Native SAV wire encoding, stable projection, reseeding, live-state preservation and create-only export passed\n";
 }
 
@@ -2640,7 +2747,29 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
         output.write(reinterpret_cast<const char*>(bytes.data()),std::streamsize(bytes.size()));
         expect(bool(output),"Could not write the native results fixture");
     }
+    {
+        auto cleanup = NativeStompedSave::parse(resources.readBinary("slot4.sav",32*1024*1024));
+        cleanup.scene = {native_fixture::scene(7)}; cleanup.scene[0].fields.words[24] = 50;
+        writeNewNativeStomped(newGameLossDirectory.path/"live-hatchling.sav",cleanup);
+    }
     const ImageLoader newGameLossResources(newGameLossDirectory.path);
+    {
+        // Original 2.71 faults at 0x4035A4 when New Game destroys a live
+        // hatchling after app+6636 was cleared. Port cleanup has no such callback.
+        TitlePreview cleanup(renderer.get(),7,newGameLossResources,"properties/default.xml");
+        cleanup.loadNativeSave("live-hatchling.sav");
+        expect(cleanup.board() && cleanup.board()->debris().hatchlings.size() == 1,"Cleanup fixture lost its live hatchling");
+        const auto click = [&](int x, int y) {
+            cleanup.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,x,y),true);
+            cleanup.handleEvent(pointer(SDL_MOUSEBUTTONUP,x,y),true); cleanup.update();
+        };
+        click(70,170); expect(cleanup.newGameConfirmation() != nullptr,"Live hatchling blocked New Game confirmation");
+        const auto yes = cleanup.newGameConfirmation()->yesBounds(); click(yes.x+20,yes.y+16);
+        expect(!cleanup.showingBoard() && cleanup.showingMenu(),"New Game did not safely retire the live hatchling board");
+        for (unsigned tick = 0; tick < 3; ++tick) { cleanup.update(); }
+        clearFrame(renderer.get()); cleanup.draw();
+        std::cout << "Live native hatchling New Game cleanup regression passed\n";
+    }
     {
         RecordedAudio speech;
         TitlePreview over(renderer.get(),7,newGameLossResources,"properties/default.xml"); over.setAudio(&speech);
