@@ -616,7 +616,7 @@ std::size_t StompedBoardPreview::visibleEggs() const
 void StompedBoardPreview::draw()
 {
     const auto offset = fieldShakeOffset(pressure_.phase() == StompedPressure::Phase::GameOver,
-        grinding(),pressure_.remaining(),pressure_.dangerTicks() != 0,[&] { return random_.nextVisual(); });
+        grinding(),pressure_.remaining(),[&] { return random_.nextVisual(); });
     drawOffset_ = {offset.first,offset.second};
     SdlUiGraphics screen(renderer_);
     sidebar_.draw(screen, 0, 0);

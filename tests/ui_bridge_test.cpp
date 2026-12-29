@@ -506,6 +506,22 @@ void testFieldShake(SDL_Renderer* renderer, const ImageLoader& resources, const 
     };
     auto game = import(s); auto& b = *game.board;
     auto steady = s; steady.game.words[920] = 2;
+    if (game.difficulty == 1) {
+        for (unsigned kind = 0; kind < 4; ++kind) {
+            auto fixture = kind == 2 ? s : steady;
+            if (kind < 2) {
+                fixture.grid.lastRow = 10; fixture.grid.originY = float(38+kind); fixture.grid.cells[410] = 2;
+                std::fill(fixture.grid.serializedTail.begin()+12,fixture.grid.serializedTail.begin()+22,0);
+                fixture.game.words[896] = 0; number(fixture.game,888,0);
+            } else if (kind == 3) { fixture.effects = {effect(5)}; fixture.game.words[300] = 16; }
+            auto prepared = import(fixture);
+            const auto bytes = captureNativeStomped(*prepared.board,resources,prepared.resource,prepared.difficulty,
+                "Field draw test",source.thumbnail,12345).encode();
+            const std::string label = std::array<const char*,4>{"bottom352","bottom353","last-shot","grind"}[kind];
+            std::ofstream out(parent/("native-field-"+label+".sav"),std::ios::binary);
+            out.write(reinterpret_cast<const char*>(bytes.data()),std::streamsize(bytes.size())); expect(bool(out),"Could not write field draw fixture");
+        }
+    }
     auto reference = import(steady);
     std::vector<std::uint32_t> fixed(640*480), pixels(640*480), resumedPixels(640*480);
     const auto render = [&](StompedBoardPreview& board, std::vector<std::uint32_t>& image) {
@@ -582,36 +598,40 @@ void testFieldShake(SDL_Renderer* renderer, const ImageLoader& resources, const 
         board.update();
         expect(board.pressure().cachedBottom() == bottom && board.pressure().remaining() == 2 &&
             board.pressure().dangerTicks() == unsigned(bottom > 352),"Lower-line boundary did not sample 352/353 independently of Mama Meter");
-        bool moved = false;
         for (unsigned frame = 0; frame < 16; ++frame) {
             auto predicted = *board.visualRandom();
-            const int dx = bottom > 352 ? int(predicted.Next()&1u)-1 : 0;
-            const int dy = bottom > 352 ? int(predicted.Next()&1u)-1 : 0;
             render(board,pixels); const auto offset = board.fieldDrawOffset();
-            expect(offset.x == dx && offset.y == dy,"Lower-line shake did not use sampled danger");
+            expect(offset.x == 0 && offset.y == 0,"Grid danger alone translated the field unlike the original");
             auto observed = *board.visualRandom();
-            expect(predicted.Next() == observed.Next(),"Lower-line shake changed the two-draw MT budget");
-            moved |= dx != 0 || dy != 0;
+            expect(predicted.Next() == observed.Next(),"Grid danger alone consumed field-shake MT");
         }
-        expect(moved == (bottom > 352),"Lower-line shake started before crossing or never moved");
         saveStomped(directory.path/"danger-shake.dsv",captureStomped(board,resources,atLine.resource,atLine.difficulty));
         auto reloaded = restoreStomped(renderer,7,resources,readStomped(directory.path/"danger-shake.dsv"));
         render(board,pixels); render(*reloaded,resumedPixels);
         expect(pixels == resumedPixels && captureStomped(board,resources,atLine.resource,atLine.difficulty).state ==
-            captureStomped(*reloaded,resources,atLine.resource,atLine.difficulty).state,"Lower-line shake diverged after reload");
+            captureStomped(*reloaded,resources,atLine.resource,atLine.difficulty).state,"Lower-line draw diverged after reload");
+        auto lastShot = boundary; lastShot.game.words[920] = 1;
+        auto atLastShot = import(lastShot); atLastShot.board->update();
+        auto predictedShot = *atLastShot.board->visualRandom();
+        const int shotX = int(predictedShot.Next()&1u)-1, shotY = int(predictedShot.Next()&1u)-1;
+        render(*atLastShot.board,pixels);
+        expect(atLastShot.board->fieldDrawOffset().x == shotX && atLastShot.board->fieldDrawOffset().y == shotY,
+            "Lower-line danger suppressed the independent last-shot shake");
+        auto actualShot = *atLastShot.board->visualRandom();
+        expect(predictedShot.Next() == actualShot.Next(),"Danger plus last shot changed the two-draw MT budget");
         if (bottom == 352) {
             // The first update moves down one pixel after sampling 352. The
-            // following update sees 353 and must activate the warning shake.
+            // following update sees 353 and activates danger, without adding
+            // a new translation or draw-time MT consumer.
             board.update(); reloaded->update();
             expect(board.pressure().cachedBottom() == 353 && board.pressure().dangerTicks() == 1,
                 "Crossing the line did not activate danger on the next grid sample");
             auto predicted = *board.visualRandom();
-            const int dx = int(predicted.Next()&1u)-1, dy = int(predicted.Next()&1u)-1;
             render(board,pixels); render(*reloaded,resumedPixels);
-            expect(board.fieldDrawOffset().x == dx && board.fieldDrawOffset().y == dy && pixels == resumedPixels,
-                "Crossing the lower line did not start reproducible shake after reload");
+            expect(board.fieldDrawOffset().x == 0 && board.fieldDrawOffset().y == 0 && pixels == resumedPixels,
+                "Crossing the lower line changed field translation or reload pixels");
             auto observed = *board.visualRandom();
-            expect(predicted.Next() == observed.Next(),"Crossing the lower line changed shake MT consumption");
+            expect(predicted.Next() == observed.Next(),"Crossing the lower line added shake MT consumption");
         }
     }
     std::cout << "Native field shake translation, sidebar, MT budget, bonus Grind, lower-line boundary and reload passed\n";
@@ -4471,12 +4491,13 @@ int main(int argc, char** argv)
     int result = 1;
     try {
         const bool phaseOnly = argc == 5 && std::string(argv[4]) == "--phase-export-only";
+        const bool fieldOnly = argc == 5 && std::string(argv[4]) == "--field-draw-only";
         const bool skipPhaseTraces = argc == 5 && std::string(argv[4]) == "--skip-phase-traces";
-        expect(argc == 3 || argc == 4 || phaseOnly || skipPhaseTraces, "Expected fixture source, temporary directory and optional original data");
+        expect(argc == 3 || argc == 4 || phaseOnly || fieldOnly || skipPhaseTraces, "Expected fixture source, temporary directory and optional original data");
         if (phaseOnly || skipPhaseTraces) { writePhaseTraces = false; }
-        if (phaseOnly) {
-            // Same phase scenarios/continuation checks, without the broad app
-            // scenarios and expensive regeneration of runtime reference CSVs.
+        if (phaseOnly || fieldOnly) {
+            // Focused draw or phase checks, without the broad app scenarios
+            // and expensive regeneration of phase reference CSVs.
             writePhaseTraces = false;
             std::unique_ptr<SDL_Surface,decltype(&SDL_FreeSurface)> surface(SDL_CreateRGBSurfaceWithFormat(0,640,480,32,SDL_PIXELFORMAT_ARGB8888),SDL_FreeSurface);
             expect(bool(surface),SDL_GetError());
@@ -4485,6 +4506,7 @@ int main(int argc, char** argv)
             const ImageLoader resources(std::filesystem::u8path(argv[3]));
             for (const auto* name : {"slot2.sav","slot4.sav"}) {
                 const auto save = NativeStompedSave::parse(resources.readBinary(name,32*1024*1024));
+                if (fieldOnly) { testFieldShake(renderer.get(),resources,save,std::filesystem::u8path(argv[2])); continue; }
                 testNativeTransitions(renderer.get(),resources,save,std::filesystem::u8path(argv[2]));
                 testNativeImpulseAndAlert(renderer.get(),resources,save,std::filesystem::u8path(argv[2]));
                 testNativeChargeFlashAndLoss(renderer.get(),resources,save,std::filesystem::u8path(argv[2]));
@@ -4494,10 +4516,10 @@ int main(int argc, char** argv)
             testInput();
             testDrawing(std::filesystem::u8path(argv[1]), std::filesystem::u8path(argv[2]));
         }
-        if (argc >= 4 && !phaseOnly) {
+        if (argc >= 4 && !phaseOnly && !fieldOnly) {
             originalTitleCapture(std::filesystem::u8path(argv[3]), std::filesystem::u8path(argv[2]));
         }
-        std::cout << (phaseOnly ? "Native phase export, time/input gates, pixels and continuation checks passed\n" :
+        std::cout << (fieldOnly ? "Field draw, translation, pixels, RNG and reload checks passed\n" : phaseOnly ? "Native phase export, time/input gates, pixels and continuation checks passed\n" :
             "UI input, hyperlink layout and SDL drawing checks passed\n");
         result = 0;
     } catch (const std::exception& error) { std::cerr << error.what() << '\n'; }
