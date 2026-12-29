@@ -173,11 +173,15 @@ void GridHatchMarks::spawn(StompedGrid& grid, int width, const NextRandom& next)
 }
 void GridHatchMarks::update(StompedGrid& grid, int width, float parameter, const NextRandom& next)
 {
+    updateWithPeriod(grid,width,grid.serializedTail[23] == 1 ? period(parameter) : 1,next);
+}
+void GridHatchMarks::updateWithPeriod(StompedGrid& grid, int width, unsigned periodTicks, const NextRandom& next)
+{
     if (width < 57 || width > 490 || !std::isfinite(grid.originY) || std::abs(grid.originY) > 10000 ||
-        !std::isfinite(grid.lastRow) || grid.lastRow < -1 || grid.lastRow >= StompedGrid::rows) {
+        !std::isfinite(grid.lastRow) || grid.lastRow < -1 || grid.lastRow >= StompedGrid::rows || !periodTicks) {
         throw std::invalid_argument("Unsupported hatch grid geometry");
     }
-    if (grid.serializedTail[23] == 1 && next()%period(parameter) == 0) { spawn(grid,width,next); }
+    if (grid.serializedTail[23] == 1 && next()%periodTicks == 0) { spawn(grid,width,next); }
     objects_.erase(std::remove_if(objects_.begin(),objects_.end(),[&](GridHatchMark& mark) {
         auto& word = grid.cells[index(mark.cell)];
         if (--mark.remaining > 0 && (word&255)) { return false; }

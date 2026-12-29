@@ -56,6 +56,7 @@ public:
     static unsigned period(float parameter);
     void loaded(const StompedGrid& grid); // Body reload retains existing marker objects.
     void update(StompedGrid& grid, int width, float parameter, const NextRandom& next);
+    void updateWithPeriod(StompedGrid& grid, int width, unsigned periodTicks, const NextRandom& next);
     const std::vector<GridHatchMark>& objects() const { return objects_; }
     void insertTwoRows(); // 0x418020 shifts each existing marker's row by two.
 private:

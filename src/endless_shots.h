@@ -21,6 +21,7 @@ struct EndlessFlyingEgg {
     EggFlight egg;
     bool foreground = true;
     std::uint64_t id;
+    float spark = 0;
 };
 struct EndlessImpact {
     std::uint64_t id;
@@ -52,8 +53,11 @@ public:
     std::vector<EndlessImpact> updateFlights(StompedGrid& grid, int width, const Attached& attached = {});
     const std::optional<EggFlight>& loaded() const { return loaded_; }
     float loadedSpark() const { return loadedSpark_; }
+    float& loadedSparkForDraw() { return loadedSpark_; }
     const EggFeeder& feeder() const { return feeder_; }
+    EggFeeder& feederForDraw() { return feeder_; }
     const std::vector<EndlessFlyingEgg>& flights() const { return flights_; }
+    std::vector<EndlessFlyingEgg>& flightsForDraw() { return flights_; }
     const SlingshotMotion& launcher() const { return launcher_; }
     SlingshotMotion& launcher() { return launcher_; }
     std::optional<std::uint64_t> bandFlight() const { return bandFlight_; }
