@@ -117,11 +117,9 @@ void StompedBoardPreview::handleEvent(const SDL_Event& event, bool focused)
     if (!focused || newGameRequested_ || paused() || pressure_.lost()) { return; }
     if (event.type == SDL_MOUSEMOTION && event.motion.windowID == windowId_ &&
         event.motion.x >= 150 && event.motion.x < 640 && event.motion.y >= 0 && event.motion.y < 480) {
-        angle_ = EggFlight::aimAngle(250 + horizontalOffset(),event.motion.x-150,event.motion.y);
-        launcher_.aim(angle_);
         mouseX_ = event.motion.x-150;
         mouseY_ = event.motion.y;
-        positionLoaded();
+        aimAtPointer();
     }
     if (progress_.clearing() || chargeSwap_.active() || chargeFlash_ || arrival_.inputBlocked()) { return; }
     if (event.type == SDL_MOUSEBUTTONDOWN && event.button.windowID == windowId_ &&
@@ -283,6 +281,12 @@ void StompedBoardPreview::positionLoaded()
         loaded_->placeLoaded(loaded_->x(),loaded_->y()+float(chargeSwap_.offset()));
     }
 }
+void StompedBoardPreview::aimAtPointer()
+{
+    angle_ = EggFlight::aimAngle(250+horizontalOffset(),mouseX_,mouseY_);
+    launcher_.aim(angle_);
+    positionLoaded();
+}
 
 void StompedBoardPreview::updateChargeFlash()
 {
@@ -382,6 +386,7 @@ void StompedBoardPreview::update()
         // 0x411740 calls the scene/projectile update before geometry/reload
         // and descent. Title hold does not suspend an already accepted shot.
         updateFlights();
+        const int previousOffset = horizontalOffset();
         if (arrival_.update(grid_,round().grid)) {
             auto prepared = prepareStompedGrid(round().grid,random_);
             grid_ = std::move(prepared.grid);
@@ -391,6 +396,8 @@ void StompedBoardPreview::update()
             pressure_.loadEntry(roundInterval(),grid_,true);
             pressure_.descendTo(round().grid.originY);
         }
+        // The sling's center can move under a stationary pointer during entry.
+        if (horizontalOffset() != previousOffset) { aimAtPointer(); }
         pressure_.finishArrivalTick(grid_);
         if (!arrival_.active()) { ++gameTime_; }
         bonuses_.updateScene();

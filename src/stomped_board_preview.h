@@ -65,6 +65,7 @@ public:
     bool changingCharge() const { return chargeSwap_.active(); }
     int boardWidth() const { return arrival_.width(); }
     int horizontalOffset() const { return arrival_.offset(); }
+    int aimAngle() const { return angle_; }
     std::uint64_t roundNumber() const { return progress_.roundNumber(); }
     int roundInterval() const { return progress_.interval(round().intervalParameter); }
     std::size_t visibleEggs() const;
@@ -105,6 +106,7 @@ private:
     void playSound(const char* name, unsigned delay = 0);
     void updateFlights();
     void positionLoaded();
+    void aimAtPointer();
     void updateChargeFlash();
     void advanceRound();
     void removeDynamite(EggCellPosition cell, bool destroyed);

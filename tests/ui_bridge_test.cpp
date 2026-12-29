@@ -669,7 +669,16 @@ void testNativeTransitions(SDL_Renderer* renderer, const ImageLoader& resources,
             expect(input.board->shotInFlight(),"Imported initial entry blocked native pre-update input");
         }
         for (unsigned tick = 0; tick < 240; ++tick) {
+            const int oldOffset = b.horizontalOffset();
             b.update(); resumed->update();
+            if (b.horizontalOffset() != oldOffset) {
+                expect(b.aimAngle() == EggFlight::aimAngle(250+b.horizontalOffset(),s.sling.integer(2636),s.sling.integer(2640)),
+                    "Imported entry did not re-aim at its saved stationary pointer");
+            }
+            if (phase == 1 && tick == 1) {
+                saveStomped(directory.path/"moving-aim.dsv",captureStomped(b,resources,imported.resource,difficulty));
+                resumed = restoreStomped(renderer,7,resources,readStomped(directory.path/"moving-aim.dsv"));
+            }
             if (tick%40 == 0) {
                 expect(captureStomped(b,resources,imported.resource,difficulty).state ==
                     captureStomped(*resumed,resources,imported.resource,difficulty).state,"Imported arrival diverged after F5 reload");
@@ -3594,13 +3603,13 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
     shortArrival.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,151,0),true);
     for (unsigned i = 0; i < 800 && shortArrival.roundIndex() == 0; ++i) { shortArrival.update(); }
     expect(shortArrival.enteringRound() && !shortArrival.changingCharge(),"Short geometry transition did not reuse the identical charge");
+    shortArrival.handleEvent(pointer(SDL_MOUSEMOTION,401,0),true);
     for (unsigned i = 0; i < 50; ++i) { shortArrival.update(); }
     shortArrival.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,401,0),true);
     expect(!shortArrival.shotInFlight(),"Short geometry transition unlocked before its settling tail");
     shortArrival.update(); // Two moving ticks + 49 settling ticks.
     expect(shortArrival.enteringRound() && shortArrival.boardWidth() == shortRound.targetWidth &&
         shortArrival.grid().originY == -80,"Geometry/reload gate did not finish before the title hold");
-    shortArrival.handleEvent(pointer(SDL_MOUSEMOTION,401,0),true);
     shortArrival.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,401,0),true);
     expect(shortArrival.shotInFlight() && shortArrival.enteringRound(),"Ready geometry remained blocked by the title clock");
     const auto incomingCells = shortArrival.round().grid.cells;
@@ -3628,7 +3637,12 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
     for (unsigned i = 0; i < 500 && arrivalBoard.roundIndex() == 0; ++i) { arrivalBoard.update(); }
     expect(arrivalBoard.enteringRound() && !arrivalBoard.changingCharge() && arrivalBoard.loadedType() == 4,
         "Identical incoming type/bonus did not reuse the existing charge");
+    arrivalBoard.handleEvent(pointer(SDL_MOUSEMOTION,400,420),true);
+    expect(arrivalBoard.aimAngle() == 0,"Stationary-pointer fixture did not start at the old sling center");
+    const auto oldHand = arrivalBoard.slingshotMotion().handFrame();
     for (unsigned i = 0; i < geometryTicks-1; ++i) { arrivalBoard.update(); }
+    expect(arrivalBoard.aimAngle() == EggFlight::aimAngle(272,250,420) &&
+        arrivalBoard.slingshotMotion().handFrame() != oldHand,"Moving sling center required a new mouse event to aim");
     expect(arrivalBoard.boardWidth() == 371 && arrivalBoard.horizontalOffset() == 22 && arrivalBoard.enteringRound(),
         "SDL arrival geometry did not approach width/offset one pixel per tick");
     arrivalBoard.update();
