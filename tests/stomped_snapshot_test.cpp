@@ -33,7 +33,7 @@ int main(int argc, char** argv)
         const auto loaded = readStomped(path);
         expect(loaded.resource == snapshot.resource && loaded.difficulty == 3 && loaded.resourceStamp == 1234567 &&
             loaded.state == snapshot.state,"Portable snapshot envelope did not round-trip");
-        for (unsigned version : {1u,2u,3u,4u,5u,6u,7u,8u}) {
+        for (unsigned version : {1u,2u,3u,4u,5u,6u,7u,8u,9u}) {
             snapshot.stateVersion = version; saveStomped(path,snapshot);
             expect(readStomped(path).stateVersion == version && readStomped(path).state == snapshot.state,
                 "Legacy/current envelope version did not round-trip");
@@ -44,7 +44,7 @@ int main(int argc, char** argv)
             if (kind == 0) { damaged.resize(10); }
             else if (kind == 1) { damaged[20] ^= 1; }
             else {
-                damaged[8] = 9; // Valid integrity stamp, unsupported schema version.
+                damaged[8] = 10; // Valid integrity stamp, unsupported schema version.
                 std::uint64_t stamp = 14695981039346656037ull;
                 for (std::size_t i = 0; i < damaged.size()-8; ++i) { stamp = (stamp^damaged[i])*1099511628211ull; }
                 for (unsigned i = 0; i < 8; ++i) { damaged[damaged.size()-8+i] = std::uint8_t(stamp>>(i*8)); }

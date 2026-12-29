@@ -343,6 +343,49 @@ void testNativeActive(SDL_Renderer* renderer, const ImageLoader& resources, cons
     expect(v5.state.size()+5 == current.state.size() &&
         captureStomped(*v5Board,resources,idle.resource,idle.difficulty,7).state == current.state,
         "Version 5 did not default the new impulse and special alert fields");
+    for (unsigned pending : {1u,5u,8u,9u,10u,20u}) {
+        auto saved = source; saved.game.words[264] = pending;
+        const auto& round = idle.board->round();
+        unsigned index = 0;
+        while (index < 256 && ((saved.sequence[index] >= 15 && saved.sequence[index] != 20) || round.extraSequence[index])) { ++index; }
+        expect(index < 256,"Reward fixture has no eligible scripted charge");
+        saved.game.words[1436] = index; saved.game.words[1440] = 255;
+        saved.held.reset(); number(saved.feeder,16,160); saved.feeder.words[57] = saved.feeder.words[58] = 0;
+        auto imported = importNativeStomped(renderer,7,resources,NativeStompedSave::parse(encode(saved)));
+        auto& board = *imported.board;
+        expect(board.pendingEggBonus() == pending,"Native pending reward was discarded on import");
+        const auto snapshot = captureStomped(board,resources,imported.resource,imported.difficulty);
+        saveStomped(directory.path/"reward.dsv",snapshot);
+        auto resumed = restoreStomped(renderer,7,resources,readStomped(directory.path/"reward.dsv"));
+        for (unsigned version = 1; version <= 8; ++version) {
+            bool rejected = false;
+            try { captureStomped(board,resources,imported.resource,imported.difficulty,version); } catch (const std::exception&) { rejected = true; }
+            expect(rejected,"Legacy export silently dropped a pending reward");
+        }
+        board.update(); resumed->update();
+        expect(board.pendingEggBonus() == 0 && board.feeder().held() && board.feeder().held()->egg.bonus >= 1 &&
+            board.feeder().held()->egg.bonus <= 10 && (pending == 20 || board.feeder().held()->egg.bonus == pending),
+            "Native pending reward did not reach the next eligible charge");
+        expect(captureStomped(board,resources,imported.resource,imported.difficulty).state ==
+            captureStomped(*resumed,resources,imported.resource,imported.difficulty).state,"Pending reward selection diverged after reload");
+    }
+    for (unsigned invalid : {11u,19u,21u,0xffffffffu}) {
+        auto bad = source; bad.game.words[264] = invalid;
+        bool rejected = false;
+        try { importNativeStomped(renderer,7,resources,NativeStompedSave::parse(encode(bad))); } catch (const std::exception&) { rejected = true; }
+        expect(rejected,"Malformed native pending bonus was accepted");
+    }
+    {
+        auto saved = source; saved.game.words[264] = 0;
+        saved.game.words[1436] = 256; saved.game.words[1440] = 255;
+        saved.held.reset(); number(saved.feeder,16,160); saved.feeder.words[57] = saved.feeder.words[58] = 0;
+        saved.scene = {scene(7,250,650)}; saved.scene[0].fields.words[24] = 0;
+        auto game = importNativeStomped(renderer,7,resources,NativeStompedSave::parse(encode(saved)));
+        game.board->update();
+        expect(game.board->debris().hatchlings.empty() && game.board->pendingEggBonus() == 20 &&
+            game.board->feeder().held() && game.board->feeder().held()->egg.bonus == 0,
+            "Same-tick reward was applied before the original feeder selection");
+    }
     std::vector<std::uint32_t> pixels(640*480), restoredPixels(640*480);
     for (unsigned kind = 0; kind < 8; ++kind) {
         auto s = source; s.game.words[364] = 1;
@@ -2387,6 +2430,10 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
         }
     }
     expect(bonusSnapshotBoard.debris().hatchlings.empty(),"Reward fixture did not reach hatchling removal");
+    expect(bonusSnapshotBoard.pendingEggBonus() == 20 && activeRestored->pendingEggBonus() == 20,
+        "Hatchling reward did not queue its native gameplay bonus");
+    activeRestored = restoreStomped(renderer.get(),7,bonusSnapshotResources,captureStomped(*activeRestored,bonusSnapshotResources,"default.egg",1));
+    expect(activeRestored->pendingEggBonus() == 20,"Reload dropped a reward after hatchling removal");
     expect(std::count(resumedHatchAudio.sounds.begin(),resumedHatchAudio.sounds.end(),"reward") == 1 &&
         std::count(resumedHatchAudio.sounds.begin(),resumedHatchAudio.sounds.end(),"mama1") == 0 &&
         std::count(resumedHatchAudio.sounds.begin(),resumedHatchAudio.sounds.end(),"popbonus") == 0,

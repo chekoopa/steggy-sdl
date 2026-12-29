@@ -28,6 +28,7 @@ void EggQueue::reset(const StompedRound& round)
     types_ = round.eggSequence;
     bonuses_ = round.extraSequence;
     position_ = 0;
+    pendingBonus_ = 0;
     lastScripted_ = 255;
     while (lastScripted_ > 0 && types_[lastScripted_] == 20) { --lastScripted_; }
     // 0x40FEFB loads bonuses[i] ONCE, not bonuses[j] inside the apparent backward loop.
@@ -71,9 +72,31 @@ unsigned EggQueue::randomColor(const StompedGrid& grid, EggRandomSource& random)
 
 QueuedEgg EggQueue::next(const StompedGrid& grid, EggRandomSource& random)
 {
-    if (position_ > lastScripted_) { return {randomColor(grid,random),0}; }
-    const unsigned type = types_[position_], bonus = bonuses_[position_];
-    const unsigned resolved = type == 20 ? randomColor(grid,random) : type;
-    ++position_;
-    return {resolved,bonus};
+    return next(grid,random,int(int(double(grid.lastRow)*33.0-16.0)+double(grid.originY)));
+}
+QueuedEgg EggQueue::next(const StompedGrid& grid, EggRandomSource& random, int cachedBottom)
+{
+    const bool scripted = position_ <= lastScripted_;
+    QueuedEgg egg;
+    if (scripted) {
+        const unsigned type = types_[position_];
+        egg = {type == 20 ? randomColor(grid,random) : type,bonuses_[position_]};
+        ++position_;
+    } else { egg = {randomColor(grid,random),0}; }
+    // 0x40EC70: explicit script bonuses and types >=15 leave the reward pending.
+    if (pendingBonus_ && !egg.bonus && egg.type < 15) {
+        if (pendingBonus_ == 20) {
+            if (scripted) {
+                if (cachedBottom > 300 && random.range(3) == 0) { pendingBonus_ = 5; }
+                if (pendingBonus_ == 20 && random.range(6) == 2) { pendingBonus_ = 1; }
+            } else {
+                if (cachedBottom > 360 && random.range(2) == 0) { pendingBonus_ = 5; }
+                if (pendingBonus_ == 20 && cachedBottom > 376) { pendingBonus_ = 5; }
+                if (pendingBonus_ == 20 && random.range(6) == 2) { pendingBonus_ = 1; }
+            }
+            if (pendingBonus_ == 20) { pendingBonus_ = random.range(3)+8; }
+        }
+        egg.bonus = pendingBonus_; pendingBonus_ = 0;
+    }
+    return egg;
 }

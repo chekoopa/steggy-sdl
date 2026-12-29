@@ -29,6 +29,7 @@ public:
     bool lost() const { return phase_ != Phase::Playing; }
     int remaining() const { return remaining_; }
     int meter() const { return meter_; }
+    int cachedBottom() const { return cachedBottom_; }
     unsigned dangerTicks() const { return dangerTicks_; }
     bool flash() const { return flash_; }
     unsigned gameOverAlpha() const { return gameOverAlpha_; }

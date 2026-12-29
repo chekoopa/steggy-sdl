@@ -148,10 +148,45 @@ void testSharedVisualStream()
         expect(visual.range(20) == untouched.range(20),"Visual draws changed the independent color-selection stream");
     }
 }
+void testRewardBonus()
+{
+    struct Case { bool suffix; int bottom; std::vector<unsigned> values, bounds; unsigned bonus; };
+    const Case cases[] = {
+        {false,300,{2},{6},1}, {false,301,{0},{3},5},
+        {false,301,{1,2},{3,6},1}, {false,301,{1,0,2},{3,6,3},10},
+        {false,-100,{0,0},{6,3},8},
+        {true,360,{2,2},{20,6},1}, {true,361,{2,0},{20,2},5},
+        {true,376,{2,1,0,1},{20,2,6,3},9}, {true,377,{2,1},{20,2},5}
+    };
+    for (const auto& test : cases) {
+        auto source = round(); source.eggSequence[0] = 1;
+        EggQueue queue(source); ScriptedRandom random;
+        if (test.suffix) { queue.next(source.grid,random); }
+        random.values = test.values; queue.reward(); queue.reward();
+        const auto egg = queue.next(source.grid,random,test.bottom);
+        expect(egg.bonus == test.bonus && queue.pendingBonus() == 0 && random.bounds == test.bounds,
+            "Reward selection changed a threshold, random bound/order or coalescing rule");
+    }
+    auto source = round();
+    source.eggSequence[0] = 18; source.eggSequence[1] = 15; source.eggSequence[2] = 1;
+    source.eggSequence[3] = 0; source.eggSequence[4] = 1; source.extraSequence[2] = 9;
+    EggQueue queue(source); ScriptedRandom random; random.values = {2};
+    queue.reward();
+    expect(queue.next(source.grid,random).bonus == 0 && queue.next(source.grid,random).bonus == 0 &&
+        queue.next(source.grid,random).bonus == 9 && queue.pendingBonus() == 20 && random.calls == 0,
+        "A special or explicitly bonused egg consumed the pending reward");
+    const auto bomb = queue.next(source.grid,random,0);
+    expect(bomb.type == 0 && bomb.bonus == 1 && queue.pendingBonus() == 0 && random.calls == 1,
+        "Native type<15 eligibility did not include a bomb");
+    expect(queue.next(source.grid,random).bonus == 0,"One reward was applied twice");
+    queue.reward(); queue.reset(source);
+    expect(queue.pendingBonus() == 0,"Round reset retained a reward");
+    queue.reward(); queue.clearReward(); expect(queue.pendingBonus() == 0,"Winning branch retained a reward");
+}
 } // namespace
 int main()
 {
-    try { testStreams(); testQueueAndCutoff(); testCandidateRules(); testSharedVisualStream(); }
+    try { testStreams(); testQueueAndCutoff(); testCandidateRules(); testSharedVisualStream(); testRewardBonus(); }
     catch (const std::exception& error) { std::cerr << error.what() << '\n'; return 1; }
     std::cout << "Legacy game RNG streams, scripted queue and random color selection checks passed\n";
 }

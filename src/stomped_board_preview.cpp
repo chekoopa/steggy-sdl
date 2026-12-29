@@ -221,7 +221,7 @@ void StompedBoardPreview::advanceRound()
 
 std::optional<QueuedEgg> StompedBoardPreview::nextQueuedEgg()
 {
-    const auto egg = queue_.next(grid_,random_);
+    const auto egg = queue_.next(grid_,random_,pressure_.cachedBottom());
     if (egg.type > 19 || !TimedBonuses::supports(egg.bonus)) {
         std::cerr << "Stomped queue stopped at position " << queue_.position()
             << ": unsupported egg type " << egg.type << " or bonus " << egg.bonus << '\n';
@@ -332,7 +332,10 @@ void StompedBoardPreview::update()
     }
     launcher_.setVerticalOffset(chargeSwap_.offset());
     positionLoaded();
-    for (unsigned rewards = debris_.update(); rewards; --rewards) { playSound("reward"); }
+    const auto updateDebris = [&] {
+        // 0x406AA0/0x406160: feeder selection precedes hatchling destruction.
+        for (unsigned rewards = debris_.update(); rewards; --rewards) { playSound("reward"); queue_.reward(); }
+    };
     popups_.erase(std::remove_if(popups_.begin(),popups_.end(),[](ScorePopup& popup) { return !popup.update(); }),popups_.end());
     explosions_.erase(std::remove_if(explosions_.begin(),explosions_.end(),
         [](EggExplosion& effect) { return !effect.update(); }),explosions_.end());
@@ -346,6 +349,7 @@ void StompedBoardPreview::update()
         aimGuide_.update((bonuses_.mask()&1) != 0);
         updateFeeder();
         updateTank();
+        updateDebris();
         pressure_.updateMeter();
         updateFlights(); // 0x406160 also runs during Cleared, before 0x411630.
         const auto previousTicks = progress_.settlementTicks();
@@ -373,6 +377,7 @@ void StompedBoardPreview::update()
         aimGuide_.update((bonuses_.mask()&1) != 0);
         updateFeeder();
         updateTank();
+        updateDebris();
         hatchMarks_.update(grid_,boardWidth(),round().parameter,[&] { return random_.nextVisual(); });
         gridDynamites_.update();
         pressure_.beginArrivalTick(grid_,boardWidth());
@@ -404,6 +409,7 @@ void StompedBoardPreview::update()
     aimGuide_.update((bonuses_.mask()&1) != 0);
     updateFeeder();
     updateTank();
+    updateDebris();
     hatchMarks_.update(grid_,boardWidth(),round().parameter,[&] { return random_.nextVisual(); });
     gridDynamites_.update();
     const bool previouslyLost = pressure_.lost();
@@ -428,6 +434,7 @@ void StompedBoardPreview::update()
         mamaWarning_.update(pressure_.remaining());
         arrival_.beginClear();
         scoring_.beginClear();
+        queue_.clearReward(); // 0x411740 clears game+264 in the winning branch.
         bonuses_.clearEffects();
         playSound("chime");
         bonuses_.updateScene();

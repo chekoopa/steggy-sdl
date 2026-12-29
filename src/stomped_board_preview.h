@@ -37,6 +37,7 @@ public:
     void setAudio(AudioSink* audio);
     void startMusicOnShot() { audioStartOnShot_ = true; }
     const ComboAnnouncements& announcer() const { return announcements_; }
+    unsigned pendingEggBonus() const { return queue_.pendingBonus(); }
     bool takeNewGameRequest() { const bool value = newGameRequested_; newGameRequested_ = false; return value; }
     bool paused() const { return paused_ || modalPaused_; }
     void setModalPaused(bool paused);

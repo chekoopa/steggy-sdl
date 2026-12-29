@@ -34,6 +34,10 @@ public:
     explicit EggQueue(const StompedRound& round);
     void reset(const StompedRound& round); // Round loading retains previous/excluded fired types.
     QueuedEgg next(const StompedGrid& grid, EggRandomSource& random);
+    QueuedEgg next(const StompedGrid& grid, EggRandomSource& random, int cachedBottom);
+    void reward() { pendingBonus_ = 20; } // 0x403560: coalesced request, not a counter.
+    void clearReward() { pendingBonus_ = 0; }
+    unsigned pendingBonus() const { return pendingBonus_; }
     void fired(unsigned type) { excluded_ = previous_ = int(type); }
     std::size_t position() const { return position_; }
 private:
@@ -41,4 +45,5 @@ private:
     std::array<std::uint8_t,256> types_, bonuses_;
     std::size_t position_ = 0, lastScripted_ = 0;
     int excluded_ = -1, previous_ = -1;
+    unsigned pendingBonus_ = 0; // Native game+264; 20 selects a bonus on the next eligible charge.
 };
