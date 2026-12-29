@@ -1,4 +1,5 @@
 #include "mama_warning.h"
+#include "field_shake.h"
 
 #include <iostream>
 #include <stdexcept>
@@ -45,10 +46,25 @@ void testTransitions()
     expect(warning.ticks() == 0 && warning.alpha(1) == 0,"GameOver did not extinguish the warning");
     expect(warning.alpha(0) == 0 && warning.alpha(-1) == 0 && warning.alpha(4) == 0,"Warning rendered outside remaining=1..3");
 }
+void testFieldShake()
+{
+    unsigned calls = 0;
+    const auto next = [&] { return calls++; };
+    expect(fieldShakeOffset(false,false,2,next) == std::pair<int,int>{0,0} && calls == 0,"Normal field consumed shake RNG");
+    expect(fieldShakeOffset(false,false,1,next) == std::pair<int,int>{-1,0} && calls == 2,"Last shot did not sample X then Y from the low MT bits");
+    expect(fieldShakeOffset(false,true,100,next) == std::pair<int,int>{-1,0} && calls == 4,"Grind did not enable the same field shake");
+    expect(fieldShakeOffset(true,true,1,next) == std::pair<int,int>{0,0} && calls == 4,"Game Over continued random field shake");
+    for (unsigned x = 0; x < 2; ++x) { for (unsigned y = 0; y < 2; ++y) {
+        unsigned index = 0;
+        const auto bits = [&] { return index++ ? y+100 : x+100; };
+        expect(fieldShakeOffset(false,false,1,bits) == std::pair<int,int>{int(x)-1,int(y)-1} && index == 2,
+            "Field shake used more than one low-bit draw per axis");
+    } }
+}
 }
 int main()
 {
-    try { testPulse(); testTransitions(); }
+    try { testPulse(); testTransitions(); testFieldShake(); }
     catch (const std::exception& e) { std::cerr << e.what() << '\n'; return 1; }
     std::cout << "Mama warning opacity, 125-tick pulse, shot thresholds and retained phase passed\n";
 }

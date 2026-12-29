@@ -17,6 +17,7 @@ void testGeometryAndHold()
         const bool reload = arrival.update(grid,source);
         expect(reload == (tick == 55),"Body reload did not wait for geometry plus the 49-tick tail");
         expect(arrival.inputBlocked() == (tick < 55),"Input gate followed the title clock instead of geometry readiness");
+        expect(arrival.grinding() == (tick <= 6),"Grind did not include the last moving frame or continued through settling");
         if (tick == 3) { expect(arrival.width() == 309 && arrival.offset() == -3,"Geometry did not move one pixel per axis"); }
         if (tick == 6) { expect(arrival.width() == 312 && arrival.offset() == -3,"Geometry overshot its target"); }
         if (tick == 50) { expect(arrival.clearedAlpha() == 5,"Old Cleared fade differs"); }

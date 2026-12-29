@@ -17,6 +17,7 @@ public:
     static float offscreenY(const StompedGrid& grid);
     bool active() const { return active_; }
     bool geometryMoving() const { return active_ && !initialSnap_ && (width_ != targetWidth_ || offset_ != targetOffset_); }
+    bool grinding() const { return active_ && !initialSnap_ && (geometryMoving() || settle_ == 49); }
     bool inputBlocked() const { return active_ && !reloaded_ && !initialSnap_; }
     int width() const { return width_; }
     int offset() const { return offset_; }

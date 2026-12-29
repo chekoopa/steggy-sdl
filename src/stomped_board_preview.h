@@ -37,6 +37,7 @@ public:
     void update();
     void draw();
     void drawGameOver() const;
+    SDL_Point fieldDrawOffset() const { return drawOffset_; }
     void setAudio(AudioSink* audio);
     void startMusicOnShot() { audioStartOnShot_ = true; }
     const ComboAnnouncements& announcer() const { return *announcements_; }
@@ -103,6 +104,7 @@ private:
     void updateTank();
     void reactTank(unsigned matched);
     void syncAudioLoops();
+    bool grinding() const;
     void playSound(const char* name, unsigned delay = 0);
     void updateFlights();
     void positionLoaded();
@@ -186,4 +188,5 @@ private:
     bool audioStartOnShot_ = false;
     std::shared_ptr<ComboAnnouncements> announcements_;
     bool appSidebar_ = false;
+    SDL_Point drawOffset_{}; // Current frame only; MT already belongs to the snapshot.
 };

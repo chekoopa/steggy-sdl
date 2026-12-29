@@ -8,6 +8,7 @@
 #include <variant>
 #include <type_traits>
 #include "properties.h"
+#include "field_shake.h"
 
 StompedBoardPreview::StompedBoardPreview(SDL_Renderer* renderer, Uint32 windowId,
     const ImageLoader& resources, StompedLevels levels, int difficulty, std::uint32_t randomSeed, Start start,
@@ -262,8 +263,13 @@ void StompedBoardPreview::syncAudioLoops()
 {
     if (!audio_) { return; }
     const bool running = !paused() && !endScreen_;
-    audio_->loop(SoundLoop::Grind,running && arrival_.geometryMoving());
+    audio_->loop(SoundLoop::Grind,grinding());
     audio_->loop(SoundLoop::Rumble,running && !arrival_.active() && !progress_.clearing() && !pressure_.lost() && pressure_.remaining() == 1);
+}
+bool StompedBoardPreview::grinding() const
+{
+    return !paused() && !endScreen_ && pressure_.phase() != StompedPressure::Phase::GameOver &&
+        (arrival_.grinding() || (!arrival_.active() && !progress_.clearing() && (bonuses_.mask()&0x70)));
 }
 void StompedBoardPreview::reactTank(unsigned matched)
 {
@@ -375,7 +381,6 @@ void StompedBoardPreview::update()
         return;
     }
     if (arrival_.active()) {
-        if (audio_) { audio_->loop(SoundLoop::Grind,!paused() && arrival_.geometryMoving()); }
         aimGuide_.update((bonuses_.mask()&1) != 0);
         updateFeeder();
         updateTank();
@@ -401,7 +406,7 @@ void StompedBoardPreview::update()
         pressure_.finishArrivalTick(grid_);
         if (!arrival_.active()) { ++gameTime_; }
         bonuses_.updateScene();
-        if (audio_) { audio_->loop(SoundLoop::Rumble,false); }
+        syncAudioLoops();
         return;
     }
     updateChargeFlash(); // 0x406AA0: frozen during entry and Cleared.
@@ -609,6 +614,9 @@ std::size_t StompedBoardPreview::visibleEggs() const
 
 void StompedBoardPreview::draw()
 {
+    const auto offset = fieldShakeOffset(pressure_.phase() == StompedPressure::Phase::GameOver,
+        grinding(),pressure_.remaining(),[&] { return random_.nextVisual(); });
+    drawOffset_ = {offset.first,offset.second};
     SdlUiGraphics screen(renderer_);
     sidebar_.draw(screen, 0, 0);
     // 0x434F00: glyph width 17, advance width-2, total advance right-aligned at 124.
@@ -619,8 +627,8 @@ void StompedBoardPreview::draw()
         digitX += 15;
     }
     {
-        SdlUiGraphics field(renderer_, 150, 0);
-        field.ClipRect(0, 0, 490, 480);
+        SdlUiGraphics field(renderer_,150+drawOffset_.x,drawOffset_.y);
+        field.ClipRect(-drawOffset_.x,-drawOffset_.y,490,480);
         background_.draw(field, 0, 0);
         const auto& grid = grid_;
         const int centerX = 250 - boardWidth() / 2 + 16;
@@ -695,7 +703,7 @@ void StompedBoardPreview::draw()
                 }
             };
             if (extended) {
-                SdlUiGraphics clipped(renderer_,150,0);
+                SdlUiGraphics clipped(renderer_,150+drawOffset_.x,drawOffset_.y);
                 clipped.ClipRect(250-boardWidth()/2,0,boardWidth(),480);
                 paint(clipped);
             } else { paint(field); }
@@ -724,7 +732,7 @@ void StompedBoardPreview::draw()
         const double gridBottom = double(grid.originY)+sling_.bounds().h/2;
         const int slingClip = gridBottom > 432.0 ? int(gridBottom) : 0;
         if (slingClip < 480) {
-            SdlUiGraphics slingGraphics(renderer_,150,0);
+            SdlUiGraphics slingGraphics(renderer_,150+drawOffset_.x,drawOffset_.y);
             slingGraphics.ClipRect(0,slingClip,490,480-slingClip);
             sling_.draw(slingGraphics,slingCenter-sling_.bounds().w/2,432-sling_.bounds().h/2);
             if (loaded_) { drawEgg(slingGraphics,*loaded_,loadedSpark_); }
@@ -732,7 +740,7 @@ void StompedBoardPreview::draw()
         // 0x4044A0: the released front projectile is above the sling body/loaded egg.
         for (auto& flight : flights_) { if (flight.foreground) { drawEgg(field,flight.egg,flight.spark); } }
         if (slingClip < 480) {
-            SdlUiGraphics slingGraphics(renderer_,150,0);
+            SdlUiGraphics slingGraphics(renderer_,150+drawOffset_.x,drawOffset_.y);
             slingGraphics.ClipRect(0,slingClip,490,480-slingClip);
             const auto drawBands = [&](const std::vector<SlingSegment>& segments) {
                 for (const auto& segment : segments) {
@@ -761,7 +769,7 @@ void StompedBoardPreview::draw()
         // 0x437EA0: carried/throwing eggs precede Steggy's body, with its own grid clipping.
         const int actorClip = grid.originY > 372.f ? int(grid.originY) : 0;
         if (actorClip < 480) {
-            SdlUiGraphics actorGraphics(renderer_,150,0);
+            SdlUiGraphics actorGraphics(renderer_,150+drawOffset_.x,drawOffset_.y);
             actorGraphics.ClipRect(0,actorClip,490,480-actorClip);
             const auto drawCarried = [&](std::optional<CarriedEgg>& egg) {
                 if (egg) { drawSprite(actorGraphics,egg->egg.type,egg->egg.bonus,egg->x,egg->y,egg->spark); }
@@ -800,7 +808,7 @@ void StompedBoardPreview::draw()
             thermoGlow_.drawRegion(field,thermoGlow_.bounds(),250+boardWidth()/2+7-45,410-46,
                 {255,255,255,static_cast<Uint8>(alpha)});
         }
-        overlap_.draw(field, 0, 0);
+        overlap_.draw(screen,150,0); // 0x40FFC0 temporarily resets the image translation.
         for (const auto& effect : bonuses_.effects()) {
             if (effect.visible) {
                 const auto point = bonuses_.orbitPosition(effect,250+boardWidth()/2);
@@ -822,8 +830,8 @@ void StompedBoardPreview::draw()
                 const auto layout = popupFont_.layout(value);
                 const int x = 250-layout.width/2+150;
                 const auto alpha = static_cast<Uint8>(arrival_.titleAlpha());
-                popupText_.draw(layout,x+3,y+3,{0,0,0,alpha});
-                popupText_.draw(layout,x,y,{255,255,255,alpha});
+                popupText_.draw(layout,x+3+drawOffset_.x,y+3+drawOffset_.y,{0,0,0,alpha});
+                popupText_.draw(layout,x+drawOffset_.x,y+drawOffset_.y,{255,255,255,alpha});
             };
             title(caption,110); title(round().title,135);
         }
@@ -837,8 +845,8 @@ void StompedBoardPreview::draw()
             // The EXE centers by literal "Paused" and localizes only its shadow.
             const auto label = popupFont_.layout("Paused");
             const int x = 150+250-label.width/2;
-            popupText_.draw(popupFont_.layout(pausedCaption_),x+4,404,{0,0,0,255});
-            popupText_.draw(label,x,400,{255,255,0,255});
+            popupText_.draw(popupFont_.layout(pausedCaption_),x+4+drawOffset_.x,404+drawOffset_.y,{0,0,0,255});
+            popupText_.draw(label,x+drawOffset_.x,400+drawOffset_.y,{255,255,0,255});
         }
     }
     host_.draw(renderer_);
@@ -860,9 +868,9 @@ void StompedBoardPreview::drawGameOver() const
 void StompedBoardPreview::drawScorePopup(const ScorePopup& popup)
 {
     const auto layout = popupFont_.layout(popup.text);
-    popupText_.draw(layout,int(double(popup.x)+3.0)+150,int(double(popup.y)+3.0),{0,0,0,255});
+    popupText_.draw(layout,int(double(popup.x)+3.0)+150+drawOffset_.x,int(double(popup.y)+3.0)+drawOffset_.y,{0,0,0,255});
     const SDL_Color color = popup.yellow ? SDL_Color{255,255,0,255} : SDL_Color{150,150,255,255};
-    popupText_.draw(layout,int(popup.x)+150,int(popup.y),color);
+    popupText_.draw(layout,int(popup.x)+150+drawOffset_.x,int(popup.y)+drawOffset_.y,color);
 }
 void StompedBoardPreview::drawSceneEffects(SdlUiGraphics& field)
 {

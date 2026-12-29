@@ -19,6 +19,10 @@ void expect(bool condition, const char* message)
         throw std::runtime_error(message);
     }
 }
+void clearFrame(SDL_Renderer* renderer)
+{
+    expect(SDL_SetRenderDrawColor(renderer,24,28,32,255) == 0 && SDL_RenderClear(renderer) == 0,SDL_GetError());
+}
 // Isolate established flight/score/pressure fixtures from the entrance clock.
 // Separate scenarios below exercise the default new-game entrance through SDL.
 StompedBoardPreview settledBoard(SDL_Renderer* renderer, Uint32 windowId, const ImageLoader& resources,
@@ -440,9 +444,9 @@ void testNativeActive(SDL_Renderer* renderer, const ImageLoader& resources, cons
         }
         for (unsigned tick = 0; tick <= 200; ++tick) {
             if (tick%25 == 0) {
-                board.draw();
+                clearFrame(renderer); board.draw();
                 expect(SDL_RenderReadPixels(renderer,nullptr,SDL_PIXELFORMAT_ARGB8888,pixels.data(),640*4) == 0,SDL_GetError());
-                resumed->draw();
+                clearFrame(renderer); resumed->draw();
                 expect(SDL_RenderReadPixels(renderer,nullptr,SDL_PIXELFORMAT_ARGB8888,restoredPixels.data(),640*4) == 0,SDL_GetError());
                 expect(pixels == restoredPixels,"Native projectile/feeder/replacement drawing diverged after portable reload");
                 expect(captureStomped(board,resources,imported.resource,imported.difficulty).state ==
@@ -483,6 +487,89 @@ void testNativeActive(SDL_Renderer* renderer, const ImageLoader& resources, cons
         catch (const std::exception&) { failed = true; }
         expect(failed,"An unsupported native projectile/feeder state entered the simulation");
     }
+}
+
+void testFieldShake(SDL_Renderer* renderer, const ImageLoader& resources, const NativeStompedSave& source,
+    const std::filesystem::path& parent)
+{
+    using namespace native_fixture;
+    auto s = source;
+    s.game.words[920] = 1; s.game.words[300] = s.game.words[1444] = 0;
+    s.flights.clear(); s.effects.clear(); s.scene.clear(); s.popups.clear(); s.marks.clear();
+    s.grid.cells.fill(0); s.grid.cells[0] = 1; s.grid.lastRow = 0; s.grid.originY = 25; s.grid.attachments.clear();
+    s.loaded = NativeSavedEgg{1,0,0,float(250+s.game.integer(344)),457};
+    s.held.reset(); s.thrown.reset(); s.replacing.reset(); s.flash.reset();
+    s.sling.words[2724] = s.sling.words[2732] = 0;
+    const auto import = [&](const NativeStompedSave& saved) {
+        return importNativeStomped(renderer,7,resources,NativeStompedSave::parse(encode(saved)));
+    };
+    auto game = import(s); auto& b = *game.board;
+    auto steady = s; steady.game.words[920] = 2;
+    auto reference = import(steady);
+    std::vector<std::uint32_t> fixed(640*480), pixels(640*480), resumedPixels(640*480);
+    const auto render = [&](StompedBoardPreview& board, std::vector<std::uint32_t>& image) {
+        // The application clears each frame before drawing the translated field.
+        clearFrame(renderer);
+        board.draw();
+        expect(SDL_RenderReadPixels(renderer,nullptr,SDL_PIXELFORMAT_ARGB8888,image.data(),640*4) == 0,SDL_GetError());
+    };
+    render(*reference.board,fixed);
+    const auto overlap = resources.load("images/menuoverlap");
+    const auto covered = [&](int x, int y) {
+        x -= 150;
+        return x >= 0 && x < overlap.width && y >= 0 && y < overlap.height && (overlap.pixels[y*overlap.width+x]>>24) != 0;
+    };
+    auto expected = *b.visualRandom(); unsigned shifted = 0;
+    for (unsigned frame = 0; frame < 16; ++frame) {
+        const int dx = int(expected.Next()&1u)-1, dy = int(expected.Next()&1u)-1;
+        render(b,pixels); const auto offset = b.fieldDrawOffset();
+        expect(offset.x == dx && offset.y == dy,"Field shake used the wrong MT values or axis order");
+        auto actual = *b.visualRandom(); auto future = expected;
+        for (unsigned i = 0; i < 4; ++i) { expect(actual.Next() == future.Next(),"Field draw consumed more or fewer than two MT values"); }
+        for (int y = 0; y < 480; ++y) { for (int x = 0; x < 150; ++x) {
+            expect(pixels[y*640+x] == fixed[y*640+x],"Field shake moved or overwrote the sidebar");
+        } }
+        unsigned checked = 0;
+        for (int y = 30; y < 470; ++y) { for (int x = 160; x < 630; ++x) {
+            if (!covered(x,y) && !covered(x-dx,y-dy)) {
+                expect(pixels[y*640+x] == fixed[(y-dy)*640+x-dx],"A game layer did not follow the common shake offset"); ++checked;
+            }
+        } }
+        expect(checked > 1000,"Shake comparison did not cover the gameplay image");
+        if (!shifted && (dx || dy)) {
+            SDL_Surface* image = SDL_CreateRGBSurfaceWithFormatFrom(pixels.data(),640,480,32,640*4,SDL_PIXELFORMAT_ARGB8888);
+            expect(image != nullptr,SDL_GetError());
+            const int saved = SDL_SaveBMP(image,(parent/"stomped-field-shake.bmp").u8string().c_str());
+            SDL_FreeSurface(image); expect(saved == 0,SDL_GetError());
+        }
+        shifted += dx != 0 || dy != 0;
+    }
+    expect(shifted > 0,"Shake fixture never moved the field");
+    TestDirectory directory(parent);
+    saveStomped(directory.path/"shake.dsv",captureStomped(b,resources,game.resource,game.difficulty));
+    auto resumed = restoreStomped(renderer,7,resources,readStomped(directory.path/"shake.dsv"));
+    for (unsigned frame = 0; frame < 4; ++frame) {
+        render(b,pixels); render(*resumed,resumedPixels);
+        expect(captureStomped(b,resources,game.resource,game.difficulty).state ==
+            captureStomped(*resumed,resources,game.resource,game.difficulty).state,"Field shake MT diverged after reload");
+        if (pixels != resumedPixels) {
+            const auto first = std::mismatch(pixels.begin(),pixels.end(),resumedPixels.begin()).first-pixels.begin();
+            std::cerr << "Shake pixel mismatch at " << first%640 << ',' << first/640 << " frame " << frame << '\n';
+        }
+        expect(pixels == resumedPixels,"Field shake image diverged after reload");
+    }
+    b.handleEvent(key(SDLK_p),true); auto pausedMT = *b.visualRandom(); pausedMT.Next(); pausedMT.Next(); b.draw();
+    auto pausedActual = *b.visualRandom();
+    expect(pausedMT.Next() == pausedActual.Next(),"Paused last-shot rendering did not retain the native draw-time MT consumer");
+    for (unsigned type : {5u,6u,7u}) {
+        auto bonus = steady; bonus.effects = {effect(type)}; bonus.game.words[300] = 1u<<(type-1);
+        auto active = import(bonus); RecordedAudio audio; active.board->setAudio(&audio);
+        expect(audio.loops[0],"Moving-field bonus did not enable Grind");
+        auto predicted = *active.board->visualRandom(); predicted.Next(); predicted.Next(); active.board->draw();
+        auto observed = *active.board->visualRandom();
+        expect(predicted.Next() == observed.Next(),"Grind shake depended on the last-shot warning");
+    }
+    std::cout << "Native field shake translation, sidebar, MT budget, bonus Grind and reload passed\n";
 }
 
 void testNativeScene(SDL_Renderer* renderer, const ImageLoader& resources, const NativeStompedSave& source,
@@ -554,8 +641,8 @@ void testNativeScene(SDL_Renderer* renderer, const ImageLoader& resources, const
     std::vector<std::uint32_t> pixels(640*480), otherPixels(640*480);
     for (unsigned tick = 0; tick <= 100; ++tick) {
         if (tick%10 == 0) {
-            board.draw(); expect(SDL_RenderReadPixels(renderer,nullptr,SDL_PIXELFORMAT_ARGB8888,pixels.data(),640*4) == 0,SDL_GetError());
-            resumed->draw(); expect(SDL_RenderReadPixels(renderer,nullptr,SDL_PIXELFORMAT_ARGB8888,otherPixels.data(),640*4) == 0,SDL_GetError());
+            clearFrame(renderer); board.draw(); expect(SDL_RenderReadPixels(renderer,nullptr,SDL_PIXELFORMAT_ARGB8888,pixels.data(),640*4) == 0,SDL_GetError());
+            clearFrame(renderer); resumed->draw(); expect(SDL_RenderReadPixels(renderer,nullptr,SDL_PIXELFORMAT_ARGB8888,otherPixels.data(),640*4) == 0,SDL_GetError());
             expect(pixels == otherPixels && captureStomped(board,resources,imported.resource,difficulty).state ==
                 captureStomped(*resumed,resources,imported.resource,difficulty).state,"Native mixed scene diverged after portable reload");
             if (tick == 0) {
@@ -581,8 +668,8 @@ void testNativeScene(SDL_Renderer* renderer, const ImageLoader& resources, const
     auto first = importNativeStomped(renderer,7,resources,NativeStompedSave::parse(encode(pair)));
     std::reverse(pair.scene.begin(),pair.scene.end());
     auto second = importNativeStomped(renderer,7,resources,NativeStompedSave::parse(encode(pair)));
-    first.board->draw(); expect(SDL_RenderReadPixels(renderer,nullptr,SDL_PIXELFORMAT_ARGB8888,pixels.data(),640*4) == 0,SDL_GetError());
-    second.board->draw(); expect(SDL_RenderReadPixels(renderer,nullptr,SDL_PIXELFORMAT_ARGB8888,otherPixels.data(),640*4) == 0,SDL_GetError());
+    clearFrame(renderer); first.board->draw(); expect(SDL_RenderReadPixels(renderer,nullptr,SDL_PIXELFORMAT_ARGB8888,pixels.data(),640*4) == 0,SDL_GetError());
+    clearFrame(renderer); second.board->draw(); expect(SDL_RenderReadPixels(renderer,nullptr,SDL_PIXELFORMAT_ARGB8888,otherPixels.data(),640*4) == 0,SDL_GetError());
     expect(pixels != otherPixels,"Native falling egg stayed in its old layer instead of preserving scene order");
 
     auto late = source; late.popups = {scene(6)};
@@ -656,6 +743,7 @@ void testNativeTransitions(SDL_Renderer* renderer, const ImageLoader& resources,
         const auto bytes = encode(s); const auto parsed = NativeStompedSave::parse(bytes);
         expect(parsed.roundIndex == s.roundIndex,"Native grid-body position selected the wrong round");
         auto imported = importNativeStomped(renderer,7,resources,parsed); auto& b = *imported.board;
+        RecordedAudio grindAudio; b.setAudio(&grindAudio);
         expect(b.enteringRound() && b.grid().cells[marker] == 9 && b.boardWidth() == int(s.game.words[104]),"Arrival import snapped or reloaded before Update");
         const auto snapshot = captureStomped(b,resources,imported.resource,difficulty);
         saveStomped(directory.path/"arrival.dsv",snapshot);
@@ -671,6 +759,7 @@ void testNativeTransitions(SDL_Renderer* renderer, const ImageLoader& resources,
         for (unsigned tick = 0; tick < 240; ++tick) {
             const int oldOffset = b.horizontalOffset();
             b.update(); resumed->update();
+            expect(grindAudio.loops[0] == (phase == 1 && tick < 6),"Native geometry Grind did not match its six moving frames");
             if (b.horizontalOffset() != oldOffset) {
                 expect(b.aimAngle() == EggFlight::aimAngle(250+b.horizontalOffset(),s.sling.integer(2636),s.sling.integer(2640)),
                     "Imported entry did not re-aim at its saved stationary pointer");
@@ -719,8 +808,8 @@ void testNativeTransitions(SDL_Renderer* renderer, const ImageLoader& resources,
             if (tick == 0 && count >= 200) { expect(b.score() == s.game.words.at(568),"Native clear bonus was awarded twice"); }
             if (b.clearingRound()) { expect(b.gameTime() == source.game.words.at(460),"Imported clearing advanced gameplay time"); }
             if (tick%50 == 0) {
-                b.draw(); expect(SDL_RenderReadPixels(renderer,nullptr,SDL_PIXELFORMAT_ARGB8888,pixels.data(),640*4) == 0,SDL_GetError());
-                resumed->draw(); expect(SDL_RenderReadPixels(renderer,nullptr,SDL_PIXELFORMAT_ARGB8888,otherPixels.data(),640*4) == 0,SDL_GetError());
+                clearFrame(renderer); b.draw(); expect(SDL_RenderReadPixels(renderer,nullptr,SDL_PIXELFORMAT_ARGB8888,pixels.data(),640*4) == 0,SDL_GetError());
+                clearFrame(renderer); resumed->draw(); expect(SDL_RenderReadPixels(renderer,nullptr,SDL_PIXELFORMAT_ARGB8888,otherPixels.data(),640*4) == 0,SDL_GetError());
                 expect(pixels == otherPixels && captureStomped(b,resources,imported.resource,difficulty).state ==
                     captureStomped(*resumed,resources,imported.resource,difficulty).state,"Native clearing/next entry diverged after F5 reload");
             }
@@ -924,10 +1013,10 @@ void testNativeLateFlights(SDL_Renderer* renderer, const ImageLoader& resources,
                 actorBoard.setModalPaused(false);
                 expect(snapshot().state == captureStomped(*copy,resources,game.resource,game.difficulty).state,
                     "Modal pause advanced sidebar speech");
-                actorBoard.draw();
+                clearFrame(renderer); actorBoard.draw();
                 std::vector<std::uint32_t> pixels(640*480), restoredPixels(640*480);
                 expect(SDL_RenderReadPixels(renderer,nullptr,SDL_PIXELFORMAT_ARGB8888,pixels.data(),640*4) == 0,SDL_GetError());
-                copy->draw();
+                clearFrame(renderer); copy->draw();
                 expect(SDL_RenderReadPixels(renderer,nullptr,SDL_PIXELFORMAT_ARGB8888,restoredPixels.data(),640*4) == 0,SDL_GetError());
                 expect(pixels == restoredPixels,"Sidebar body, mouth or balloon drawing changed after reload");
                 SDL_Surface* surface = SDL_CreateRGBSurfaceWithFormatFrom(pixels.data(),640,480,32,640*4,SDL_PIXELFORMAT_ARGB8888);
@@ -1079,8 +1168,8 @@ void testNativeImpulseAndAlert(SDL_Renderer* renderer, const ImageLoader& resour
                     captureStomped(*resumed,resources,game.resource,game.difficulty).state,"Impulse/special alert diverged after F5");
             }
             if (tick%35 == 0) {
-                b.draw(); expect(SDL_RenderReadPixels(renderer,nullptr,SDL_PIXELFORMAT_ARGB8888,pixels.data(),640*4) == 0,SDL_GetError());
-                resumed->draw(); expect(SDL_RenderReadPixels(renderer,nullptr,SDL_PIXELFORMAT_ARGB8888,restoredPixels.data(),640*4) == 0,SDL_GetError());
+                clearFrame(renderer); b.draw(); expect(SDL_RenderReadPixels(renderer,nullptr,SDL_PIXELFORMAT_ARGB8888,pixels.data(),640*4) == 0,SDL_GetError());
+                clearFrame(renderer); resumed->draw(); expect(SDL_RenderReadPixels(renderer,nullptr,SDL_PIXELFORMAT_ARGB8888,restoredPixels.data(),640*4) == 0,SDL_GetError());
                 expect(pixels == restoredPixels,"Impulse/special alert rendering diverged after F5");
             }
         }
@@ -1386,6 +1475,7 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
         bool failed = false;
         try { auto rejected = importNativeStomped(renderer.get(),7,resources,unsupported); } catch (const std::exception&) { failed = true; }
         expect(failed,"A malformed native flight was silently dropped");
+        testFieldShake(renderer.get(),resources,native,parent);
         testNativeActive(renderer.get(),resources,native,parent);
         testNativeScene(renderer.get(),resources,native,parent);
         testNativeTransitions(renderer.get(),resources,native,parent);
@@ -1869,9 +1959,9 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
     for (unsigned tick = 0; tick < 900; ++tick) {
         uninterrupted.update(); resumed->update();
         if (tick%20 == 0) {
-            uninterrupted.draw();
+            clearFrame(renderer.get()); uninterrupted.draw();
             expect(SDL_RenderReadPixels(renderer.get(),nullptr,SDL_PIXELFORMAT_ARGB8888,snapshotPixels.data(),640*4) == 0,SDL_GetError());
-            resumed->draw();
+            clearFrame(renderer.get()); resumed->draw();
             expect(SDL_RenderReadPixels(renderer.get(),nullptr,SDL_PIXELFORMAT_ARGB8888,resumedPixels.data(),640*4) == 0,SDL_GetError());
             expect(snapshotPixels == resumedPixels,"Restored drawing diverged from uninterrupted simulation");
             expect(captureStomped(uninterrupted,resources,"default.egg",1).state == captureStomped(*resumed,resources,"default.egg",1).state,
