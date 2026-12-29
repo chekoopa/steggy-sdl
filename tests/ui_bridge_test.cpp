@@ -1235,6 +1235,99 @@ void testNativeImpulseAndAlert(SDL_Renderer* renderer, const ImageLoader& resour
     std::cout << "Native impulse/damping, suspended entry/clear, special alert and F5 passed\n";
 }
 
+void testNativeMotionExport(SDL_Renderer* renderer, const ImageLoader& resources, NativeStompedSave base,
+    const std::string& resource, int difficulty, const std::filesystem::path& parent)
+{
+    base.grid.serializedTail[23] = 0; base.marks.clear();
+    for (auto& cell : base.grid.cells) { cell &= ~0x100u; }
+    base.game.words[364] = 1;
+    const auto project = [&](const StompedBoardPreview& board) {
+        return captureNativeStomped(board,resources,resource,difficulty,"Motion export",base.thumbnail,12345);
+    };
+    const auto verify = [&](StompedBoardPreview& board, const std::string& artifact, unsigned expectedFlights) {
+        const auto before = captureStomped(board,resources,resource,difficulty);
+        const auto exported = project(board);
+        expect(captureStomped(board,resources,resource,difficulty).state == before.state,"Motion export changed the live state or RNG");
+        const auto parsed = NativeStompedSave::parse(exported.encode());
+        expect(parsed.flights.size() == expectedFlights && parsed.sling.flag(2724) == board.changingCharge(),
+            "Motion export lost a projectile or charge replacement");
+        auto restored = importNativeStomped(renderer,7,resources,parsed);
+        expect(project(*restored.board).encode() == exported.encode(),"Motion state changed on native SAV reload");
+        if (!artifact.empty()) {
+            saveStomped(parent/(artifact+".dsv"),before);
+            // Reference samples are produced after the native reload, with the
+            // same seed. No unsaved MT/selection state is assumed to survive.
+            auto reference = importNativeStomped(renderer,7,resources,parsed);
+            std::ofstream trace(parent/(artifact+".csv")); trace.precision(9);
+            trace << "tick,gameTime,loadedType,loadedY,swapping,offset,heldType,thrownX,thrownY,flights,x0,y0,vx0,vy0,x1,y1,vx1,vy1\n";
+            unsigned samples = 0;
+            for (unsigned tick = 0; tick <= 130; ++tick) {
+                try {
+                    const auto s = project(*reference.board);
+                    trace << tick << ',' << s.game.integer(460) << ',' << (s.loaded ? int(s.loaded->type) : -1) << ',' << (s.loaded ? s.loaded->y : 0)
+                        << ',' << s.sling.flag(2724) << ',' << s.sling.integer(2732) << ',' << (s.held ? int(s.held->type) : -1)
+                        << ',' << (s.thrown ? s.thrown->x : 0) << ',' << (s.thrown ? s.thrown->y : 0) << ',' << s.flights.size();
+                    for (unsigned i = 0; i < 2; ++i) { for (const auto offset : {24u,28u,36u,40u}) {
+                        trace << ',' << (i < s.flights.size() ? s.flights[i].number(offset) : 0);
+                    } }
+                    trace << '\n'; ++samples;
+                } catch (const std::exception&) { break; } // Impact creates the still-unsupported transient scene.
+                reference.board->update();
+            }
+            expect(samples >= 20 && bool(trace),"Motion runtime reference was too short or could not be written");
+        }
+        for (unsigned tick = 0; tick < 12; ++tick) {
+            board.update(); restored.board->update();
+            expect(project(board).encode() == project(*restored.board).encode(),"Projectile, delivery or swap continuation diverged after SAV reload");
+        }
+    };
+    for (const unsigned tick : {0u,1u,20u,29u,30u,40u,43u}) {
+        auto game = importNativeStomped(renderer,7,resources,base); auto& board = *game.board;
+        board.handleEvent(pointer(SDL_MOUSEMOTION,620,421),true);
+        board.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,620,421),true);
+        for (unsigned step = 1; step <= tick; ++step) {
+            if (tick == 43 && step == 40) { board.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,620,421),true); }
+            board.update();
+        }
+        verify(board,tick == 1 ? "native-motion-flight" : tick == 43 ? "native-motion-multiple" : "",tick == 43 ? 2 : 1);
+    }
+    {
+        auto bomb = base; bomb.loaded->type = 0; bomb.loaded->bonus = 0; bomb.loaded->spark = 1.7f;
+        auto game = importNativeStomped(renderer,7,resources,bomb);
+        game.board->handleEvent(pointer(SDL_MOUSEMOTION,620,421),true); game.board->handleEvent(pointer(SDL_MOUSEBUTTONDOWN,620,421),true);
+        game.board->update(); clearFrame(renderer); game.board->draw();
+        const auto projected = project(*game.board);
+        expect(projected.flights[0].integer(4) == 0 && projected.flights[0].number(12) > 0,"Bomb spark phase was not exported");
+        verify(*game.board,"",1);
+    }
+    for (const bool pending : {true,false}) { for (const unsigned offset : pending ? std::vector<unsigned>{0,55} : std::vector<unsigned>{56,2,1}) {
+        auto swap = base; swap.sling.words[2724] = 1; swap.sling.words[2732] = offset;
+        swap.loaded->y += float(offset);
+        if (pending) { swap.replacing = NativeSavedEgg{3,0,0,123,456}; }
+        else { swap.loaded->type = 3; }
+        auto game = importNativeStomped(renderer,7,resources,swap);
+        game.board->handleEvent(pointer(SDL_MOUSEBUTTONDOWN,400,0),true);
+        expect(!game.board->shotInFlight(),"Swap fixture accepted a premature shot");
+        verify(*game.board,pending && offset == 55 ? "native-motion-swap55" : !pending && offset == 1 ? "native-motion-swap1" : "",0);
+        const auto current = project(*game.board);
+        expect(!pending || current.loaded->type == (offset == 55 ? 3u : 1u),"Replacement did not cross the saved handoff boundary");
+    } }
+    for (const unsigned kind : {0u,1u,2u}) {
+        auto feeder = base; feeder.held.reset(); feeder.sling.words[2724] = 0;
+        native_fixture::number(feeder.feeder,16,160.f); feeder.feeder.words[57] = kind == 1; feeder.feeder.words[58] = kind == 2;
+        if (kind == 2) { feeder.held = base.held; }
+        auto game = importNativeStomped(renderer,7,resources,feeder); verify(*game.board,"",0);
+    }
+    {
+        auto flashing = base; NativeSaveFields flash;
+        flash.words = {{12,175},{16,1},{20,15},{24,base.loaded->type}}; flashing.flash = flash;
+        auto game = importNativeStomped(renderer,7,resources,flashing);
+        bool rejected = false; try { project(*game.board); } catch (const std::exception&) { rejected = true; }
+        expect(rejected,"SAV export silently discarded an unsupported charge flash");
+    }
+    std::cout << "Native SAV moving eggs, multi-flight/bomb, delivery clocks and replacement boundaries passed\n";
+}
+
 void testNativeExport(SDL_Renderer* renderer, const ImageLoader& resources, const NativeStompedSave& source,
     const std::filesystem::path& parent)
 {
@@ -1279,10 +1372,8 @@ void testNativeExport(SDL_Renderer* renderer, const ImageLoader& resources, cons
     saveStomped(parent/("native-export-"+std::to_string(imported.difficulty)+".dsv"),before);
     board.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,400,0),true);
     expect(board.shotInFlight(),"Native export fixture could not fire");
-    rejected = false;
-    try { captureNativeStomped(board,resources,imported.resource,imported.difficulty,"Port export",source.thumbnail,12345); }
-    catch (const std::exception&) { rejected = true; }
-    expect(rejected,"Restricted SAV export silently discarded a projectile");
+    const auto moving = captureNativeStomped(board,resources,imported.resource,imported.difficulty,"Port export",source.thumbnail,12345);
+    expect(moving.flights.size() == 1 && moving.thrown && !moving.loaded,"SAV export discarded the launched or carried egg");
     auto fresh = settledBoard(renderer,7,resources,StompedLevels::load(resources,imported.resource),imported.difficulty,12345);
     const auto freshSave = captureNativeStomped(fresh,resources,imported.resource,imported.difficulty,"Fresh port game",source.thumbnail,12345);
     std::uint32_t hatchPeriod = 0;
@@ -1293,6 +1384,7 @@ void testNativeExport(SDL_Renderer* renderer, const ImageLoader& resources, cons
         freshReloaded.board->roundNumber() == 1 && freshReloaded.board->score() == 0,"Fresh port game did not survive original SAV projection");
     saveStomped(parent/("native-export-fresh-"+std::to_string(imported.difficulty)+".dsv"),
         captureStomped(fresh,resources,imported.resource,imported.difficulty));
+    if (imported.difficulty == 1) { testNativeMotionExport(renderer,resources,freshSave,imported.resource,imported.difficulty,parent); }
     std::cout << "Native SAV wire encoding, stable projection, reseeding, live-state preservation and create-only export passed\n";
 }
 

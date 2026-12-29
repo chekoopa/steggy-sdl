@@ -558,9 +558,9 @@ NativeStompedSave StompedSnapshotCodec::exportNative(const StompedBoardPreview& 
     check(!b.arrival_.active_ && !b.progress_.clearing_ && !b.pressure_.lost() && !b.endScreen_ && !b.transitionFailed_,
         "SAV export requires an ordinary playing round");
     check(!b.pressure_.descending_ && b.pressure_.impulse_ == 0,"SAV export requires stationary grid geometry");
-    check(b.flights_.empty() && !b.bandFlight_ && !b.chargeSwap_.active_ && !b.pendingSwap_ && !b.chargeFlash_ &&
-        b.loaded_ && b.feeder_.held_ && !b.feeder_.thrown_ && !b.feeder_.invalid_ && !b.feeder_.selectPending_,
-        "SAV export requires loaded and held eggs without a flight or charge replacement");
+    check(!b.chargeFlash_,"SAV export does not yet support charge flash");
+    check(!b.feeder_.blocked_,"SAV export does not support a blocked egg selection");
+    check(b.flights_.size() <= 1024 && b.chargeSwap_.pending_ == bool(b.pendingSwap_),"Native projectile or replacement state");
     check(b.bonuses_.effects_.empty() && b.bonuses_.collections_.empty() && b.bonuses_.mask_ == 0,
         "SAV export does not yet support active bonuses");
     check(b.falling_.empty() && b.fallingDynamites_.empty() && b.explosions_.empty() && b.shells_.empty() && b.popups_.empty() &&
@@ -623,14 +623,28 @@ NativeStompedSave StompedSnapshotCodec::exportNative(const StompedBoardPreview& 
     real(sling,40,b.launcher_.recoilX_); real(sling,44,b.launcher_.recoilY_);
     sling.words[2636] = b.mouseX_; sling.words[2640] = b.mouseY_; sling.words[2644] = 250+b.arrival_.offset_; sling.words[2648] = 432;
     sling.words[2652] = 24; sling.words[2656] = b.aimGuide_.extension_; sling.words[2664] = b.aimGuide_.terminalOffset_;
-    sling.words[2668] = b.aimGuide_.red_; sling.words[2672] = b.aimGuide_.cyan_; sling.words[2724] = sling.words[2732] = 0;
-    s.loaded = NativeSavedEgg{b.loaded_->type_,b.loaded_->bonus_,b.loadedSpark_,b.loaded_->x_,b.loaded_->y_};
-    const auto& held = *b.feeder_.held_; s.held = NativeSavedEgg{held.egg.type,held.egg.bonus,held.spark,held.x,held.y};
+    sling.words[2668] = b.aimGuide_.red_; sling.words[2672] = b.aimGuide_.cyan_;
+    sling.words[2724] = b.chargeSwap_.active_; sling.words[2732] = b.chargeSwap_.offset_;
+    if (b.loaded_) { s.loaded = NativeSavedEgg{b.loaded_->type_,b.loaded_->bonus_,b.loadedSpark_,b.loaded_->x_,b.loaded_->y_}; }
+    if (b.pendingSwap_) { s.replacing = NativeSavedEgg{b.pendingSwap_->type,b.pendingSwap_->bonus,0,0,0}; }
+    const auto carried = [](const std::optional<CarriedEgg>& egg) -> std::optional<NativeSavedEgg> {
+        if (!egg) { return {}; }
+        return NativeSavedEgg{egg->egg.type,egg->egg.bonus,egg->spark,egg->x,egg->y};
+    };
+    s.held = carried(b.feeder_.held_); s.thrown = carried(b.feeder_.thrown_);
     auto& feeder = s.feeder;
     real(feeder,12,b.feeder_.bob_); real(feeder,16,b.feeder_.hidden_); feeder.words[20] = b.feeder_.phase_;
     real(feeder,24,4.f); real(feeder,28,b.feeder_.throwVy_); feeder.words[40] = 0; feeder.words[44] = 1000;
     feeder.words[48] = b.feeder_.specialAlert_; feeder.words[52] = std::uint32_t(b.feeder_.alertTicks_);
-    feeder.words[56] = b.feeder_.alertVisible_; feeder.words[57] = feeder.words[58] = 0;
+    feeder.words[56] = b.feeder_.alertVisible_; feeder.words[57] = b.feeder_.selectPending_; feeder.words[58] = b.feeder_.invalid_;
+    for (const auto& flight : b.flights_) {
+        check(flight.egg.state_ == EggFlight::State::Flying,"Native export requires an unresolved projectile");
+        NativeSaveFields f;
+        f.words = {{4,flight.egg.type_},{8,flight.egg.bonus_},{32,flight.foreground},{44,0},{48,std::uint32_t(-1)},{52,std::uint32_t(-1)}};
+        real(f,12,flight.spark); real(f,24,flight.egg.x_); real(f,28,flight.egg.y_);
+        real(f,36,flight.egg.vx_); real(f,40,flight.egg.vy_);
+        s.flights.push_back(std::move(f));
+    }
     s.caption.words = {{12,0},{16,0},{28,0},{20,0},{24,1}};
     return s;
 }
