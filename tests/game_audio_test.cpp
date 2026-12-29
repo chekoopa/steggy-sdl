@@ -113,8 +113,9 @@ int main(int argc, char** argv)
             SDL_Delay(50); output.nonzero = false; SDL_Delay(100);
             expect(!output.nonzero && audio.musicPlaying(),"Music mute stopped playback or leaked PCM output");
             for (const auto* name : {"click","rubbershot","egglands","breakegg","explosion","warning","footfall","footlands","inchypop","xgameover",
-                "popbonus","scoremultiplier","mama1","reward","xwelcometodynomite"}) { audio.sound(name); }
-            expect(audio.loadedEffects() == 16,"User Ogg/WAV effects did not decode"); // Includes grind loaded before the first shot.
+                "popbonus","scoremultiplier","mama1","reward","xwelcometodynomite",
+                "blastit","charge","kaboom","fireinthehole"}) { audio.sound(name); }
+            expect(audio.loadedEffects() == 20,"User Ogg/WAV effects, including all four Tank voices, did not decode"); // Includes grind loaded before the first shot.
             audio.loop(SoundLoop::Grind,true); audio.loop(SoundLoop::Rumble,true);
             expect(Mix_Playing(0) && Mix_Playing(1),"User loop files did not decode");
             audio.music(MusicCue::Silent);

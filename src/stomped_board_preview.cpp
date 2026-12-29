@@ -50,7 +50,7 @@ StompedBoardPreview::StompedBoardPreview(SDL_Renderer* renderer, Uint32 windowId
       optionsButton_(1, *this, buttons_, {207,0,89,32}, {207,34,89,33}),
       exitButton_(2, *this, buttons_, {0,53,97,29}, {98,53,97,29}),
       pauseButton_(3, *this, pauseButtons_, {0,0,25,24}, {25,0,25,24}),
-      saveButton_(4, *this, pauseButtons_, {102,0,25,24}, {127,0,25,24}),
+      saveButton_(4, *this, pauseButtons_, {100,0,25,24}, {125,0,25,24}),
       host_(windowId)
 {
     if (eggs_.bounds().w != 700 || eggs_.bounds().h != 39 || background_.bounds().w != 490 ||

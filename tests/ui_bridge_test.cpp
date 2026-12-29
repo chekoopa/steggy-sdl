@@ -1235,12 +1235,80 @@ void testNativeImpulseAndAlert(SDL_Renderer* renderer, const ImageLoader& resour
     std::cout << "Native impulse/damping, suspended entry/clear, special alert and F5 passed\n";
 }
 
+void testTankVoices(SDL_Renderer* renderer, const ImageLoader& resources, const StompedLevels& original)
+{
+    constexpr const char* voices[] = {"","fireinthehole","charge","kaboom","blastit"};
+    const auto shot = [&](bool danger, bool bomb, unsigned seed) {
+        auto levels = original; auto& round = levels.rounds[levels.startingRound(1)];
+        round.grid.cells.fill(0); round.grid.attachments.clear(); round.grid.originY = danger ? 340.f : 25.f;
+        round.grid.lastRow = 1; round.grid.cells[0] = 2;
+        std::fill(round.grid.serializedTail.begin()+12,round.grid.serializedTail.end(),0);
+        round.grid.setEggTypeLimit(5);
+        for (int column = 3; column <= 6; ++column) { round.grid.cells[column*100] = 1; }
+        round.grid.cells[401] = 1;
+        round.eggSequence.fill(1); round.eggSequence[0] = bomb ? 0 : 1; round.extraSequence.fill(0);
+        auto board = settledBoard(renderer,7,resources,std::move(levels),1,seed);
+        RecordedAudio audio; board.setAudio(&audio);
+        board.handleEvent(pointer(SDL_MOUSEMOTION,400,0),true);
+        board.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,400,0),true);
+        for (unsigned tick = 0; tick < 200 && board.shotInFlight(); ++tick) { board.update(); }
+        expect(!board.shotInFlight() && (bomb || board.lastResolution().matched.size() >= 5),"Tank voice fixture did not resolve its intended shot");
+        unsigned emitted = 0;
+        for (unsigned word = 1; word <= 4; ++word) {
+            emitted += unsigned(std::count(audio.sounds.begin(),audio.sounds.end(),voices[word]));
+        }
+        if (danger) {
+            expect(board.pressure().dangerTicks() && board.tank().pose() == Tank::Pose::Blink && emitted == 0,
+                "Danger failed to suppress Tank speech at the gameplay/audio boundary");
+            return 0u;
+        }
+        const auto word = board.tank().wordFrame();
+        expect(board.tank().pose() == Tank::Pose::Speaking && emitted == 1 &&
+            std::count(audio.sounds.begin(),audio.sounds.end(),voices[word]) == 1,
+            "Tank's selected speech did not emit exactly one corresponding voice");
+        expect(!bomb || word == 3,"Bomb emitted another voice instead of Kaboom");
+        const auto voice = std::find(audio.sounds.begin(),audio.sounds.end(),voices[word]);
+        const auto explosion = std::find(audio.sounds.begin(),audio.sounds.end(),"explosion");
+        expect(bomb ? voice < explosion : explosion < voice,"Tank voice order relative to destruction differs from native calls");
+        return 1u<<(word-1);
+    };
+    unsigned seen = 0;
+    for (unsigned seed = 1; seed <= 32 && seen != 15; ++seed) { seen |= shot(false,false,seed); }
+    expect(seen == 15,"Tank voice scenarios did not cover all four original phrases");
+    shot(false,true,24690); shot(true,false,24690); shot(true,true,24690);
+    std::cout << "Tank four voices, single dispatch, bomb/destruction ordering and danger suppression passed\n";
+}
+
 void testSaveSlots(SDL_Renderer* renderer, SDL_Surface* surface, const ImageLoader& resources, const std::filesystem::path& parent)
 {
     TestDirectory directory(parent); const auto quick = directory.path/"stomped.dsv";
     const auto original = resources.readBinary("slot4.sav",32*1024*1024);
     TitlePreview title(renderer,7,resources,"properties/default.xml",{}, {}, {},{},quick);
     title.loadNativeSave("slot4.sav"); title.draw();
+    const auto buttonAtlas = resources.load("images/pausebuttons",false);
+    const auto expectSaveButton = [&](int sourceX, int pressedOffset) {
+        clearFrame(renderer); title.draw();
+        SDL_Rect area{32+pressedOffset,285+pressedOffset,25,24};
+        std::array<Uint32,25*24> pixels{};
+        expect(SDL_RenderReadPixels(renderer,&area,SDL_PIXELFORMAT_ARGB8888,pixels.data(),25*4) == 0,SDL_GetError());
+        unsigned checked = 0;
+        for (int y = 0; y < 24; ++y) { for (int x = 0; x < 25; ++x) {
+            const auto expected = buttonAtlas.pixels[y*buttonAtlas.width+sourceX+x];
+            if ((expected>>24) == 255) {
+                expect((pixels[y*25+x]&0xffffff) == (expected&0xffffff),"Save icon crop or pressed offset differs from native atlas frames 4/5");
+                ++checked;
+            }
+        } }
+        expect(checked > 50,"Save icon comparison did not cover enough opaque pixels");
+    };
+    expectSaveButton(100,0);
+    title.handleEvent(pointer(SDL_MOUSEMOTION,44,297),true); expectSaveButton(125,0);
+    title.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,44,297),true); expectSaveButton(125,1);
+    expect(!title.saveDialog(),"Save icon opened its dialog on press");
+    title.handleEvent(pointer(SDL_MOUSEMOTION,400,200),true);
+    title.handleEvent(pointer(SDL_MOUSEBUTTONUP,400,200),true); title.update();
+    expect(!title.saveDialog(),"Dragging out of the save icon still opened its dialog");
+    expectSaveButton(100,0);
     const auto click = [&](int x, int y) {
         title.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,x,y),true); title.handleEvent(pointer(SDL_MOUSEBUTTONUP,x,y),true); title.update();
     };
@@ -1941,6 +2009,7 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
     expect(title.showingBoard() && title.boardRound() == 18 && title.boardTitle() == "Not so Easy",
         "Let's Play did not load the Hard starting record");
     const auto originalLevels = StompedLevels::load(resources, "default.egg");
+    testTankVoices(renderer.get(),resources,originalLevels);
     const auto& originalRound = originalLevels.rounds[18];
     expect(title.board()->enteringRound() && !title.board()->changingCharge() &&
         title.board()->grid().originY == RoundArrival::offscreenY(title.board()->grid()) &&
