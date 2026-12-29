@@ -36,6 +36,7 @@ public:
     void handleEvent(const SDL_Event& event, bool focused);
     void update();
     void draw();
+    void drawGameOver() const;
     void setAudio(AudioSink* audio);
     void startMusicOnShot() { audioStartOnShot_ = true; }
     const ComboAnnouncements& announcer() const { return *announcements_; }

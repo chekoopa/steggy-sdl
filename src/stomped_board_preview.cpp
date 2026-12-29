@@ -820,12 +820,6 @@ void StompedBoardPreview::draw()
             };
             title(caption,110); title(round().title,135);
         }
-        if (!endScreen_ && pressure_.phase() == StompedPressure::Phase::GameOver && pressure_.gameOverAlpha()) {
-            const auto alpha = static_cast<Uint8>(pressure_.gameOverAlpha());
-            const int x = 250-gameOver_.bounds().w/2, y = 240-gameOver_.bounds().h/2;
-            gameOver_.drawRegion(field,gameOver_.bounds(),x+3,y+3,{0,0,0,alpha});
-            gameOver_.drawRegion(field,gameOver_.bounds(),x,y,{255,255,255,alpha});
-        }
         // 0x406D60 follows 0x40FFC0 and paints the generic particle lists.
         drawSceneEffects(field);
         for (const auto& popup : popups_) {
@@ -842,6 +836,18 @@ void StompedBoardPreview::draw()
     }
     host_.draw(renderer_);
     if (!appSidebar_) { drawSidebar(); }
+    if (!appSidebar_) { drawGameOver(); }
+}
+
+void StompedBoardPreview::drawGameOver() const
+{
+    // 0x40FA80 draws this AFTER the generic draw, including game+324 (Inchy).
+    if (endScreen_ || pressure_.phase() != StompedPressure::Phase::GameOver || !pressure_.gameOverAlpha()) { return; }
+    SdlUiGraphics field(renderer_,150,0); field.ClipRect(0,0,490,480);
+    const auto alpha = static_cast<Uint8>(pressure_.gameOverAlpha());
+    const int x = 250-gameOver_.bounds().w/2, y = 240-gameOver_.bounds().h/2;
+    gameOver_.drawRegion(field,gameOver_.bounds(),x+3,y+3,{0,0,0,alpha});
+    gameOver_.drawRegion(field,gameOver_.bounds(),x,y,{255,255,255,alpha});
 }
 
 void StompedBoardPreview::drawScorePopup(const ScorePopup& popup)

@@ -286,7 +286,7 @@ int runPlatform(const Options& options)
     const auto syncAudio = [&] {
         if (!audio || !titlePreview) { return; }
         audio->volume(titlePreview->options() ? titlePreview->options()->settings() : titlePreview->settings());
-        audio->pause(!platform.focused() || titlePreview->paused());
+        audio->pause(!platform.focused() || titlePreview->paused(),!platform.focused());
     };
     syncAudio();
     const auto handleEvent = [&](const SDL_Event& event) {

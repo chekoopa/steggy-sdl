@@ -15,7 +15,8 @@ public:
     void music(MusicCue) override;
     void volume(const GameSettings&);
     void pause(bool);
-    void update(); // One 10 ms output tick; paused output clocks remain frozen.
+    void pause(bool effectsPaused, bool musicPaused);
+    void update(); // One 10 ms music tick; gameplay pause leaves music running.
     bool available() const;
     bool musicPlaying() const;
     int musicOrder() const;

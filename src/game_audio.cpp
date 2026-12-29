@@ -13,7 +13,8 @@
 struct GameAudio::Impl {
     const ImageLoader& resources;
     bool initialized = false, device = false, mixerInitialized = false;
-    std::atomic<bool> paused{false};
+    std::atomic<bool> effectsPaused{false};
+    std::atomic<bool> musicPaused{false};
     std::atomic<int> musicVolume{MIX_MAX_VOLUME};
     std::map<std::string,Mix_Chunk*> chunks;
     struct Player {
@@ -58,7 +59,7 @@ struct GameAudio::Impl {
     static void SDLCALL renderMusic(void* userdata, Uint8* stream, int length) {
         auto& self = *static_cast<Impl*>(userdata);
         SDL_memset(stream,0,length);
-        if (self.paused) { return; }
+        if (self.musicPaused) { return; }
         std::array<Sint16,4096> pcm{};
         for (const auto& owned : self.players) {
             if (!owned || !owned->enabled) { continue; }
@@ -114,7 +115,7 @@ double GameAudio::musicGain(MusicCue cue) const {
     const auto i = unsigned(cue); return i < 3 ? impl_->fades.track(i).gain : 0;
 }
 void GameAudio::update() {
-    if (!available() || impl_->paused) { return; }
+    if (!available() || impl_->musicPaused) { return; }
     impl_->fades.update(); impl_->publishFades();
 }
 std::size_t GameAudio::loadedEffects() const
@@ -130,14 +131,21 @@ void GameAudio::volume(const GameSettings& settings)
 }
 void GameAudio::pause(bool value)
 {
-    if (!available() || impl_->paused == value) { return; }
-    impl_->paused = value;
-    if (value) { Mix_PauseMusic(); Mix_Pause(-1); }
-    else { Mix_ResumeMusic(); Mix_Resume(-1); }
+    pause(value,value);
+}
+void GameAudio::pause(bool effectsPaused, bool musicPaused)
+{
+    if (!available()) { return; }
+    if (impl_->musicPaused.exchange(musicPaused) != musicPaused) {
+        if (musicPaused) { Mix_PauseMusic(); } else { Mix_ResumeMusic(); }
+    }
+    if (impl_->effectsPaused.exchange(effectsPaused) != effectsPaused) {
+        if (effectsPaused) { Mix_Pause(-1); } else { Mix_Resume(-1); }
+    }
 }
 void GameAudio::sound(const char* name)
 {
-    if (!available() || (impl_->paused && std::string(name) != "click")) { return; }
+    if (!available() || (impl_->effectsPaused && std::string(name) != "click")) { return; }
     if (auto* chunk = impl_->chunk(name)) { Mix_PlayChannel(-1,chunk,0); }
 }
 void GameAudio::loop(SoundLoop which, bool enabled)
@@ -147,7 +155,7 @@ void GameAudio::loop(SoundLoop which, bool enabled)
     impl_->loops[index] = enabled;
     if (!enabled) { Mix_HaltChannel(int(index)); return; }
     if (auto* chunk = impl_->chunk(index == 0 ? "grind" : "footfallrumble")) {
-        Mix_PlayChannel(int(index),chunk,-1); if (impl_->paused) { Mix_Pause(int(index)); }
+        Mix_PlayChannel(int(index),chunk,-1); if (impl_->effectsPaused) { Mix_Pause(int(index)); }
     }
 }
 void GameAudio::music(MusicCue cue)
@@ -181,5 +189,5 @@ void GameAudio::music(MusicCue cue)
     impl_->cue = cue; impl_->fades.transition(cue);
     if (cue != MusicCue::StompedReady) { impl_->players[unsigned(cue)] = std::move(incoming); }
     impl_->publishFades(); Mix_HookMusic(Impl::renderMusic,impl_.get());
-    if (!impl_->paused) { Mix_ResumeMusic(); }
+    if (!impl_->musicPaused) { Mix_ResumeMusic(); }
 }

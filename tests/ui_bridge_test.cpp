@@ -2196,6 +2196,23 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
         for (unsigned tick = 0; tick < 5; ++tick) { over.update(); }
         expect(over.gameOverPose().mouth == 1,"Game Over mouth did not resume from pause");
         over.draw(); expect(SDL_SaveBMP(surface.get(),(parent/"inchy-game-over-speaking.bmp").u8string().c_str()) == 0,SDL_GetError());
+        const auto text = newGameLossResources.load("images/gameover");
+        const auto body = newGameLossResources.load("images/inchy-large");
+        const int textX = 400-int(text.width)/2, textY = 240-int(text.height)/2;
+        std::vector<std::uint32_t> pixels(640*480);
+        expect(SDL_RenderReadPixels(renderer.get(),nullptr,SDL_PIXELFORMAT_ARGB8888,pixels.data(),640*4) == 0,SDL_GetError());
+        unsigned overlap = 0;
+        for (int y = std::max(60,textY); y < std::min(218,textY+int(text.height)); ++y) {
+            for (int x = std::max(190,textX); x < std::min(352,textX+int(text.width)); ++x) {
+                const auto actorPixel = body.pixels[std::size_t(y-60)*body.width+x-190];
+                const auto wordPixel = text.pixels[std::size_t(y-textY)*text.width+x-textX];
+                if ((actorPixel>>24) == 255 && (wordPixel>>24) == 255 && (actorPixel&0xffffff) != (wordPixel&0xffffff)) {
+                    ++overlap;
+                    expect((pixels[y*640+x]&0xffffff) == (wordPixel&0xffffff),"Inchy covers the opaque Game Over lettering");
+                }
+            }
+        }
+        expect(overlap > 0,"Game Over fixture did not exercise the Inchy/text overlap");
     }
     for (unsigned remaining : {1u,350u}) {
         TitlePreview over(renderer.get(),7,newGameLossResources,"properties/default.xml");

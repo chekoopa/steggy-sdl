@@ -6,6 +6,7 @@
 #include <iostream>
 #include <chrono>
 #include <atomic>
+#include <algorithm>
 #include <cmath>
 
 namespace {
@@ -74,6 +75,16 @@ int main(int argc, char** argv)
                 expect(audio.musicPlaying(),"User IT file failed to decode");
                 expect(audio.musicOrder() == (cue == MusicCue::Intro ? 22 : cue == MusicCue::GameOver ? 35 : 0),"IT player started at the wrong order");
                 expect(output.nonzero,"IT callback produced no PCM output");
+                audio.pause(true,false);
+                audio.loop(SoundLoop::Grind,true);
+                expect(Mix_Paused(0) && !Mix_PausedMusic(),"Gameplay pause did not separate effects from music");
+                const double runningGain = audio.musicGain(cue);
+                for (unsigned tick = 0; tick < 25; ++tick) { audio.update(); }
+                expect(std::abs(audio.musicGain(cue)-std::min(1.,runningGain+.05)) < 1e-10,
+                    "Gameplay pause stopped the music fade");
+                output.nonzero = false; SDL_Delay(100);
+                expect(output.nonzero,"Gameplay/modal pause silenced the IT stream");
+                audio.loop(SoundLoop::Grind,false);
                 audio.pause(true); expect(Mix_PausedMusic(),"IT music pause failed");
                 const double gain = audio.musicGain(cue);
                 for (unsigned tick = 0; tick < 50; ++tick) { audio.update(); }

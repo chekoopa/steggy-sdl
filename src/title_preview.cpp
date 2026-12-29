@@ -477,6 +477,7 @@ void TitlePreview::draw()
         SdlUiGraphics field(renderer_,150,0); field.ClipRect(0,0,490,480);
         menu_->drawInchy(field,40,60,InchyIntroKind::GameOver,gameOverTicks_);
     }
+    if (board_) { board_->drawGameOver(); }
     if (options_) { options_->draw(); }
     if (exit_) { exit_->draw(); }
     if (newGame_) { newGame_->draw(); }
