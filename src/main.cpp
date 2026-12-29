@@ -1,4 +1,5 @@
 #include "game_audio.h"
+#include "app_options.h"
 #include <SDL.h>
 #include "image_loader.h"
 #include "bitmap_font.h"
@@ -9,13 +10,11 @@
 
 #include <algorithm>
 #include <array>
-#include <charconv>
 #include <iostream>
 #include <limits>
 #include <memory>
 #include <stdexcept>
 #include <string>
-#include <string_view>
 
 namespace {
 
@@ -23,83 +22,6 @@ int reportSdlError(const char* operation)
 {
     std::cerr << operation << " failed: " << SDL_GetError() << '\n';
     return 1;
-}
-
-struct Options {
-    bool smokeTest = false;
-    bool verifyImages = false;
-    bool verifyFonts = false;
-    bool titlePreview = false;
-    std::filesystem::path dataDirectory = "data-original";
-    std::string imageName;
-    std::string fontName;
-    std::optional<std::string> text;
-    std::string stringId;
-    std::string propertiesFile = "properties/default.xml";
-    std::string nativeSave;
-    int wrapWidth = 600;
-};
-
-Options parseOptions(int argc, char** argv)
-{
-    Options options;
-    for (int index = 1; index < argc; ++index) {
-        const std::string_view argument(argv[index]);
-        if (argument == "--smoke-test") {
-            options.smokeTest = true;
-        } else if (argument == "--verify-images") {
-            options.verifyImages = true;
-        } else if (argument == "--verify-fonts") {
-            options.verifyFonts = true;
-        } else if (argument == "--title-preview") {
-            options.titlePreview = true;
-        } else if ((argument == "--data-dir" || argument == "--image" || argument == "--font" ||
-                    argument == "--text" || argument == "--string-id" || argument == "--properties" ||
-                    argument == "--wrap-width" || argument == "--native-save") && index + 1 < argc) {
-            const std::string value(argv[++index]);
-            if (argument == "--data-dir") {
-                options.dataDirectory = std::filesystem::u8path(value);
-            } else if (argument == "--native-save") {
-                options.nativeSave = value;
-                options.titlePreview = true;
-            } else if (argument == "--image") {
-                options.imageName = value;
-            } else if (argument == "--font") {
-                options.fontName = value;
-            } else if (argument == "--text") {
-                options.text = value;
-            } else if (argument == "--string-id") {
-                options.stringId = value;
-            } else if (argument == "--properties") {
-                options.propertiesFile = value;
-            } else {
-                const auto parsed = std::from_chars(value.data(), value.data() + value.size(), options.wrapWidth);
-                if (parsed.ec != std::errc{} || parsed.ptr != value.data() + value.size() || options.wrapWidth < 0) {
-                    throw std::invalid_argument("--wrap-width requires a nonnegative integer");
-                }
-            }
-        } else {
-            throw std::invalid_argument("Usage: dynomite-sdl [--smoke-test] [--data-dir PATH] "
-                "[--image RESOURCE] [--font DESCRIPTOR] [--text TEXT | --string-id ID] "
-                "[--properties XML] [--wrap-width PIXELS] [--verify-images] [--verify-fonts] [--title-preview] [--native-save RESOURCE]");
-        }
-    }
-    if (options.text && !options.stringId.empty()) {
-        throw std::invalid_argument("Choose --text or --string-id");
-    }
-    if ((options.verifyImages || options.verifyFonts) && (!options.imageName.empty() ||
-        !options.fontName.empty() || options.text || !options.stringId.empty() || options.smokeTest ||
-        options.titlePreview)) {
-        throw std::invalid_argument("Resource verification runs separately from preview and smoke test");
-    }
-    if (options.titlePreview && (!options.imageName.empty() || !options.fontName.empty() ||
-        options.text || !options.stringId.empty())) {
-        throw std::invalid_argument("Title preview runs separately from image/text preview");
-    }
-    if (options.fontName.empty() && (options.text || !options.stringId.empty())) {
-        options.fontName = "data/TinyFont.txt";
-    }
-    return options;
 }
 
 int verifyImages(const ImageLoader& loader)
@@ -151,7 +73,7 @@ int verifyFonts(const ImageLoader& resources, const std::string& propertiesFile)
     return failures == 0 ? 0 : 1;
 }
 
-int runPlatform(const Options& options)
+int runPlatform(const AppOptions& options)
 {
     const bool smokeTest = options.smokeTest;
     // These are the common framework's defaults. Game-specific setup is pending.
@@ -176,7 +98,7 @@ int runPlatform(const Options& options)
     } cursorRestore;
 
     std::unique_ptr<SDL_Window, decltype(&SDL_DestroyWindow)> window(
-        SDL_CreateWindow("Dynomite SDL - platform bootstrap",
+        SDL_CreateWindow(options.titlePreview ? "Dynomite SDL" : "Dynomite SDL - diagnostics",
             SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
             logicalWidth, logicalHeight, windowFlags),
         SDL_DestroyWindow);
@@ -448,13 +370,15 @@ int runPlatform(const Options& options)
 
 int main(int argc, char** argv)
 {
-    Options options;
+    AppOptions options;
     try {
-        options = parseOptions(argc, argv);
+        options = parseAppOptions(argc, argv);
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 2;
     }
+
+    if (options.help) { std::cout << appUsage(); return 0; }
 
     SDL_SetMainReady();
     const Uint32 initializationFlags = (options.verifyImages || options.verifyFonts) ? 0 :
@@ -466,6 +390,12 @@ int main(int argc, char** argv)
     }
     int result = 1;
     try {
+        if (!options.platformTest) {
+            std::unique_ptr<char, decltype(&SDL_free)> base(SDL_GetBasePath(), SDL_free);
+            if (!base) { throw std::runtime_error(std::string("SDL_GetBasePath failed: ")+SDL_GetError()); }
+            options.dataDirectory = resolveDataDirectory(options,std::filesystem::u8path(base.get()),std::filesystem::current_path());
+            std::cout << "Game data: " << options.dataDirectory.u8string() << '\n';
+        }
         if (options.verifyImages || options.verifyFonts) {
             const ImageLoader resources(options.dataDirectory);
             result = 0;
@@ -480,6 +410,9 @@ int main(int argc, char** argv)
         }
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
+        if (options.titlePreview && !options.smokeTest) {
+            SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR,"Dynomite SDL",error.what(),nullptr);
+        }
     }
     SDL_Quit();
     return result;
