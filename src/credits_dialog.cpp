@@ -28,7 +28,7 @@ void CreditsDialog::layout()
 void CreditsDialog::ButtonDepress(int id)
 {
     if (id == 2022) { close_ = true; }
-    else { url_ = id == 0 ? "http://www.raptisoft.com" : "http://www.futurecrew.com/skaven"; }
+    else { url_ = id == 0 ? "http://www.raptisoft.com" : "https://soundcloud.com/skaven252"; }
 }
 void CreditsDialog::handleEvent(const SDL_Event& event, bool focused)
 {
