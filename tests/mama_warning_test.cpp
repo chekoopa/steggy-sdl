@@ -55,6 +55,9 @@ void testFieldShake()
     expect(fieldShakeOffset(false,true,100,next) == std::pair<int,int>{-1,0} && calls == 4,"Grind did not enable the same field shake");
     expect(fieldShakeOffset(false,true,1,next) == std::pair<int,int>{-1,0} && calls == 6,"Overlapping shake triggers changed the MT budget");
     expect(fieldShakeOffset(true,true,1,next) == std::pair<int,int>{0,0} && calls == 6,"Game Over continued random field shake");
+    expect(fieldShakeOffset(false,false,2,next,true) == std::pair<int,int>{-1,0} && calls == 8,"Optional danger shake did not use two MT draws");
+    expect(fieldShakeOffset(false,true,1,next,true) == std::pair<int,int>{-1,0} && calls == 10,"Optional overlapping triggers changed the MT budget");
+    expect(fieldShakeOffset(true,false,2,next,true) == std::pair<int,int>{0,0} && calls == 10,"Optional danger shake continued in Game Over");
     for (unsigned x = 0; x < 2; ++x) { for (unsigned y = 0; y < 2; ++y) {
         unsigned index = 0;
         const auto bits = [&] { return index++ ? y+100 : x+100; };

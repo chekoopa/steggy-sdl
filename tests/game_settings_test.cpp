@@ -43,23 +43,23 @@ int main(int argc, char** argv)
         const auto path = std::filesystem::u8path(argv[1])/"settings-test.ini";
         std::filesystem::remove(path);
         auto s = loadGameSettings(path);
-        expect(s.musicVolume == 0.85 && s.soundVolume == 0.85 && !s.fullscreen && !s.customCursors,"Settings defaults differ");
-        s = {0.25,1,true,true}; saveGameSettings(path,s);
+        expect(s.musicVolume == 0.85 && s.soundVolume == 0.85 && !s.fullscreen && !s.customCursors && !s.dangerLineShake,"Settings defaults differ");
+        s = {0.25,1,true,true,true}; saveGameSettings(path,s);
         auto loaded = loadGameSettings(path);
-        expect(loaded.musicVolume == 0.25 && loaded.soundVolume == 1 && loaded.fullscreen && loaded.customCursors,"Settings did not round-trip");
+        expect(loaded.musicVolume == 0.25 && loaded.soundVolume == 1 && loaded.fullscreen && loaded.customCursors && loaded.dangerLineShake,"Settings did not round-trip");
         s = {0,0.125,false,false}; saveGameSettings(path,s); loaded = loadGameSettings(path);
-        expect(loaded.musicVolume == 0 && loaded.soundVolume == 0.125 && !loaded.fullscreen && !loaded.customCursors,"Replacing settings failed");
+        expect(loaded.musicVolume == 0 && loaded.soundVolume == 0.125 && !loaded.fullscreen && !loaded.customCursors && !loaded.dangerLineShake,"Replacing settings failed");
         try { auto bad = s; bad.musicVolume = 2; saveGameSettings(path,bad); throw std::runtime_error("Invalid volume saved"); }
         catch (const std::invalid_argument&) {}
         expect(loadGameSettings(path).soundVolume == 0.125,"Invalid settings overwrote the old file");
-        for (const char* text : {"music=nan\n","sound=1.5\n","fullscreen=yes\n","music=0.5garbage\n"}) {
+        for (const char* text : {"music=nan\n","sound=1.5\n","fullscreen=yes\n","music=0.5garbage\n","danger_line_shake=yes\n","danger_line_shake=2\n"}) {
             { std::ofstream out(path); out << text; }
             bool rejected = false;
             try { loadGameSettings(path); } catch (const std::exception&) { rejected = true; }
             expect(rejected,"Malformed preference was accepted");
         }
         { std::ofstream out(path); out << "music=0.5\r\nfuture_setting=1\r\n"; }
-        expect(loadGameSettings(path).musicVolume == 0.5,"CRLF or future preferences were not supported");
+        expect(loadGameSettings(path).musicVolume == 0.5 && !loadGameSettings(path).dangerLineShake,"Legacy settings, CRLF or future preferences were not supported");
         std::filesystem::remove(path); controls();
         std::cout << "Settings persistence, slider capture and checkbox press passed\n";
         return 0;

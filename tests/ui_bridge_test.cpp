@@ -619,6 +619,20 @@ void testFieldShake(SDL_Renderer* renderer, const ImageLoader& resources, const 
             "Lower-line danger suppressed the independent last-shot shake");
         auto actualShot = *atLastShot.board->visualRandom();
         expect(predictedShot.Next() == actualShot.Next(),"Danger plus last shot changed the two-draw MT budget");
+        expect(!board.dangerLineShake(),"Optional danger shake is enabled by default");
+        board.setDangerLineShake(true);
+        for (unsigned frame = 0; frame < 8; ++frame) {
+            auto predicted = *board.visualRandom();
+            const int dx = bottom > 352 ? int(predicted.Next()&1u)-1 : 0;
+            const int dy = bottom > 352 ? int(predicted.Next()&1u)-1 : 0;
+            render(board,pixels);
+            expect(board.fieldDrawOffset().x == dx && board.fieldDrawOffset().y == dy,"Optional danger shake ignored the sampled lower edge");
+            auto observed = *board.visualRandom(); expect(predicted.Next() == observed.Next(),"Optional danger shake changed its MT budget");
+        }
+        board.setDangerLineShake(false); render(board,pixels);
+        expect(board.fieldDrawOffset().x == 0 && board.fieldDrawOffset().y == 0,"Disabling optional danger shake retained its offset");
+        // Keep the reload pair on the same MT sequence after the optional draws.
+        *reloaded->visualRandom() = *board.visualRandom();
         if (bottom == 352) {
             // The first update moves down one pixel after sampling 352. The
             // following update sees 353 and activates danger, without adding
@@ -1825,6 +1839,57 @@ void testSaveSlots(SDL_Renderer* renderer, SDL_Surface* surface, const ImageLoad
     std::cout << "Save slots, description, overwrite, failure/retry, native preservation and paged Continue passed\n";
 }
 
+void testExtendedOptions(SDL_Renderer* renderer, const ImageLoader& resources, const std::filesystem::path& parent)
+{
+    const auto properties = Properties::parse(resources.readText("properties/default.xml"));
+    OptionsDialog dialog(renderer,7,resources,properties,{});
+    const auto click = [&](int x, int y) {
+        dialog.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,x,y),true);
+        dialog.handleEvent(pointer(SDL_MOUSEBUTTONUP,x,y),true); dialog.update();
+    };
+    const auto capture = [&](const char* name) {
+        clearFrame(renderer); dialog.draw();
+        std::vector<std::uint32_t> pixels(640*480);
+        expect(SDL_RenderReadPixels(renderer,nullptr,SDL_PIXELFORMAT_ARGB8888,pixels.data(),640*4) == 0,SDL_GetError());
+        auto* surface = SDL_CreateRGBSurfaceWithFormatFrom(pixels.data(),640,480,32,640*4,SDL_PIXELFORMAT_ARGB8888);
+        expect(surface != nullptr,SDL_GetError());
+        const int result = SDL_SaveBMP(surface,(parent/name).u8string().c_str()); SDL_FreeSurface(surface);
+        expect(result == 0,SDL_GetError());
+    };
+    expect(!dialog.showingExtendedOptions() && !dialog.settings().dangerLineShake,"Options did not start on its main page");
+    capture("options-extended-entry.bmp");
+    dialog.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,400,300),true);
+    expect(!dialog.showingExtendedOptions(),"Extended Options opened on press");
+    dialog.handleEvent(pointer(SDL_MOUSEBUTTONUP,400,300),true);
+    expect(!dialog.showingExtendedOptions(),"Extended Options opened inside its callback");
+    dialog.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,263,160),true); dialog.update();
+    expect(dialog.showingExtendedOptions() && !dialog.settings().dangerLineShake,"Old page input reached the new checkbox");
+    click(263,198); click(391,198); click(451,134); click(400,235); click(400,268);
+    expect(!dialog.settings().fullscreen && !dialog.settings().customCursors && dialog.settings().musicVolume == 0.85 &&
+        !dialog.takeHighScoresRequest() && !dialog.takeCreditsRequest(),"Hidden Options controls reacted in Extended Options");
+    click(263,160); expect(dialog.settings().dangerLineShake,"Extended Options checkbox did not toggle");
+    capture("extended-options-preview.bmp");
+    click(400,335);
+    expect(!dialog.showingExtendedOptions() && !dialog.closeRequested() && dialog.settings().dangerLineShake,
+        "Back closed Options or lost its draft");
+    click(263,160); expect(dialog.settings().dangerLineShake,"Hidden extended checkbox reacted on the main page");
+    dialog.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,400,300),true); dialog.handleEvent(SDL_Event{},false);
+    dialog.handleEvent(pointer(SDL_MOUSEBUTTONUP,400,300),true); dialog.update();
+    expect(!dialog.showingExtendedOptions(),"Focus recovery replayed the Extended Options click");
+    click(400,300); dialog.handleEvent(key(SDLK_ESCAPE),true); dialog.update();
+    expect(!dialog.showingExtendedOptions() && !dialog.closeRequested() && dialog.settings().dangerLineShake,
+        "Extended Escape applied settings or closed its parent");
+    click(400,300); dialog.handleEvent(key(SDLK_RETURN),true); dialog.update();
+    expect(!dialog.showingExtendedOptions() && !dialog.closeRequested(),"Extended Enter closed its parent");
+    dialog.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,400,90),true);
+    dialog.handleEvent(pointer(SDL_MOUSEMOTION,410,100),true); dialog.handleEvent(pointer(SDL_MOUSEBUTTONUP,410,100),true);
+    click(410,310); click(273,170); click(410,345);
+    expect(!dialog.showingExtendedOptions() && !dialog.settings().dangerLineShake && dialog.bounds().x == 215 && dialog.bounds().y == 60,
+        "Extended Options lost the dragged position or draft");
+    click(410,345); expect(dialog.closeRequested(),"Main DONE did not close Options");
+    std::cout << "Extended Options navigation, draft, hidden controls, focus and drag passed\n";
+}
+
 void originalTitleCapture(const std::filesystem::path& data, const std::filesystem::path& parent)
 {
     std::unique_ptr<SDL_Surface, decltype(&SDL_FreeSurface)> surface(
@@ -1834,6 +1899,7 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
         SDL_CreateSoftwareRenderer(surface.get()), SDL_DestroyRenderer);
     expect(bool(renderer), SDL_GetError());
     const ImageLoader resources(data);
+    testExtendedOptions(renderer.get(),resources,parent);
     {
         RecordedAudio speech;
         TitlePreview intro(renderer.get(),7,resources,"properties/default.xml"); intro.setAudio(&speech);
@@ -2165,9 +2231,20 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
         title.draw();
         expect(SDL_SaveBMP(surface.get(), (parent / name).u8string().c_str()) == 0, SDL_GetError());
     };
+    const auto toggleDangerShake = [&] {
+        const auto bounds = title.options()->bounds();
+        click(bounds.x+195,bounds.y+250);
+        expect(title.options()->showingExtendedOptions(),"Extended Options did not open from the parent dialog");
+        click(bounds.x+58,bounds.y+110);
+        title.handleEvent(key(SDLK_ESCAPE),true); title.update();
+        expect(title.showingOptions() && !title.options()->showingExtendedOptions(),"Extended Options did not return to its paused parent");
+    };
     click(90,260);
     expect(title.showingOptions() && title.options() && title.options()->bounds().x == 205 &&
         title.options()->bounds().y == 50 && title.options()->bounds().h == 339,"Sidebar did not open the native Options geometry");
+    expect(!title.options()->settings().dangerLineShake,"Options enabled danger shake by default");
+    toggleDangerShake();
+    expect(title.options()->settings().dangerLineShake && !title.settings().dangerLineShake,"Danger shake checkbox changed the applied settings before DONE");
     click(480,430);
     expect(title.menuPage() == IntroPage::Main && title.showingOptions(),"Modal Options passed a click through to Next");
     title.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,508,134),true);
@@ -2208,12 +2285,12 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
     rejectSettings = true;
     click(400,335);
     expect(title.showingOptions() && settingsApplyCalls == 1 && title.settings().musicVolume == 0.85 &&
-        !title.settings().fullscreen,"Failed application closed Options or replaced the applied state");
+        !title.settings().fullscreen && !title.settings().dangerLineShake,"Failed application closed Options or replaced the applied state");
     capture("options-apply-error.bmp");
     rejectSettings = false;
     title.handleEvent(key(SDLK_RETURN),true); title.update();
     expect(!title.showingOptions() && settingsApplyCalls == 2 && title.settings().musicVolume == 0.5 &&
-        title.settings().soundVolume == 0.25 && title.settings().fullscreen && title.settings().customCursors,
+        title.settings().soundVolume == 0.25 && title.settings().fullscreen && title.settings().customCursors && title.settings().dangerLineShake,
         "DONE did not apply settings after the event batch");
     title.handleEvent(SDL_Event{},false); title.draw();
     std::vector<std::uint32_t> cursorBase(640*480), cursorExpected(640*480);
@@ -2251,16 +2328,17 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
     }
     expect(cursorChanged > 0,"Custom cursor reference drew no visible pixels");
     click(90,260);
-    expect(title.options()->settings().customCursors && title.options()->settings().fullscreen &&
+    expect(title.options()->settings().customCursors && title.options()->settings().fullscreen && title.options()->settings().dangerLineShake &&
         title.options()->settings().soundVolume == 0.25,"Reopened Options lost its settings");
     click(263,198); click(391,198);
+    toggleDangerShake();
     title.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,400,90),true);
     title.handleEvent(pointer(SDL_MOUSEMOTION,410,100),true);
     title.handleEvent(pointer(SDL_MOUSEBUTTONUP,410,100),true);
     expect(title.options()->bounds().x == 215 && title.options()->bounds().y == 60,"Dialog drag did not move its controls");
     capture("options-dragged.bmp");
     title.handleEvent(key(SDLK_ESCAPE),true); title.update();
-    expect(!title.showingOptions() && !title.settings().customCursors && !title.settings().fullscreen && settingsApplyCalls == 3,
+    expect(!title.showingOptions() && !title.settings().customCursors && !title.settings().fullscreen && !title.settings().dangerLineShake && settingsApplyCalls == 3,
         "Escape did not finish Options or restore system-cursor settings");
     click(90,260); rejectSettings = true;
     click(400,335);
@@ -2650,6 +2728,9 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
     expect(title.paused(),"Sidebar pause button did not stop the game");
     click(90,260);
     expect(title.showingOptions() && title.paused(),"Paused game did not open Options");
+    expect(!title.board()->dangerLineShake(),"New or continued board enabled danger shake by default");
+    toggleDangerShake();
+    expect(title.options()->settings().dangerLineShake && !title.board()->dangerLineShake(),"Options draft changed live board shake");
     const auto modalGrid = title.board()->grid();
     const auto modalTank = title.board()->tank().idleTicks();
     for (unsigned i = 0; i < 500; ++i) { title.update(); }
@@ -2683,10 +2764,13 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
 
     title.handleEvent(key(SDLK_ESCAPE),true); title.update();
     expect(!title.showingOptions() && title.paused(),"Closing Options removed the player's manual pause");
+    expect(title.board()->dangerLineShake(),"Options did not apply danger shake to the current board");
     click(110,297);
     expect(!title.paused(),"Manual pause did not resume after closing Options");
     click(90,260);
     expect(title.paused() && title.showingOptions(),"Options did not pause a running game");
+    expect(title.options()->settings().dangerLineShake,"Reopened board Options lost danger shake");
+    toggleDangerShake();
     const auto runningTank = title.board()->tank().idleTicks();
     click(400,268);
     for (unsigned i = 0; i < 100; ++i) { title.update(); }
@@ -2702,6 +2786,7 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
     expect(title.board()->tank().idleTicks() == runningTank,"Modal pause did not stop the simulation");
     title.handleEvent(key(SDLK_ESCAPE),true); title.update();
     expect(!title.showingOptions() && !title.paused(),"Closing Options did not resume an originally running game");
+    expect(!title.board()->dangerLineShake(),"Options did not disable danger shake on the current board");
     click(110,297);
     click(75,430);
     expect(title.showingExitConfirmation() && title.paused(),"Paused Stomped did not open Exit Game");
@@ -4492,10 +4577,11 @@ int main(int argc, char** argv)
     try {
         const bool phaseOnly = argc == 5 && std::string(argv[4]) == "--phase-export-only";
         const bool fieldOnly = argc == 5 && std::string(argv[4]) == "--field-draw-only";
+        const bool optionsOnly = argc == 5 && std::string(argv[4]) == "--options-only";
         const bool skipPhaseTraces = argc == 5 && std::string(argv[4]) == "--skip-phase-traces";
-        expect(argc == 3 || argc == 4 || phaseOnly || fieldOnly || skipPhaseTraces, "Expected fixture source, temporary directory and optional original data");
+        expect(argc == 3 || argc == 4 || phaseOnly || fieldOnly || optionsOnly || skipPhaseTraces, "Expected fixture source, temporary directory and optional original data");
         if (phaseOnly || skipPhaseTraces) { writePhaseTraces = false; }
-        if (phaseOnly || fieldOnly) {
+        if (phaseOnly || fieldOnly || optionsOnly) {
             // Focused draw or phase checks, without the broad app scenarios
             // and expensive regeneration of phase reference CSVs.
             writePhaseTraces = false;
@@ -4504,7 +4590,8 @@ int main(int argc, char** argv)
             std::unique_ptr<SDL_Renderer,decltype(&SDL_DestroyRenderer)> renderer(SDL_CreateSoftwareRenderer(surface.get()),SDL_DestroyRenderer);
             expect(bool(renderer),SDL_GetError());
             const ImageLoader resources(std::filesystem::u8path(argv[3]));
-            for (const auto* name : {"slot2.sav","slot4.sav"}) {
+            if (optionsOnly) { testExtendedOptions(renderer.get(),resources,std::filesystem::u8path(argv[2])); }
+            else for (const auto* name : {"slot2.sav","slot4.sav"}) {
                 const auto save = NativeStompedSave::parse(resources.readBinary(name,32*1024*1024));
                 if (fieldOnly) { testFieldShake(renderer.get(),resources,save,std::filesystem::u8path(argv[2])); continue; }
                 testNativeTransitions(renderer.get(),resources,save,std::filesystem::u8path(argv[2]));
@@ -4516,7 +4603,7 @@ int main(int argc, char** argv)
             testInput();
             testDrawing(std::filesystem::u8path(argv[1]), std::filesystem::u8path(argv[2]));
         }
-        if (argc >= 4 && !phaseOnly && !fieldOnly) {
+        if (argc >= 4 && !phaseOnly && !fieldOnly && !optionsOnly) {
             originalTitleCapture(std::filesystem::u8path(argv[3]), std::filesystem::u8path(argv[2]));
         }
         std::cout << (fieldOnly ? "Field draw, translation, pixels, RNG and reload checks passed\n" : phaseOnly ? "Native phase export, time/input gates, pixels and continuation checks passed\n" :

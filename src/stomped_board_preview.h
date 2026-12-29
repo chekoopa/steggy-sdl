@@ -38,6 +38,8 @@ public:
     void draw();
     void drawGameOver() const;
     SDL_Point fieldDrawOffset() const { return drawOffset_; }
+    void setDangerLineShake(bool enabled) { dangerLineShake_ = enabled; }
+    bool dangerLineShake() const { return dangerLineShake_; }
     void setAudio(AudioSink* audio);
     void startMusicOnShot() { audioStartOnShot_ = true; }
     const ComboAnnouncements& announcer() const { return *announcements_; }
@@ -189,4 +191,5 @@ private:
     std::shared_ptr<ComboAnnouncements> announcements_;
     bool appSidebar_ = false;
     SDL_Point drawOffset_{}; // Current frame only; MT already belongs to the snapshot.
+    bool dangerLineShake_ = false; // App preference, outside SAV/DSV state.
 };

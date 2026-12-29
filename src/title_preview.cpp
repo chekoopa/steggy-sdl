@@ -165,6 +165,7 @@ void TitlePreview::startBoard(bool replay)
 }
 void TitlePreview::adoptSidebar()
 {
+    board_->setDangerLineShake(settings_.dangerLineShake);
     sidebarActor_ = board_->sidebarActor(); sidebarRandom_ = board_->visualRandom();
     board_->bindSidebar(sidebarActor_,sidebarRandom_);
 }
@@ -182,6 +183,7 @@ void TitlePreview::loadNativeSave(const std::string& resource)
     while (!menu_->ready()) { menu_->loadNext(); } // F5/New Game must have a drawable destination.
     activeResource_ = std::move(imported.resource); activeDifficulty_ = imported.difficulty;
     board_ = std::move(imported.board); showingMenu_ = true;
+    board_->setDangerLineShake(settings_.dangerLineShake);
     board_->bindSidebar(sidebarActor_,sidebarRandom_);
     if (board_->pressure().lost()) { sidebarActor_->hide(); }
     else { sidebarActor_->show(100); }
@@ -383,7 +385,7 @@ void TitlePreview::update()
                 if (options_->settings().customCursors) { ensureCursors(); }
                 if (applySettings_ && !applySettings_(options_->settings())) { options_->applyFailed(); return; }
                 settings_ = options_->settings(); options_.reset(); menu_->suspendInput();
-                if (board_) { board_->setModalPaused(false); }
+                if (board_) { board_->setDangerLineShake(settings_.dangerLineShake); board_->setModalPaused(false); }
             } catch (const std::exception& e) { std::cerr << "Could not apply Options: " << e.what() << '\n'; options_->applyFailed(); }
         }
         return;

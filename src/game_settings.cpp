@@ -32,9 +32,11 @@ GameSettings loadGameSettings(const std::filesystem::path& path)
             double parsed = 0;
             if (!(number >> parsed) || !(number >> std::ws).eof()) { throw std::runtime_error("Malformed volume setting"); }
             (key == "music" ? result.musicVolume : result.soundVolume) = parsed;
-        } else if (key == "fullscreen" || key == "custom_cursors") {
+        } else if (key == "fullscreen" || key == "custom_cursors" || key == "danger_line_shake") {
             if (value != "0" && value != "1") { throw std::runtime_error("Malformed checkbox setting"); }
-            (key == "fullscreen" ? result.fullscreen : result.customCursors) = value == "1";
+            if (key == "fullscreen") { result.fullscreen = value == "1"; }
+            else if (key == "custom_cursors") { result.customCursors = value == "1"; }
+            else { result.dangerLineShake = value == "1"; }
         }
     }
     if (!input.eof()) { throw std::runtime_error("Could not finish reading settings"); }
@@ -49,7 +51,8 @@ void saveGameSettings(const std::filesystem::path& path, const GameSettings& s)
         std::ofstream output(temporary,std::ios::trunc);
         output.imbue(std::locale::classic());
         output << std::setprecision(17) << "music=" << s.musicVolume << "\nsound=" << s.soundVolume
-            << "\nfullscreen=" << s.fullscreen << "\ncustom_cursors=" << s.customCursors << '\n';
+            << "\nfullscreen=" << s.fullscreen << "\ncustom_cursors=" << s.customCursors
+            << "\ndanger_line_shake=" << s.dangerLineShake << '\n';
         output.close();
         if (!output) { throw std::runtime_error("Could not write settings"); }
     }

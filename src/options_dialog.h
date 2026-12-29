@@ -9,7 +9,8 @@ public:
     OptionsDialog(SDL_Renderer* renderer, Uint32 windowId, const ImageLoader& resources,
         const Properties& properties, GameSettings settings);
     void handleEvent(const SDL_Event& event, bool focused);
-    void update() { host_.update(); }
+    void update();
+    bool showingExtendedOptions() const { return extended_; }
     bool takeCreditsRequest() { const bool result = credits_; credits_ = false; return result; }
     bool takeHighScoresRequest() { const bool result = highScores_; highScores_ = false; return result; }
     void suspendInput() { host_.setFocused(false); dragging_ = false; }
@@ -32,10 +33,11 @@ private:
     UiImage background_, button_, track_, thumb_, unchecked_, checked_;
     SdlUiFont headerFont_, bodyFont_;
     Sexy::Slider music_, sound_;
-    Sexy::Checkbox fullscreen_, custom_;
+    Sexy::Checkbox fullscreen_, custom_, dangerShake_;
     std::vector<std::unique_ptr<Sexy::ButtonWidget>> buttons_;
     WidgetHost host_;
     SDL_Rect bounds_{205,50,380,339};
     bool highScores_ = false, credits_ = false, close_ = false, error_ = false, dragging_ = false, cancelled_ = false;
+    bool extended_ = false, pagePending_ = false;
     int dragX_ = 0, dragY_ = 0;
 };
