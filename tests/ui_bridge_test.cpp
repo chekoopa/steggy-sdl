@@ -13,6 +13,7 @@
 #include <stdexcept>
 
 namespace {
+bool writePhaseTraces = true;
 void expect(bool condition, const char* message)
 {
     if (!condition) {
@@ -739,10 +740,51 @@ void testNativeScene(SDL_Renderer* renderer, const ImageLoader& resources, const
     }
 }
 
-void testNativeTransitions(SDL_Renderer* renderer, const ImageLoader& resources, const NativeStompedSave& source,
+ImportedStompedGame testNativePhaseExport(SDL_Renderer* renderer, const ImageLoader& resources,
+    const StompedBoardPreview& board, const NativeStompedSave& expected, const std::string& resource,
+    const std::filesystem::path& parent, const std::string& artifact = {})
+{
+    const int difficulty = expected.game.integer(120);
+    const auto before = captureStomped(board,resources,resource,difficulty);
+    const auto project = [&](const StompedBoardPreview& b) {
+        return captureNativeStomped(b,resources,resource,difficulty,"Phase export",expected.thumbnail,12345);
+    };
+    const auto native = project(board); const auto parsed = NativeStompedSave::parse(native.encode());
+    expect(before.state == captureStomped(board,resources,resource,difficulty).state,"Phase export changed live geometry, clocks or RNG");
+    for (unsigned offset : {912u,913u,914u,1568u,1572u,1576u,896u,888u,892u}) {
+        expect(parsed.game.words.at(offset) == expected.game.words.at(offset),"Native export changed a transition flag, movement or clock");
+    }
+    expect(parsed.game.flag(176) == expected.game.flag(176) &&
+        parsed.game.flag(128) == (board.clearingRound() || (expected.game.flag(912) && !expected.game.flag(913) && !expected.game.flag(914))),
+        "Native active-time/input flags disagree with the saved phase");
+    expect(parsed.grid.cells == board.grid().cells && parsed.grid.originY == board.grid().originY && parsed.grid.lastRow == board.grid().lastRow &&
+        parsed.roundIndex == expected.roundIndex && parsed.nextRoundOffset == expected.nextRoundOffset,"Phase export changed the saved grid or EGG cursor");
+    auto restored = importNativeStomped(renderer,7,resources,parsed);
+    expect(project(*restored.board).encode() == native.encode(),"Native phase changed on repeated export");
+    if (writePhaseTraces && !artifact.empty() && difficulty == 1) {
+        saveStomped(parent/(artifact+".dsv"),before);
+        auto reference = importNativeStomped(renderer,7,resources,parsed);
+        std::ofstream trace(parent/(artifact+".csv")); trace.precision(9);
+        trace << "tick,gameTime,score,round,roundIndex,entering,reloaded,initial,clearing,settlement,alpha,hold,clearAlpha,width,offset,settle,y,lastRow,target,descending,impulse,remaining,meter,meterTarget,cellsHash\n";
+        for (unsigned tick = 0; tick <= 650; ++tick) {
+            const auto s = project(*reference.board); const auto& g = s.game;
+            std::uint32_t hash = 0; for (auto cell : s.grid.cells) { hash = hash*31+cell; }
+            trace << tick << ',' << g.integer(460) << ',' << g.integer(568) << ',' << g.integer(1464) << ',' << s.roundIndex;
+            for (unsigned offset : {912u,913u,914u,1568u,1576u,1548u,1552u,1572u,104u,344u,908u}) { trace << ',' << g.integer(offset); }
+            trace << ',' << s.grid.originY << ',' << s.grid.lastRow << ',' << g.number(892) << ',' << g.integer(896) << ',' << g.number(888)
+                << ',' << g.integer(920) << ',' << g.integer(1448) << ',' << g.integer(1452) << ',' << hash << '\n';
+            if (tick < 650) { reference.board->update(); }
+        }
+        expect(bool(trace),"Could not write native phase runtime reference");
+    }
+    return restored;
+}
+
+void testNativeTransitions(SDL_Renderer* renderer, const ImageLoader& resources, NativeStompedSave source,
     const std::filesystem::path& parent)
 {
     using namespace native_fixture;
+    source.selectionSeed = 12345;
     const int difficulty = source.game.integer(120);
     const auto first = source.levels.startingRound(difficulty);
     const auto setRound = [&](NativeStompedSave& s, std::size_t index, unsigned cycles = 0) {
@@ -789,6 +831,8 @@ void testNativeTransitions(SDL_Renderer* renderer, const ImageLoader& resources,
         auto imported = importNativeStomped(renderer,7,resources,parsed); auto& b = *imported.board;
         RecordedAudio grindAudio; b.setAudio(&grindAudio);
         expect(b.enteringRound() && b.grid().cells[marker] == 9 && b.boardWidth() == int(s.game.words[104]),"Arrival import snapped or reloaded before Update");
+        auto nativeReload = testNativePhaseExport(renderer,resources,b,s,imported.resource,parent,
+            phase == 0 ? "native-phase-initial" : phase == 1 ? "native-phase-entry" : "native-phase-descending");
         const auto snapshot = captureStomped(b,resources,imported.resource,difficulty);
         saveStomped(directory.path/"arrival.dsv",snapshot);
         auto resumed = restoreStomped(renderer,7,resources,readStomped(directory.path/"arrival.dsv"));
@@ -802,7 +846,14 @@ void testNativeTransitions(SDL_Renderer* renderer, const ImageLoader& resources,
         }
         for (unsigned tick = 0; tick < 240; ++tick) {
             const int oldOffset = b.horizontalOffset();
-            b.update(); resumed->update();
+            const bool wasEntering = b.enteringRound(); const auto oldTime = b.gameTime();
+            b.update(); resumed->update(); nativeReload.board->update();
+            if (wasEntering) { expect(b.gameTime() == oldTime,"Last entry tick advanced gameplay time before the next update"); }
+            if (tick%20 == 0) {
+                const auto a = captureNativeStomped(b,resources,imported.resource,difficulty,"Phase",s.thumbnail,12345);
+                const auto c = captureNativeStomped(*nativeReload.board,resources,imported.resource,difficulty,"Phase",s.thumbnail,12345);
+                expect(a.encode() == c.encode(),"Native arrival/reload continuation diverged after export");
+            }
             expect(grindAudio.loops[0] == (phase == 1 && tick < 6),"Native geometry Grind did not match its six moving frames");
             if (b.horizontalOffset() != oldOffset) {
                 expect(b.aimAngle() == EggFlight::aimAngle(250+b.horizontalOffset(),s.sling.integer(2636),s.sling.integer(2640)),
@@ -842,12 +893,19 @@ void testNativeTransitions(SDL_Renderer* renderer, const ImageLoader& resources,
             s.popups.push_back(popup);
         }
         auto imported = importNativeStomped(renderer,7,resources,NativeStompedSave::parse(encode(s))); auto& b = *imported.board;
+        auto nativeReload = testNativePhaseExport(renderer,resources,b,s,imported.resource,parent,
+            which == 4 ? "native-phase-wrap" : "native-phase-clear"+std::to_string(count));
         const auto originalIndex = s.roundIndex;
         expect(b.clearingRound() && b.score() == s.game.words.at(568) && b.gameTime() == source.game.words.at(460),"Clearing import restarted the phase or score");
         saveStomped(directory.path/"clear.dsv",captureStomped(b,resources,imported.resource,difficulty));
         auto resumed = restoreStomped(renderer,7,resources,readStomped(directory.path/"clear.dsv"));
         for (unsigned tick = 0; tick < 650; ++tick) {
-            b.update(); resumed->update();
+            b.update(); resumed->update(); nativeReload.board->update();
+            if (tick%20 == 0) {
+                const auto a = captureNativeStomped(b,resources,imported.resource,difficulty,"Phase",s.thumbnail,12345);
+                const auto c = captureNativeStomped(*nativeReload.board,resources,imported.resource,difficulty,"Phase",s.thumbnail,12345);
+                expect(a.encode() == c.encode(),"Native clear bonus/advance/wrap diverged after export");
+            }
             if (tick == 0 && count == 199) { expect(b.score() == source.game.words.at(568)+clearBonus,"Native clear bonus was not awarded at tick 200"); }
             if (tick == 0 && count >= 200) { expect(b.score() == s.game.words.at(568),"Native clear bonus was awarded twice"); }
             if (b.clearingRound()) { expect(b.gameTime() == source.game.words.at(460),"Imported clearing advanced gameplay time"); }
@@ -856,6 +914,9 @@ void testNativeTransitions(SDL_Renderer* renderer, const ImageLoader& resources,
                 clearFrame(renderer); resumed->draw(); expect(SDL_RenderReadPixels(renderer,nullptr,SDL_PIXELFORMAT_ARGB8888,otherPixels.data(),640*4) == 0,SDL_GetError());
                 expect(pixels == otherPixels && captureStomped(b,resources,imported.resource,difficulty).state ==
                     captureStomped(*resumed,resources,imported.resource,difficulty).state,"Native clearing/next entry diverged after F5 reload");
+                clearFrame(renderer); nativeReload.board->draw();
+                expect(SDL_RenderReadPixels(renderer,nullptr,SDL_PIXELFORMAT_ARGB8888,otherPixels.data(),640*4) == 0,SDL_GetError());
+                expect(pixels == otherPixels,"Exported native Cleared/next entry changed its rendered frame");
             }
         }
         expect(b.roundIndex() == (originalIndex+1 < s.levels.rounds.size() ? originalIndex+1 : first) &&
@@ -868,12 +929,13 @@ void testNativeTransitions(SDL_Renderer* renderer, const ImageLoader& resources,
     fired.game.words[364] = 1; fired.game.words[1460] = 0;
     auto triggered = importNativeStomped(renderer,7,resources,NativeStompedSave::parse(encode(fired)));
     triggered.board->update(); expect(triggered.board->clearingRound(),"Native first-shot flag was confused with completed-shot count");
-    for (unsigned kind = 0; kind < 4; ++kind) {
+    for (unsigned kind = 0; kind < 5; ++kind) {
         auto bad = source;
         if (kind == 0) { bad.game.words[912] = bad.game.words[1568] = 1; }
         else if (kind == 1) { bad.game.words[914] = 1; }
         else if (kind == 2) { bad.game.words[1576] = 400; }
-        else { bad.game.words[912] = 1; bad.game.words[913] = 0; } // Still points to next marker, not the grid body.
+        else if (kind == 3) { bad.game.words[912] = 1; bad.game.words[913] = 0; } // Still points to next marker, not the grid body.
+        else { bad.game.words[912] = bad.game.words[913] = bad.game.words[176] = 1; bad.game.words[1548] = 255; bad.game.words[1552] = 3; }
         bool failed = false;
         try { auto rejected = importNativeStomped(renderer,7,resources,NativeStompedSave::parse(encode(bad))); }
         catch (const std::exception&) { failed = true; }
@@ -894,7 +956,7 @@ void testNativeChargeFlashAndLoss(SDL_Renderer* renderer, const ImageLoader& res
         s.loaded = NativeSavedEgg{3,2,0,250.f+float(s.game.integer(344)),432};
         NativeSaveFields flash; flash.words = {{12,phase == 2 ? 0u : 31u},{16,phase != 1},{20,phase == 3 ? 15u : 1u},{24,3}};
         s.flash = flash;
-        if (phase == 3) { s.game.words[912] = 1; s.game.words[1552] = 3; s.game.words[1548] = 255; }
+        if (phase == 3) { s.game.words[912] = 1; s.game.words[176] = 0; s.game.words[1552] = 3; s.game.words[1548] = 255; }
         auto game = import(s); auto& b = *game.board;
         expect(b.hasLoadedEgg() && b.loadedType() == 0 && b.loadedBonus() == 0,
             "Native flash constructor did not clear the loaded type/bonus before restoring its clock");
@@ -1141,9 +1203,10 @@ void testNativeLateFlights(SDL_Renderer* renderer, const ImageLoader& resources,
 }
 
 void testNativeImpulseAndAlert(SDL_Renderer* renderer, const ImageLoader& resources,
-    const NativeStompedSave& source, const std::filesystem::path& parent)
+    NativeStompedSave source, const std::filesystem::path& parent)
 {
     using namespace native_fixture;
+    source.selectionSeed = 12345;
     TestDirectory directory(parent);
     const auto import = [&](const NativeStompedSave& s) {
         return importNativeStomped(renderer,7,resources,NativeStompedSave::parse(encode(s)));
@@ -1175,6 +1238,8 @@ void testNativeImpulseAndAlert(SDL_Renderer* renderer, const ImageLoader& resour
             number(f,24,4); number(f,28,0);
         }
         auto game = import(s); auto& b = *game.board;
+        auto nativeReload = testNativePhaseExport(renderer,resources,b,s,game.resource,parent,
+            kind == 3 ? "native-phase-impulse" : kind == 8 ? "native-phase-descent" : "");
         const auto initial = captureStomped(b,resources,game.resource,game.difficulty);
         bool rejected = false; try { captureStomped(b,resources,game.resource,game.difficulty,5); } catch (const std::exception&) { rejected = true; }
         expect(rejected,"Legacy snapshot discarded a pending impulse or special alert");
@@ -1186,8 +1251,15 @@ void testNativeImpulseAndAlert(SDL_Renderer* renderer, const ImageLoader& resour
         expect(captureStomped(b,resources,game.resource,game.difficulty).state == initial.state,"Pause advanced a restored impulse/alert");
         std::vector<std::uint32_t> pixels(640*480), restoredPixels(640*480);
         for (unsigned tick = 1; tick <= 140; ++tick) {
-            const bool wasEntering = b.enteringRound(); const float oldY = b.grid().originY;
-            b.update(); resumed->update();
+            const bool wasEntering = b.enteringRound(); const float oldY = b.grid().originY; const auto oldTime = b.gameTime();
+            const bool firstTransition = kind == 5 && wasEntering && oldTime == unsigned(s.game.integer(460));
+            b.update(); resumed->update(); nativeReload.board->update();
+            if (wasEntering) { expect(b.gameTime() == oldTime+(firstTransition ? 1u : 0u),"Entry time gate disagrees with the first transition tick"); }
+            if (tick%20 == 0) {
+                const auto a = captureNativeStomped(b,resources,game.resource,game.difficulty,"Phase",s.thumbnail,12345);
+                const auto c = captureNativeStomped(*nativeReload.board,resources,game.resource,game.difficulty,"Phase",s.thumbnail,12345);
+                expect(a.encode() == c.encode(),"Native impulse/descent/raise continuation diverged after export");
+            }
             if (kind == 0 && (tick == 1 || tick == 17 || tick == 18 || tick == 20 || tick == 21)) {
                 expect(b.feeder().alertVisible() == (tick <= 17 || tick == 21),"Special alert lost the 35/5 shared-clock boundary");
             }
@@ -1215,6 +1287,9 @@ void testNativeImpulseAndAlert(SDL_Renderer* renderer, const ImageLoader& resour
                 clearFrame(renderer); b.draw(); expect(SDL_RenderReadPixels(renderer,nullptr,SDL_PIXELFORMAT_ARGB8888,pixels.data(),640*4) == 0,SDL_GetError());
                 clearFrame(renderer); resumed->draw(); expect(SDL_RenderReadPixels(renderer,nullptr,SDL_PIXELFORMAT_ARGB8888,restoredPixels.data(),640*4) == 0,SDL_GetError());
                 expect(pixels == restoredPixels,"Impulse/special alert rendering diverged after F5");
+                clearFrame(renderer); nativeReload.board->draw();
+                expect(SDL_RenderReadPixels(renderer,nullptr,SDL_PIXELFORMAT_ARGB8888,restoredPixels.data(),640*4) == 0,SDL_GetError());
+                expect(pixels == restoredPixels,"Exported native movement changed its rendered frame");
             }
         }
         if (kind == 0) {
@@ -4391,13 +4466,30 @@ int main(int argc, char** argv)
     if (SDL_Init(0) != 0) { std::cerr << SDL_GetError() << '\n'; return 1; }
     int result = 1;
     try {
-        expect(argc == 3 || argc == 4, "Expected fixture source, temporary directory and optional original data");
-        testInput();
-        testDrawing(std::filesystem::u8path(argv[1]), std::filesystem::u8path(argv[2]));
+        expect(argc == 3 || argc == 4 || (argc == 5 && std::string(argv[4]) == "--phase-export-only"), "Expected fixture source, temporary directory and optional original data");
+        if (argc == 5) {
+            // Same phase scenarios/continuation checks, without the broad app
+            // scenarios and expensive regeneration of runtime reference CSVs.
+            writePhaseTraces = false;
+            std::unique_ptr<SDL_Surface,decltype(&SDL_FreeSurface)> surface(SDL_CreateRGBSurfaceWithFormat(0,640,480,32,SDL_PIXELFORMAT_ARGB8888),SDL_FreeSurface);
+            expect(bool(surface),SDL_GetError());
+            std::unique_ptr<SDL_Renderer,decltype(&SDL_DestroyRenderer)> renderer(SDL_CreateSoftwareRenderer(surface.get()),SDL_DestroyRenderer);
+            expect(bool(renderer),SDL_GetError());
+            const ImageLoader resources(std::filesystem::u8path(argv[3]));
+            for (const auto* name : {"slot2.sav","slot4.sav"}) {
+                const auto save = NativeStompedSave::parse(resources.readBinary(name,32*1024*1024));
+                testNativeTransitions(renderer.get(),resources,save,std::filesystem::u8path(argv[2]));
+                testNativeImpulseAndAlert(renderer.get(),resources,save,std::filesystem::u8path(argv[2]));
+            }
+        } else {
+            testInput();
+            testDrawing(std::filesystem::u8path(argv[1]), std::filesystem::u8path(argv[2]));
+        }
         if (argc == 4) {
             originalTitleCapture(std::filesystem::u8path(argv[3]), std::filesystem::u8path(argv[2]));
         }
-        std::cout << "UI input, hyperlink layout and SDL drawing checks passed\n";
+        std::cout << (argc == 5 ? "Native phase export, time/input gates, pixels and continuation checks passed\n" :
+            "UI input, hyperlink layout and SDL drawing checks passed\n");
         result = 0;
     } catch (const std::exception& error) { std::cerr << error.what() << '\n'; }
     SDL_Quit();

@@ -479,6 +479,7 @@ void StompedSnapshotCodec::importNative(StompedBoardPreview& b, const NativeStom
     b.arrival_.clearedAlpha_ = nonnegative(1572); b.arrival_.active_ = entering; b.arrival_.reloaded_ = reloaded;
     b.arrival_.initialSnap_ = initial;
     check(b.arrival_.titleAlpha_ <= 255 && b.arrival_.hold_ <= 10 && b.arrival_.settle_ >= -1000000 && b.arrival_.settle_ <= 49,"Native arrival clock");
+    check(!entering || g.flag(176) == b.arrival_.gameTimeActive(),"Native noncanonical entry time flag");
     b.queue_.reset(round); b.queue_.types_ = s.sequence;
     b.queue_.position_ = nonnegative(1436); b.queue_.lastScripted_ = nonnegative(1440);
     b.queue_.excluded_ = g.integer(348); b.queue_.previous_ = g.integer(352);
@@ -555,9 +556,7 @@ void StompedSnapshotCodec::importNative(StompedBoardPreview& b, const NativeStom
 
 NativeStompedSave StompedSnapshotCodec::exportNative(const StompedBoardPreview& b)
 {
-    check(!b.arrival_.active_ && !b.progress_.clearing_ && !b.pressure_.lost() && !b.endScreen_ && !b.transitionFailed_,
-        "SAV export requires an ordinary playing round");
-    check(!b.pressure_.descending_ && b.pressure_.impulse_ == 0,"SAV export requires stationary grid geometry");
+    check(!b.pressure_.lost() && !b.endScreen_ && !b.transitionFailed_,"SAV export does not yet support loss or a failed transition");
     check(!b.chargeFlash_,"SAV export does not yet support charge flash");
     check(!b.feeder_.blocked_,"SAV export does not support a blocked egg selection");
     check(b.flights_.size() <= 1024 && b.chargeSwap_.pending_ == bool(b.pendingSwap_),"Native projectile or replacement state");
@@ -577,7 +576,8 @@ NativeStompedSave StompedSnapshotCodec::exportNative(const StompedBoardPreview& 
         1464u,1468u,1472u,1548u,1552u,1568u,1572u,1576u}) { g.words[offset] = 0; }
     g.words[576] = b.scoreTag_; g.words[568] = signedCounter(b.scoring_.total_); g.words[120] = b.scoring_.difficulty_;
     g.words[104] = b.arrival_.width_; g.words[108] = b.arrival_.width_/2; g.words[112] = 250; g.words[116] = 352;
-    g.words[176] = g.words[177] = 1; g.words[260] = std::uint32_t(int(b.grid_.originY)); g.words[256] = 1;
+    g.words[176] = b.arrival_.gameTimeActive() && !b.progress_.clearing_; g.words[177] = 1;
+    g.words[128] = b.progress_.clearing_ || b.arrival_.inputBlocked(); g.words[260] = std::uint32_t(int(b.grid_.originY)); g.words[256] = 1;
     g.words[264] = b.queue_.pendingBonus_; g.words[292] = b.bonuses_.nextOffset_; g.words[296] = b.bonuses_.angle_;
     g.words[300] = b.bonuses_.mask_;
     g.words[308] = 350; g.words[332] = std::uint32_t(b.scoring_.comboIndex_); g.words[344] = std::uint32_t(b.arrival_.offset_);
@@ -586,12 +586,15 @@ NativeStompedSave StompedSnapshotCodec::exportNative(const StompedBoardPreview& 
     g.words[364] = b.progress_.fired_; g.strings[476] = "STOMPED PUZZLE HIGH SCORES";
     real(g,888,b.pressure_.impulse_); real(g,892,b.pressure_.targetY_);
     g.words[900] = b.round().targetWidth; g.words[904] = std::uint32_t(b.round().horizontalOffset);
-    g.words[908] = std::uint32_t(b.arrival_.settle_); g.words[913] = 1;
+    g.words[896] = b.pressure_.descending_;
+    g.words[908] = std::uint32_t(b.arrival_.settle_); g.words[912] = b.arrival_.active_;
+    g.words[913] = !b.arrival_.active_ || b.arrival_.reloaded_; g.words[914] = b.arrival_.initialSnap_;
     g.words[916] = b.pressure_.interval_; g.words[920] = b.pressure_.remaining_;
     s.sequence = b.queue_.types_; g.words[1436] = std::uint32_t(b.queue_.position_); g.words[1440] = std::uint32_t(b.queue_.lastScripted_);
     g.words[1444] = b.mamaWarning_.ticks_; g.words[1448] = std::uint32_t(b.pressure_.meter_); g.words[1452] = std::uint32_t(b.pressure_.meterTarget_);
     auto grid = b.grid_; const auto count = StompedProgress::countOrdinaryEggs(grid,b.boardWidth());
-    check(count > 0 && grid.lastRow == b.grid_.lastRow,"SAV export requires a nonempty settled grid");
+    // Recount on a copy: empty and pre-reload grids may trim lastRow during
+    // counting. The saved geometry must retain the actual current lastRow.
     g.words[1456] = count;
     // +1460 has no gameplay readers in Stomped; its unused completed-shot
     // statistic is reset, rather than inferred from the bounded script cursor.
@@ -600,12 +603,16 @@ NativeStompedSave StompedSnapshotCodec::exportNative(const StompedBoardPreview& 
     check(marker != std::string::npos,"Native round caption template"); caption.replace(marker,2,std::to_string(b.progress_.roundNumber_));
     g.strings[1476] = caption; g.strings[1497] = b.round().title;
     g.words[1548] = b.arrival_.titleAlpha_; g.words[1552] = b.arrival_.hold_;
+    g.words[1568] = b.progress_.clearing_;
+    g.words[1572] = b.progress_.clearing_ ? b.progress_.fade_ : b.arrival_.clearedAlpha_;
+    g.words[1576] = b.progress_.clearing_ ? b.progress_.settlementTicks_ : 0;
     s.grid = b.grid_; s.grid.attachments.clear();
     for (const auto& attachment : b.gridDynamites_.objects_) { if (attachment.alive) { s.grid.attachments.push_back(attachment.cell); } }
     const auto tail = [&](unsigned offset, std::uint32_t value) {
         for (unsigned i = 0; i < 4; ++i) { s.grid.serializedTail[offset+i] = std::uint8_t(value>>(8*i)); }
     };
-    tail(0,std::uint32_t(b.pressure_.cachedBottom_)); tail(4,count); tail(12,b.pressure_.dangerTicks_);
+    tail(0,std::uint32_t(b.progress_.clearing_ ? b.progress_.cachedBottom_ : b.pressure_.cachedBottom_));
+    tail(4,count); tail(12,b.pressure_.dangerTicks_);
     tail(24,GridHatchMarks::period(b.round().parameter)); // Native Grid Update divides by this runtime-derived period.
     s.grid.serializedTail[16] = b.pressure_.flash_; tail(17,b.pressure_.flashTicks_);
     s.grid.serializedTail[22] = 0; s.grid.serializedTail[29] = 0;
@@ -719,8 +726,8 @@ NativeStompedSave captureNativeStomped(const StompedBoardPreview& board, const I
     save.description = description; save.thumbnail = thumbnail; save.selectionSeed = reloadSeed;
     save.embedded = resources.readBinary(resource,16*1024*1024); save.levels = StompedLevels::parse(save.embedded,"export.egg");
     save.restartOffset = std::uint32_t(save.levels.rounds[save.levels.startingRound(difficulty)].fileOffset);
-    save.nextRoundOffset = std::uint32_t(save.roundIndex+1 < save.levels.rounds.size() ?
-        save.levels.rounds[save.roundIndex+1].fileOffset : save.embedded.size()-1);
+    save.nextRoundOffset = std::uint32_t(save.game.flag(912) && !save.game.flag(913) ? save.levels.rounds[save.roundIndex].gridFileOffset :
+        save.roundIndex+1 < save.levels.rounds.size() ? save.levels.rounds[save.roundIndex+1].fileOffset : save.embedded.size()-1);
     NativeStompedSave::parse(save.encode()); // Check the completed wire image before any file is opened.
     return save;
 }

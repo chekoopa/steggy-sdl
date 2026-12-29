@@ -16,6 +16,12 @@ public:
     void beginClear() { titleAlpha_ = 0; }
     static float offscreenY(const StompedGrid& grid);
     bool active() const { return active_; }
+    // 0x41082B arms +176 after advancing. The first entry update consumes it
+    // before 0x411740 suspends gameplay time for the rest of the entrance.
+    bool firstTransitionTick() const {
+        return active_ && !reloaded_ && !initialSnap_ && settle_ == 0 && titleAlpha_ == 0 && clearedAlpha_ == 255 && hold_ == 10;
+    }
+    bool gameTimeActive() const { return !active_ || firstTransitionTick(); }
     bool geometryMoving() const { return active_ && !initialSnap_ && (width_ != targetWidth_ || offset_ != targetOffset_); }
     bool grinding() const { return active_ && !initialSnap_ && (geometryMoving() || settle_ == 49); }
     bool inputBlocked() const { return active_ && !reloaded_ && !initialSnap_; }

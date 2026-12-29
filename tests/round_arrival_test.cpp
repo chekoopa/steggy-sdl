@@ -13,8 +13,10 @@ void testGeometryAndHold()
     arrival.begin(312,-3,grid);
     expect(grid.originY == -148 && arrival.active() && arrival.clearedAlpha() == 255,"Arrival did not hide the full grid above the field");
     expect(arrival.inputBlocked(),"Geometry transition did not initially block firing");
+    expect(arrival.gameTimeActive() && arrival.firstTransitionTick(),"Next-round entry lost its single initially armed time tick");
     for (unsigned tick = 1; tick <= 95; ++tick) {
         const bool reload = arrival.update(grid,source);
+        expect(!arrival.firstTransitionTick() && arrival.gameTimeActive() == (tick >= 95),"Entry time gate did not suspend after its first tick and resume after hold");
         expect(reload == (tick == 55),"Body reload did not wait for geometry plus the 49-tick tail");
         expect(arrival.inputBlocked() == (tick < 55),"Input gate followed the title clock instead of geometry readiness");
         expect(arrival.grinding() == (tick <= 6),"Grind did not include the last moving frame or continued through settling");
@@ -58,6 +60,7 @@ void testInitialArrival()
     auto grid = source;
     RoundArrival arrival(304,22);
     arrival.beginInitial(grid);
+    expect(!arrival.gameTimeActive() && !arrival.firstTransitionTick(),"Initial entry inherited the next-round time tick");
     expect(grid.originY == -379 && arrival.active() && !arrival.clearedAlpha() && !arrival.titleAlpha(),
         "Initial entry did not hide the grid or showed a previous Cleared/title");
     for (unsigned tick = 1; tick <= 95; ++tick) {

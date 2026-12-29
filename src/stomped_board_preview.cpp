@@ -236,7 +236,7 @@ void StompedBoardPreview::updateFeeder()
 {
     const auto egg = feeder_.update(250+horizontalOffset(),
         pressure_.phase() == StompedPressure::Phase::GameOver,[&] { return nextQueuedEgg(); },
-        !arrival_.active() && !progress_.clearing());
+        arrival_.gameTimeActive() && !progress_.clearing());
     if (feeder_.alertSound()) { playSound("alert"); }
     if (egg && !loaded_ && !pressure_.lost()) {
         // 0x4011F0 transfers ownership. The sling recomputes its aimed position next update.
@@ -331,7 +331,7 @@ void StompedBoardPreview::update()
         if (--i->ticks == 0) { if (audio_) { audio_->sound(i->name); } i = pendingSounds_.erase(i); }
         else { ++i; }
     }
-    if (!endScreen_ && !arrival_.active() && !progress_.clearing() && pressure_.phase() != StompedPressure::Phase::GameOver) { ++gameTime_; }
+    if (!endScreen_ && arrival_.gameTimeActive() && !progress_.clearing() && pressure_.phase() != StompedPressure::Phase::GameOver) { ++gameTime_; }
     launcher_.update();
     if (chargeSwap_.update() && pendingSwap_) {
         loaded_ = EggFlight::launch(250+horizontalOffset(),angle_,pendingSwap_->type,pendingSwap_->bonus);
@@ -404,7 +404,8 @@ void StompedBoardPreview::update()
         // The sling's center can move under a stationary pointer during entry.
         if (horizontalOffset() != previousOffset) { aimAtPointer(); }
         pressure_.finishArrivalTick(grid_);
-        if (!arrival_.active()) { ++gameTime_; }
+        // 0x411740 returns through the entry branch even when it clears +912.
+        // The first gameplay-time increment belongs to the next update.
         bonuses_.updateScene();
         syncAudioLoops();
         return;

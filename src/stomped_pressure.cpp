@@ -43,7 +43,7 @@ void StompedPressure::loadEntry(int interval, const StompedGrid& grid, bool relo
     const int remaining = remaining_, meter = meter_, target = meterTarget_;
     const float impulse = impulse_;
     reset(interval,grid);
-    if (!reloaded) { remaining_ = remaining; }
+    if (!reloaded) { remaining_ = remaining; targetY_ = -100.f; } // 0x40FDA7; offscreen Y is separate.
     meter_ = meter; meterTarget_ = target;
     impulse_ = impulse;
 }
