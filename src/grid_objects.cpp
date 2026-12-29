@@ -56,16 +56,32 @@ void GridDynamites::load(const std::vector<EggCellPosition>& cells, const NextRa
 {
     for (const auto p : cells) { index(p); }
     lookup_.fill(-1); objects_.clear();
-    for (const auto p : cells) {
-        const unsigned frame = next()%3;
-        constexpr unsigned angles[] = {315,335,5};
-        const double radians = double(3.1415925f)*angles[frame]/180.0;
-        lookup_[index(p)] = int(objects_.size());
-        objects_.push_back({p,float(p.column*33+(p.row%2 ? 16 : 0)+16),float(p.row*33),
-            float(std::sin(radians)),float(-std::cos(radians)),0,0,frame,true});
-    }
+    for (const auto p : cells) { append(p,next); }
+}
+void GridDynamites::append(EggCellPosition p, const NextRandom& next)
+{
+    const unsigned frame = next()%3;
+    constexpr unsigned angles[] = {315,335,5};
+    const double radians = double(3.1415925f)*angles[frame]/180.0;
+    lookup_[index(p)] = int(objects_.size());
+    objects_.push_back({p,float(p.column*33+(p.row%2 ? 16 : 0)+16),float(p.row*33),
+        float(std::sin(radians)),float(-std::cos(radians)),0,0,frame,true});
+}
+void GridDynamites::replace(EggCellPosition p, const NextRandom& next)
+{
+    index(p); take(p); append(p,next);
 }
 void GridDynamites::update() { for (auto& d : objects_) { if (d.alive) { d.update(); } } }
+void GridDynamites::insertTwoRows(int lastRow)
+{
+    if (lastRow < -1 || lastRow > 97) { throw std::invalid_argument("Unsupported scrolling dynamite rows"); }
+    for (const auto& d : objects_) { if (d.alive && d.cell.row > 97) { throw std::invalid_argument("Dynamite outside scrolling range"); } }
+    for (int row = lastRow; row >= 0; --row) { for (int col = 0; col < 15; ++col) {
+        lookup_[std::size_t(col*100+row+2)] = lookup_[std::size_t(col*100+row)];
+        lookup_[std::size_t(col*100+row)] = -1;
+    } }
+    for (auto& d : objects_) { if (d.alive) { d.cell.row += 2; d.y += 66.f; } }
+}
 const GridDynamite* GridDynamites::at(EggCellPosition p) const
 {
     const int i = lookup_[index(p)];
@@ -112,6 +128,11 @@ PreparedStompedGrid prepareStompedGrid(const StompedGrid& source, EggRandomSourc
     return result;
 }
 
+void GridHatchMarks::insertTwoRows()
+{
+    for (const auto& mark : objects_) { if (mark.cell.row > 97) { throw std::invalid_argument("Hatch marker outside scrolling range"); } }
+    for (auto& mark : objects_) { mark.cell.row += 2; }
+}
 unsigned GridHatchMarks::period(float parameter)
 {
     // The x87 arithmetic before 0x40FCF9 is missing from Hex-Rays pseudocode.

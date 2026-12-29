@@ -26,12 +26,16 @@ public:
     using NextRandom = std::function<std::uint32_t()>;
     GridDynamites() { lookup_.fill(-1); }
     void load(const std::vector<EggCellPosition>& cells, const NextRandom& next);
+    // 0x416590: a newly placed matching cell replaces its own attachment.
+    void replace(EggCellPosition cell, const NextRandom& next);
+    void insertTwoRows(int lastRow); // 0x418020: lookup shift and +66 local Y.
     void update();
     const GridDynamite* at(EggCellPosition cell) const;
     std::optional<GridDynamite> take(EggCellPosition cell);
     std::size_t count() const;
     static std::pair<int,int> world(const GridDynamite& dynamite, const StompedGrid& grid, int width);
 private:
+    void append(EggCellPosition cell, const NextRandom& next);
     std::array<int,StompedGrid::columns*StompedGrid::rows> lookup_;
     std::vector<GridDynamite> objects_;
 };
@@ -53,6 +57,7 @@ public:
     void loaded(const StompedGrid& grid); // Body reload retains existing marker objects.
     void update(StompedGrid& grid, int width, float parameter, const NextRandom& next);
     const std::vector<GridHatchMark>& objects() const { return objects_; }
+    void insertTwoRows(); // 0x418020 shifts each existing marker's row by two.
 private:
     void spawn(StompedGrid& grid, int width, const NextRandom& next);
     int cachedBottom_ = 0;
