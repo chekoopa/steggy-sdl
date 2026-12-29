@@ -1,0 +1,48 @@
+Dynomite SDL - Windows x64 development build
+
+Extract the entire ZIP into a writable folder. Keep the DLL files beside
+dynomite-sdl.exe. This package contains the native SDL port and libraries;
+game assets must come from your own installation.
+
+For a drop-in installation, copy the contents of the package directory beside
+the original Dynomite.exe and run dynomite-sdl.exe. Game data in that directory
+is detected automatically; no command-line options are needed.
+
+Alternatively, create an assets folder beside dynomite-sdl.exe and copy:
+  data/  Images/  music/  properties/  sounds/  Stomped/  DEFAULT.EGG
+You may also copy SLOT0.SAV ... SLOT7.SAV and .HS files for saved games and
+scores. The original Dynomite.exe and bass.dll are not needed.
+
+Run dynomite-sdl.exe to open the title screen and menu. Stomped Puzzle is
+playable; the other game modes and Tutorial are still being ported.
+Alternatively, run:
+  dynomite-sdl.exe --data-dir "C:\path to your game data"
+
+Settings, new saves and scores are stored beside the SDL executable:
+  dynomite-sdl.settings, dynomite-sdl-save/, dynomite-sdl-scores/
+Keep these when replacing a development build. Original SAV files are read
+without being overwritten. Use a writable folder, not Program Files.
+
+Without --data-dir the search order is the executable's own directory when
+it contains Images/, data/ and properties/default.xml (case-insensitive),
+then assets beside the executable, data-original beside it, then
+data-original in the working directory.
+An explicit --data-dir never falls back to another installation.
+
+Diagnostics (from a terminal):
+  dynomite-sdl.exe --help
+  dynomite-sdl.exe --smoke-test
+  dynomite-sdl.exe --verify-images --verify-fonts
+  dynomite-sdl.exe --native-save SLOT4.SAV
+  dynomite-sdl.exe --platform-test --smoke-test
+Only the last command works without game assets. Smoke tests use a hidden
+window and exit automatically. Resource verification does not create a window.
+
+dynomite-sav-export.exe is an optional diagnostic tool. For example:
+  dynomite-sav-export.exe --data-dir assets --input FILE.dsv --output NEW.sav
+It creates a new SAV and refuses to replace an existing file.
+
+licenses/ contains third-party notices. BUILD.txt identifies the build;
+SHA256SUMS.txt lists hashes of its files (excluding SHA256SUMS.txt itself).
+The package contains no game assets, original executable, personal saves,
+settings or scores. Switch/Horizon and PSP builds are not included.

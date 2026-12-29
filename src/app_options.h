@@ -23,6 +23,7 @@ struct AppOptions {
 const char* appUsage();
 AppOptions parseAppOptions(int argc, const char* const* argv);
 // Explicit relative paths use the caller's working directory. Automatic lookup
-// prefers data next to the executable, then the legacy development directory.
+// prefers the executable's own resource layout, its data subdirectories, then
+// the legacy development directory. No original executable is required.
 std::filesystem::path resolveDataDirectory(const AppOptions& options,
     const std::filesystem::path& executableDirectory, const std::filesystem::path& workingDirectory);

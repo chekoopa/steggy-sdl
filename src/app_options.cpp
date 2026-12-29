@@ -7,7 +7,8 @@ const char* appUsage()
 {
     return "Usage: dynomite-sdl [--data-dir PATH] [--native-save RESOURCE] [--smoke-test]\n"
         "  No preview flags: load the title screen and game menu.\n"
-        "  Data lookup: assets or data-original beside the executable, then data-original in the working directory.\n"
+        "  Data lookup: game data beside the executable, then its assets/data-original folders,\n"
+        "    then data-original in the working directory.\n"
         "  --data-dir PATH uses that directory without fallback.\n"
         "  Diagnostics: [--image RESOURCE] [--font DESCRIPTOR] [--text TEXT | --string-id ID]\n"
         "    [--properties XML] [--wrap-width PIXELS] [--verify-images] [--verify-fonts]\n"
@@ -64,12 +65,27 @@ std::filesystem::path resolveDataDirectory(const AppOptions& options,
     const auto requireDirectory = [](const std::filesystem::path& path) {
         if (!std::filesystem::is_directory(path)) {
             throw std::runtime_error("Game data directory not found: " + path.u8string() +
-                "\nCopy your game assets into the assets folder beside dynomite-sdl, or use --data-dir PATH.");
+                "\nCopy your game assets beside dynomite-sdl or into its assets folder, or use --data-dir PATH.");
         }
         return path.lexically_normal();
     };
     if (!options.dataDirectory.empty()) {
         return requireDirectory(options.dataDirectory.is_absolute() ? options.dataDirectory : workingDirectory/options.dataDirectory);
+    }
+    // The executable directory always exists. Select it only when the common
+    // resource layout is present; Dynomite.exe itself is neither needed nor run.
+    const auto child = [](const std::filesystem::path& directory, const char* name, bool folder) {
+        for (const auto& entry : std::filesystem::directory_iterator(directory)) {
+            auto candidate = entry.path().filename().u8string();
+            for (auto& c : candidate) { if (c >= 'A' && c <= 'Z') { c += 'a'-'A'; } }
+            if (candidate == name && (folder ? entry.is_directory() : entry.is_regular_file())) { return entry.path(); }
+        }
+        return std::filesystem::path{};
+    };
+    if (std::filesystem::is_directory(executableDirectory) &&
+        !child(executableDirectory,"images",true).empty() && !child(executableDirectory,"data",true).empty()) {
+        const auto properties = child(executableDirectory,"properties",true);
+        if (!properties.empty() && !child(properties,"default.xml",false).empty()) { return executableDirectory.lexically_normal(); }
     }
     for (const auto& candidate : {executableDirectory/"assets",executableDirectory/"data-original",workingDirectory/"data-original"}) {
         if (std::filesystem::is_directory(candidate)) { return candidate.lexically_normal(); }

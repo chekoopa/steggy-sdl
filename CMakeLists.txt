@@ -388,3 +388,20 @@ foreach(runtimeTarget IN ITEMS app-options-test audio-state-test game-audio-test
         )
     endif()
 endforeach()
+
+if(WIN32)
+    add_custom_target(package-windows
+        COMMAND ${CMAKE_COMMAND}
+            "-DGAME_EXE=$<TARGET_FILE:dynomite-sdl>"
+            "-DEXPORT_EXE=$<TARGET_FILE:dynomite-sav-export>"
+            "-DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}"
+            "-DBUILD_DIR=${CMAKE_CURRENT_BINARY_DIR}"
+            "-DPACKAGE_NAME=dynomite-sdl-${PROJECT_VERSION}-windows-x64-$<LOWER_CASE:$<CONFIG>>"
+            "-DPROJECT_VERSION=${PROJECT_VERSION}" "-DBUILD_CONFIG=$<CONFIG>"
+            "-DCOMPILER_ID=${CMAKE_CXX_COMPILER_ID}" "-DCOMPILER_VERSION=${CMAKE_CXX_COMPILER_VERSION}"
+            "-DTINYXML_LICENSE=${tinyxml2_SOURCE_DIR}/LICENSE.txt"
+            "-DCMAKE_GET_RUNTIME_DEPENDENCIES_COMMAND=${CMAKE_OBJDUMP}"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/package_windows.cmake"
+        DEPENDS dynomite-sdl dynomite-sav-export
+        VERBATIM)
+endif()

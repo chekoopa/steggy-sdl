@@ -1,5 +1,6 @@
 #include "app_options.h"
 #include <iostream>
+#include <fstream>
 #include <stdexcept>
 #include <vector>
 
@@ -50,6 +51,12 @@ void paths(const std::filesystem::path& parent)
     expect(resolveDataDirectory(automatic,executable,working) == executable/"data-original","Working directory replaced adjacent data");
     std::filesystem::create_directory(executable/"assets");
     expect(resolveDataDirectory(automatic,executable,working) == executable/"assets","Portable assets lost priority");
+    std::filesystem::create_directory(executable/"IMAGES");
+    std::filesystem::create_directory(executable/"data");
+    std::filesystem::create_directory(executable/"Properties");
+    expect(resolveDataDirectory(automatic,executable,working) == executable/"assets","Incomplete adjacent data replaced portable assets");
+    { std::ofstream marker(executable/"Properties"/"DEFAULT.XML"); marker << "<Properties/>"; }
+    expect(resolveDataDirectory(automatic,executable,working) == executable,"Drop-in layout was not preferred or required original EXE");
     std::filesystem::create_directory(working/std::filesystem::u8path(u8"Свои данные"));
     AppOptions explicitPath = automatic; explicitPath.dataDirectory = std::filesystem::u8path(u8"Свои данные");
     expect(resolveDataDirectory(explicitPath,executable,working) == working/explicitPath.dataDirectory,"Explicit relative UTF-8 data used the executable directory");

@@ -1,0 +1,17 @@
+These license texts accompany the Windows SDL and MinGW runtime libraries.
+They were copied from the installed MSYS2 MinGW64 SDK's share/licenses:
+SDL2/LICENSE.txt, gcc-libs/COPYING3, gcc-libs/COPYING.RUNTIME,
+winpthreads/COPYING and crt/COPYING.
+
+At collection time the development compiler was WinLibs GCC 14.3.0 with
+MinGW-w64 12.0.0. Packaged runtime DLLs are taken from the compiler used
+for that build (see BUILD.txt), rather than substituted with the SDK's
+GCC DLLs. The GPL text and GCC Runtime
+Library Exception here are the common license texts, not a version claim
+about the SDK's compiler. File hashes in SHA256SUMS.txt identify the
+binaries actually packaged.
+
+Upstream projects:
+https://libsdl.org/
+https://gcc.gnu.org/
+https://www.mingw-w64.org/
