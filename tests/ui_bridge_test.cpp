@@ -1369,8 +1369,8 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
             intro.handleEvent(pointer(SDL_MOUSEBUTTONUP,point.x,point.y),true); intro.update();
         }
         expect(intro.showingBoard(),"Welcome cancellation fixture did not start Stomped");
-        expect(speech.musicCues.back() == MusicCue::StompedReady &&
-            std::count(speech.musicCues.begin(),speech.musicCues.end(),MusicCue::Stomped) == 0,"Fresh Stomped started music before shooting");
+        expect(speech.musicCues.back() == MusicCue::GameStart &&
+            std::count(speech.musicCues.begin(),speech.musicCues.end(),MusicCue::Stomped) == 0,"New game omitted its jingle or started Stomped before shooting");
         for (unsigned tick = 0; tick < 200; ++tick) { intro.update(); }
         expect(std::count(speech.sounds.begin(),speech.sounds.end(),"xwelcometodynomite") == 0,"Menu greeting leaked into gameplay");
         intro.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,400,0),true);
@@ -1814,7 +1814,7 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
     expect(creditsUrls == std::vector<std::string>{"http://www.raptisoft.com"} && title.showingCredits(),
         "Raptisoft link differs from the native URL or dismissed Credits");
     click(390,235);
-    expect(creditsUrls == std::vector<std::string>{"http://www.raptisoft.com","http://www.futurecrew.com/skaven"},
+    expect(creditsUrls == std::vector<std::string>{"http://www.raptisoft.com","https://soundcloud.com/skaven252"},
         "Skaven link differs from the native URL");
     title.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,240,105),true);
     title.handleEvent(pointer(SDL_MOUSEMOTION,250,115),true);
@@ -2462,6 +2462,7 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
     const ImageLoader scoreEntryResources(newGameLossDirectory.path);
     const auto scoreSaveDirectory = newGameLossDirectory.path/"port-scores";
     TitlePreview scoreEntry(renderer.get(),7,scoreEntryResources,"properties/default.xml",{}, {}, {},scoreSaveDirectory);
+    RecordedAudio replayAudio; scoreEntry.setAudio(&replayAudio);
     for (unsigned i = 0; i < 16 && !scoreEntry.ready(); ++i) { scoreEntry.update(); }
     const auto scoreClick = [&](int x, int y) {
         scoreEntry.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,x,y),true);
@@ -2586,6 +2587,7 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
     { std::ofstream output(newGameLossDirectory.path/"default.egg",std::ios::binary); output << "broken"; }
     scoreClick(replay.x+20,replay.y+20);
     expect(scoreEntry.endScreen() && !scoreEntry.paused(),"A failed Replay discarded the results or left modal pause set");
+    const auto jingleCount = std::count(replayAudio.musicCues.begin(),replayAudio.musicCues.end(),MusicCue::GameStart);
     { std::ofstream output(newGameLossDirectory.path/"default.egg",std::ios::binary);
       output.write(reinterpret_cast<const char*>(lossBytes.data()),std::streamsize(lossBytes.size())); }
     scoreEntry.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,replay.x+20,replay.y+20),true); scoreEntry.update();
@@ -2599,6 +2601,9 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
         scoreEntry.board()->gameTime() == 0 && scoreEntry.board()->babiesHatched() == 0 && !scoreEntry.board()->shotInFlight() &&
         scoreEntry.scores().tables[0].serialize() == savedRecordBeforeReplay,
         "Replay did not reset the same starting game, leaked stale input, or lost the saved record");
+    expect(replayAudio.musicCues.back() == MusicCue::StompedReady &&
+        std::count(replayAudio.musicCues.begin(),replayAudio.musicCues.end(),MusicCue::GameStart) == jingleCount,
+        "Replay repeated the new-game jingle");
     TitlePreview reloadedScores(renderer.get(),7,scoreEntryResources,"properties/default.xml",{}, {}, {},scoreSaveDirectory);
     expect(reloadedScores.scores().tables[0].entries[0].name == "Tank" && reloadedScores.scores().tables[0].entries[0].tag == savedTag &&
         loadLastScoreName(scoreSaveDirectory) == "Tank","Score and last name did not survive a fresh application instance");

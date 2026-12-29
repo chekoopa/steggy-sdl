@@ -1,6 +1,6 @@
 #pragma once
 
-enum class MusicCue { Intro, Stomped, GameOver, StompedReady, Silent };
+enum class MusicCue { Intro, Stomped, GameOver, StompedReady, Silent, GameStart };
 enum class SoundLoop { Grind, Rumble };
 
 // Transient output only: never part of a game snapshot or a gameplay RNG stream.

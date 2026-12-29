@@ -108,11 +108,11 @@ unsigned GameAudio::musicStreams() const {
     unsigned count = 0; for (const auto& p : impl_->players) { if (p && p->enabled) { ++count; } } return count;
 }
 int GameAudio::musicOrder() const {
-    const auto i = unsigned(impl_->cue);
+    const auto i = MusicFades::index(impl_->cue);
     return i < impl_->players.size() && impl_->players[i] ? impl_->players[i]->order.load() : -1;
 }
 double GameAudio::musicGain(MusicCue cue) const {
-    const auto i = unsigned(cue); return i < 3 ? impl_->fades.track(i).gain : 0;
+    const auto i = MusicFades::index(cue); return i < 3 ? impl_->fades.track(i).gain : 0;
 }
 void GameAudio::update() {
     if (!available() || impl_->musicPaused) { return; }
@@ -162,7 +162,8 @@ void GameAudio::music(MusicCue cue)
 {
     if (!available()) { return; }
     if (cue == MusicCue::Silent) { impl_->stopMusic(); Mix_HaltChannel(-1); impl_->loops.fill(false); return; }
-    if (unsigned(cue) > unsigned(MusicCue::StompedReady)) { return; }
+    if (cue != MusicCue::Intro && cue != MusicCue::Stomped && cue != MusicCue::GameOver &&
+        cue != MusicCue::StompedReady && cue != MusicCue::GameStart) { return; }
     // Keep outgoing audio running while the incoming module is read and decoded.
     std::unique_ptr<Impl::Player> incoming;
     try {
@@ -175,7 +176,7 @@ void GameAudio::music(MusicCue cue)
             player->loaded = true;
             if (xmp_start_player(player->context,48000,0) != 0) { throw std::runtime_error("Cannot start IT player"); }
             player->started = true;
-            const int order = cue == MusicCue::Intro ? 22 : cue == MusicCue::GameOver ? 35 : 0;
+            const int order = cue == MusicCue::Intro ? 22 : cue == MusicCue::GameOver ? 35 : cue == MusicCue::GameStart ? 41 : 0;
             const int position = xmp_set_position(player->context,order);
             if (position < 0 && !(order == 0 && position == -1)) { throw std::runtime_error("Cannot select IT order"); }
             incoming = std::move(player);
@@ -183,11 +184,11 @@ void GameAudio::music(MusicCue cue)
     } catch (const std::exception& e) { std::cerr << "Music unavailable: " << e.what() << '\n'; }
     // Detaching synchronizes with the mixer thread before changing player ownership.
     Mix_HookMusic(nullptr,nullptr);
-    if (!(cue == MusicCue::Stomped && impl_->cue == MusicCue::StompedReady)) {
+    if (!(cue == MusicCue::Stomped && (impl_->cue == MusicCue::StompedReady || impl_->cue == MusicCue::GameStart))) {
         Mix_HaltChannel(-1); impl_->loops.fill(false);
     }
     impl_->cue = cue; impl_->fades.transition(cue);
-    if (cue != MusicCue::StompedReady) { impl_->players[unsigned(cue)] = std::move(incoming); }
+    if (cue != MusicCue::StompedReady) { impl_->players[MusicFades::index(cue)] = std::move(incoming); }
     impl_->publishFades(); Mix_HookMusic(Impl::renderMusic,impl_.get());
     if (!impl_->musicPaused) { Mix_ResumeMusic(); }
 }

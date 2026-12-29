@@ -159,7 +159,7 @@ void TitlePreview::startBoard(bool replay)
     menu_->suspendInput(); endScreen_.reset(); board_ = std::move(board);
     adoptSidebar();
     introTicks_ = 0; introGreeting_ = false;
-    if (audio_) { audio_->music(MusicCue::StompedReady); board_->setAudio(audio_); board_->startMusicOnShot(); }
+    if (audio_) { audio_->music(replay ? MusicCue::StompedReady : MusicCue::GameStart); board_->setAudio(audio_); board_->startMusicOnShot(); }
     gameOverTicks_ = 0; scoreChecked_ = false;
 }
 void TitlePreview::adoptSidebar()

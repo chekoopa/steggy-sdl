@@ -117,6 +117,19 @@ int main(int argc, char** argv)
             expect(audio.loadedEffects() == 16,"User Ogg/WAV effects did not decode"); // Includes grind loaded before the first shot.
             audio.loop(SoundLoop::Grind,true); audio.loop(SoundLoop::Rumble,true);
             expect(Mix_Playing(0) && Mix_Playing(1),"User loop files did not decode");
+            audio.music(MusicCue::Silent);
+            settings.musicVolume = .85; audio.volume(settings);
+            audio.music(MusicCue::GameStart);
+            output.nonzero = false; SDL_Delay(100);
+            expect(audio.musicOrder() == 41 && audio.musicGain(MusicCue::GameStart) == 1 && output.nonzero,
+                "New-game jingle did not decode original Amazonas order 41 at full relative volume");
+            audio.sound("kaboom"); audio.loop(SoundLoop::Grind,true);
+            audio.music(MusicCue::Stomped);
+            expect(Mix_Playing(0) && Mix_Playing(-1) >= 2 && audio.musicStreams() == 2,
+                "First shot stopped the jingle or active effects");
+            for (unsigned tick = 0; tick < 25; ++tick) { audio.update(); }
+            expect(audio.musicGain(MusicCue::GameStart) == 1 && std::abs(audio.musicGain(MusicCue::Stomped)-.05) < 1e-10,
+                "First-shot fade changed the jingle's relative volume");
         }
         SDL_Quit(); std::cout << "Audio device, WAV/cache decode, loops, independent volume and pause passed\n";
         return 0;

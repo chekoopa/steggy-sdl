@@ -34,6 +34,20 @@ void testFades() {
     for (unsigned i = 0; i < 10; ++i) { fades.update(); }
     fades.transition(MusicCue::Stomped);
     expect(near(fades.track(1).gain,.16),"Restarting Stomped discarded the current relative volume");
+    fades.transition(MusicCue::Intro);
+    for (unsigned i = 0; i < 100; ++i) { fades.update(); }
+    fades.transition(MusicCue::GameStart);
+    expect(fades.track(0).gain == 1 && fades.track(0).step == 0,"New-game PlayMusic did not reset the jingle to full relative volume");
+    for (unsigned i = 0; i < 250; ++i) { fades.update(); }
+    expect(fades.track(0).gain == 1 && !fades.track(1).active,"New-game jingle inherited the menu fade-out");
+    fades.transition(MusicCue::Stomped);
+    for (unsigned i = 0; i < 25; ++i) { fades.update(); }
+    expect(fades.track(0).gain == 1 && near(fades.track(1).gain,.05),"First shot faded the jingle or skipped Stomped's fade-in");
+    fades.transition(MusicCue::GameOver);
+    for (unsigned i = 0; i < 250; ++i) { fades.update(); }
+    expect(!fades.track(0).active,"Game Over retained the new-game jingle");
+    fades.transition(MusicCue::StompedReady);
+    expect(!fades.track(0).active,"Replay restarted the new-game jingle");
 }
 void testCombos() {
     ComboAnnouncements queue; std::vector<unsigned> played;
