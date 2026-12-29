@@ -71,6 +71,7 @@ void TitlePreview::handleEvent(const SDL_Event& event, bool focused)
         pointerInside_ = false;
     }
     if (saveDialogPending_ || savePending_ || replayPending_ || highScoresPending_ || newGamePending_ || creditsPending_ || optionsPending_ || exitPending_ || quitRequested_) { return; }
+    if (saveNotice_) { saveNotice_->setAudio(audio_); saveNotice_->handleEvent(event,focused); return; }
     if (saveOverwrite_) { saveOverwrite_->setAudio(audio_); saveOverwrite_->handleEvent(event,focused); return; }
     if (saveDescription_) { saveDescription_->setAudio(audio_); saveDescription_->handleEvent(event,focused); return; }
     if (saveDialog_) { saveDialog_->setAudio(audio_); saveDialog_->handleEvent(event,focused); return; }
@@ -189,7 +190,7 @@ void TitlePreview::loadNativeSave(const std::string& resource)
     endScreen_ = std::move(endScreen); gameOverTicks_ = imported.gameOverTicks; scoreChecked_ = imported.resultOffset.has_value();
     scoreName_.reset(); // A modal name-entry dialog is not part of the SAV payload.
     if (audio_) { audio_->music(board_->pressure().phase() == StompedPressure::Phase::GameOver ? MusicCue::GameOver : MusicCue::Stomped); board_->setAudio(audio_); }
-    status_ = "Game imported."; statusTicks_ = 200;
+    status_.clear(); statusTicks_ = 0;
 }
 
 void TitlePreview::update()
@@ -205,6 +206,11 @@ void TitlePreview::update()
         if (audio_ && introTicks_ == 175 && introGreeting_) { audio_->sound("xwelcometodynomite"); }
     }
     if (statusTicks_ && !--statusTicks_) { status_.clear(); }
+    if (saveNotice_) {
+        saveNotice_->update();
+        if (saveNotice_->result() != ConfirmationDialog::Result::Pending) { saveNotice_.reset(); returnToMenu(); }
+        return;
+    }
     if (saveDialogPending_) {
         try {
             auto snapshot = captureStomped(*board_,resources_,activeResource_,activeDifficulty_);
@@ -230,9 +236,12 @@ void TitlePreview::update()
         else if (saveDescription_->result() == ScoreNameDialog::Result::Okay) {
             try {
                 slotSnapshot_->description = saveDescription_->name();
+                auto notice = std::make_unique<ConfirmationDialog>(renderer_,windowId_,resources_,properties_,
+                    properties_.string("GAME_SAVED"),properties_.string("YOUR_GAME_HAS_BEEN_SAVED__"),ConfirmationDialog::Buttons::Okay);
                 saveStomped(SaveGameCatalog::slotPath(saveFile_,unsigned(saveDialog_->selected())),*slotSnapshot_);
+                saveNotice_ = std::move(notice);
                 saveDescription_.reset(); saveDialog_.reset(); slotSnapshot_.reset();
-                returnToMenu(); status_ = "Game saved."; statusTicks_ = 200;
+                status_.clear(); statusTicks_ = 0;
             } catch (const std::exception& e) { std::cerr << "Could not save slot: " << e.what() << '\n'; saveDescription_->saveFailed(); }
         }
         return;
@@ -253,8 +262,10 @@ void TitlePreview::update()
     }
     if (savePending_) {
         try {
+            auto notice = std::make_unique<ConfirmationDialog>(renderer_,windowId_,resources_,properties_,
+                properties_.string("GAME_SAVED"),properties_.string("YOUR_GAME_HAS_BEEN_SAVED__"),ConfirmationDialog::Buttons::Okay);
             saveStomped(saveFile_,captureStomped(*board_,resources_,activeResource_,activeDifficulty_));
-            returnToMenu(); status_ = "Game saved."; statusTicks_ = 200;
+            saveNotice_ = std::move(notice); status_.clear(); statusTicks_ = 0;
         } catch (const std::exception& e) {
             std::cerr << "Could not save Stomped: " << e.what() << '\n';
             board_->setModalPaused(false); status_ = "Could not save game."; statusTicks_ = 200;
@@ -433,7 +444,7 @@ void TitlePreview::update()
                 if (snapshot.stateVersion < 10) { sidebarActor_->enableBlink(); }
                 introTicks_ = 0; introGreeting_ = false;
                 if (audio_) { audio_->music(MusicCue::Stomped); board_->setAudio(audio_); }
-                gameOverTicks_ = 0; scoreChecked_ = false; status_ = "Game restored."; statusTicks_ = 200;
+                gameOverTicks_ = 0; scoreChecked_ = false; status_.clear(); statusTicks_ = 0;
             } catch (const std::exception& e) {
                 menu_->suspendInput(); std::cerr << "Could not continue Stomped: " << e.what() << '\n';
                 status_ = "Could not open saved game."; statusTicks_ = 200;
@@ -487,6 +498,7 @@ void TitlePreview::draw()
     if (saveDialog_) { saveDialog_->draw(); }
     if (saveDescription_) { saveDescription_->draw(); }
     if (saveOverwrite_) { saveOverwrite_->draw(); }
+    if (saveNotice_) { saveNotice_->draw(); }
     if (!status_.empty()) {
         SdlUiGraphics g(renderer_); g.SetFont(&font_); g.SetColor({255,255,255,255}); g.DrawString(status_,160,468);
     }
@@ -503,7 +515,7 @@ void TitlePreview::ensureCursors()
 void TitlePreview::drawCursor()
 {
     if (!settings_.customCursors || !focused_ || !pointerInside_) { return; }
-    const int kind = saveOverwrite_ ? saveOverwrite_->cursorKind() : saveDescription_ ? saveDescription_->cursorKind() : saveDialog_ ? saveDialog_->cursorKind() : scoreName_ ? scoreName_->cursorKind() : highScores_ ? highScores_->cursorKind() : newGame_ ? newGame_->cursorKind() : credits_ ? credits_->cursorKind() : exit_ ? exit_->cursorKind() : options_ ? options_->cursorKind() : endScreen_ && endScreen_->cursorKind() ? endScreen_->cursorKind() : board_ ? board_->cursorKind() : showingMenu_ ? menu_->cursorKind() : host_.cursorKind();
+    const int kind = saveNotice_ ? saveNotice_->cursorKind() : saveOverwrite_ ? saveOverwrite_->cursorKind() : saveDescription_ ? saveDescription_->cursorKind() : saveDialog_ ? saveDialog_->cursorKind() : scoreName_ ? scoreName_->cursorKind() : highScores_ ? highScores_->cursorKind() : newGame_ ? newGame_->cursorKind() : credits_ ? credits_->cursorKind() : exit_ ? exit_->cursorKind() : options_ ? options_->cursorKind() : endScreen_ && endScreen_->cursorKind() ? endScreen_->cursorKind() : board_ ? board_->cursorKind() : showingMenu_ ? menu_->cursorKind() : host_.cursorKind();
     const auto& cursor = *cursors_[std::size_t(std::clamp(kind,0,2))];
     SdlUiGraphics g(renderer_);
     cursor.draw(g,pointer_.x-cursor.bounds().w/2,pointer_.y-cursor.bounds().h/2);

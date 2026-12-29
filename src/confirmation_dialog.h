@@ -7,8 +7,9 @@ class ConfirmationDialog : private Sexy::ButtonListener {
 public:
     void setAudio(AudioSink* audio) { host_.setAudio(audio); }
     enum class Result { Pending, Yes, No };
+    enum class Buttons { YesNo, Okay };
     ConfirmationDialog(SDL_Renderer* renderer, Uint32 windowId, const ImageLoader& resources,
-        const Properties& properties, std::string heading, std::string message);
+        const Properties& properties, std::string heading, std::string message, Buttons buttons = Buttons::YesNo);
     void handleEvent(const SDL_Event& event, bool focused);
     void update() { host_.update(); }
     void draw();
@@ -32,6 +33,7 @@ private:
     WidgetHost host_;
     SDL_Rect bounds_{220,150,368,0};
     Result result_ = Result::Pending;
+    Buttons buttons_;
     bool dragging_ = false;
     int dragX_ = 0, dragY_ = 0;
 };

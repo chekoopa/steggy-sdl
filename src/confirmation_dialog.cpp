@@ -3,13 +3,13 @@
 #include <stdexcept>
 
 ConfirmationDialog::ConfirmationDialog(SDL_Renderer* renderer, Uint32 windowId, const ImageLoader& resources,
-    const Properties& properties, std::string heading, std::string message)
+    const Properties& properties, std::string heading, std::string message, Buttons buttons)
     : renderer_(renderer), windowId_(windowId), background_(renderer,resources.load("images/dialog")),
       button_(renderer,resources.load("images/dbutton")), headerFont_(renderer,BitmapFont::load(resources,"data/whitefont.txt")),
       buttonFont_(renderer,BitmapFont::load(resources,"data/whitefontsmall.txt")),
       bodyFont_(BitmapFont::load(resources,"data/whitefontsmall.txt")), bodyText_(renderer,bodyFont_), heading_(std::move(heading)),
       yes_(2000,*this,button_,buttonFont_,properties.string("DIALOG_BUTTON_YES")),
-      no_(3000,*this,button_,buttonFont_,properties.string("DIALOG_BUTTON_NO")), host_(windowId)
+      no_(3000,*this,button_,buttonFont_,properties.string("DIALOG_BUTTON_NO")), host_(windowId), buttons_(buttons)
 {
     if (background_.bounds().w != 144 || background_.bounds().h != 144 || button_.bounds().w != 96 || button_.bounds().h != 32) {
         throw std::runtime_error("Unsupported confirmation dialog atlas");
@@ -19,12 +19,15 @@ ConfirmationDialog::ConfirmationDialog(SDL_Renderer* renderer, Uint32 windowId, 
     bounds_.h = 76+headerFont_.height()+10+measured.height+32+16;
     if (bounds_.h > 472) { throw std::runtime_error("Unsupported confirmation dialog height"); }
     bodyLayout_ = bodyFont_.layoutCentered(message,368-76-4);
-    host_.add(yes_); host_.add(no_); layout();
+    if (buttons_ == Buttons::Okay) { yes_.mLabel = properties.string("OK"); no_.mVisible = false; no_.mDisabled = true; }
+    host_.add(yes_);
+    if (buttons_ == Buttons::YesNo) { host_.add(no_); }
+    layout();
 }
 void ConfirmationDialog::layout()
 {
     const int y = bounds_.y+bounds_.h-38-32;
-    yes_.Resize(bounds_.x+38,y,142,32);
+    yes_.Resize(bounds_.x+38,y,buttons_ == Buttons::Okay ? bounds_.w-76 : 142,32);
     no_.Resize(bounds_.x+38+142+8,y,142,32);
 }
 void ConfirmationDialog::ButtonDepress(int id) { result_ = id == 2000 ? Result::Yes : Result::No; }
@@ -33,6 +36,8 @@ void ConfirmationDialog::handleEvent(const SDL_Event& event, bool focused)
     host_.setFocused(focused);
     if (!focused) { dragging_ = false; return; }
     if (result_ != Result::Pending) { return; }
+    if (buttons_ == Buttons::Okay && event.type == SDL_KEYDOWN && event.key.windowID == windowId_ && !event.key.repeat &&
+        (event.key.keysym.sym == SDLK_RETURN || event.key.keysym.sym == SDLK_KP_ENTER)) { result_ = Result::Yes; return; }
     // Port navigation shortcut: Escape cancels. Enter never implicitly confirms the destructive action.
     if (event.type == SDL_KEYDOWN && event.key.windowID == windowId_ && !event.key.repeat && event.key.keysym.sym == SDLK_ESCAPE) {
         result_ = Result::No; return;

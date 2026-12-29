@@ -144,13 +144,13 @@ void testContinueRequest()
     expect(continueMenu.saveGame() == 2 && !continueMenu.transitionPending(),"Slot choice launches immediately");
     continueMenu.chooseSaveGame(8);
     expect(continueMenu.saveGame() == 2,"Missing slot can be selected");
-    continueMenu.release(7); continueMenu.chooseSaveGame(4); continueMenu.release(9);
+    continueMenu.chooseSaveGame(2); continueMenu.chooseSaveGame(4); continueMenu.release(9);
     expect(continueMenu.transitionPending() && continueMenu.saveGame() == 2 && continueMenu.takeContinueRequest() &&
-        !continueMenu.takeContinueRequest(),"Slot request duplicated or accepted stale input");
+        !continueMenu.takeContinueRequest(),"Active-slot click did not confirm once or accepted stale input");
     continueMenu.release(9); commit(continueMenu,IntroPage::Main);
     expect(continueMenu.mainSelection() == 1,"Back lost Continue selection");
     continueMenu.press(11); commit(continueMenu,IntroPage::SavedGames);
-    continueMenu.setSaveGames(9,8); continueMenu.release(7);
+    continueMenu.setSaveGames(9,8); continueMenu.chooseSaveGame(8);
     expect(continueMenu.takeContinueRequest() && continueMenu.saveGame() == 8,"F5 entry was not preferred");
     continueMenu.newGame(); commit(continueMenu,IntroPage::Main);
     expect(!continueMenu.takeContinueRequest() && continueMenu.mainSelection() == 0,"New Game retained a load request");

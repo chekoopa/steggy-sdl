@@ -1413,9 +1413,26 @@ void testSaveSlots(SDL_Renderer* renderer, SDL_Surface* surface, const ImageLoad
     title.handleEvent(key(SDLK_RETURN),true);
     expect(title.showingBoard(),"Description approval replaced the board inside input dispatch"); title.update();
     const auto path = SaveGameCatalog::slotPath(quick,7); auto saved = readStomped(path);
-    expect(!title.showingBoard() && saved.description == "checkpoint-seven" && saved.thumbnail && saved.thumbnail->pixels.size() == 3600 &&
+    expect(title.showingBoard() && title.saveNotice() && title.paused() && saved.description == "checkpoint-seven" && saved.thumbnail && saved.thumbnail->pixels.size() == 3600 &&
         saved.state == before.state && !std::filesystem::exists(quick) && resources.readBinary("slot4.sav",32*1024*1024) == original,
         "Slot save lost frozen state/metadata, wrote F5 or modified original SAV");
+    const auto frozen = captureStomped(*title.board(),resources,title.stompedResource(),title.difficulty());
+    click(75,170); title.handleEvent(key(SDLK_F5),true);
+    for (unsigned tick = 0; tick < 40; ++tick) { title.update(); }
+    expect(title.saveNotice() && !title.newGameConfirmation() && !std::filesystem::exists(quick) &&
+        captureStomped(*title.board(),resources,title.stompedResource(),title.difficulty()).state == frozen.state,
+        "Save-success dialog leaked input or advanced the saved game");
+    title.draw(); expect(SDL_SaveBMP(surface,(parent/"save-complete.bmp").u8string().c_str()) == 0,SDL_GetError());
+    auto foreignEnter = key(SDLK_RETURN); foreignEnter.key.windowID = 8; title.handleEvent(foreignEnter,true); title.update();
+    expect(title.saveNotice(),"Foreign-window Enter closed save confirmation");
+    const auto okay = title.saveNotice()->yesBounds();
+    title.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,okay.x+20,okay.y+16),true);
+    title.handleEvent(SDL_Event{},false);
+    title.handleEvent(pointer(SDL_MOUSEBUTTONUP,okay.x+20,okay.y+16),true); title.update();
+    expect(title.saveNotice(),"Focus recovery confirmed a cancelled OK click");
+    title.handleEvent(key(SDLK_RETURN),true);
+    expect(title.showingBoard() && title.saveNotice(),"Save confirmation returned to the menu inside input dispatch"); title.update();
+    expect(!title.showingBoard() && !title.saveNotice() && title.menuPage() == IntroPage::Main,"OK did not finish the saved-game flow");
     click(400,270); click(480,430); click(480,430);
     expect(title.showingBoard() && captureStomped(*title.board(),resources,title.stompedResource(),title.difficulty()).state == saved.state,
         "Continue did not restore the selected port slot");
@@ -1432,6 +1449,10 @@ void testSaveSlots(SDL_Renderer* renderer, SDL_Surface* surface, const ImageLoad
     expect(title.saveDescription() && title.showingBoard() && title.paused() && readStomped(path).description == "checkpoint-seven",
         "Failed overwrite lost the previous save or closed the retry dialog");
     std::filesystem::remove(temporary/"block"); std::filesystem::remove(temporary); enter();
+    expect(title.saveNotice() && title.showingBoard(),"Successful overwrite did not open Game Saved");
+    const auto overwriteOkay = title.saveNotice()->yesBounds();
+    expect(overwriteOkay.w == 292 && overwriteOkay.h == 32,"Game Saved did not use a single full-width footer button");
+    click(overwriteOkay.x+20,overwriteOkay.y+16);
     expect(!title.showingBoard() && readStomped(path).description == "replacement","Slot overwrite did not recover after a write failure");
     saved = readStomped(path);
     for (unsigned i = 0; i < 8; ++i) { saveStomped(SaveGameCatalog::slotPath(quick,i),saved); }
@@ -1551,6 +1572,7 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
         expect(app.sidebarAnnouncer().blinkClock() == frozen,"Manual pause advanced the app sidebar");
         app.handleEvent(key(SDLK_p),true);
         app.handleEvent(key(SDLK_F5),true); app.update();
+        expect(app.saveNotice(),"F5 omitted its saved-game confirmation"); app.handleEvent(key(SDLK_RETURN),true); app.update();
         const auto saved = readStomped(save);
         auto resumed = restoreStomped(renderer.get(),7,resources,saved);
         for (unsigned invalid = 0; invalid < 2; ++invalid) {
@@ -1612,6 +1634,8 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
         expect(SDL_SaveBMP(surface.get(),(parent/(std::string("imported-")+name+".bmp")).u8string().c_str()) == 0,SDL_GetError());
         SDL_Event saveEvent{}; saveEvent.type = SDL_KEYDOWN; saveEvent.key.windowID = 7; saveEvent.key.keysym.sym = SDLK_F5;
         imported.handleEvent(saveEvent,true); imported.update(); imported.draw();
+        expect(imported.saveNotice() && imported.showingBoard(),"F5 import did not wait for acknowledgement");
+        imported.handleEvent(key(SDLK_RETURN),true); imported.update();
         expect(transitions.musicCues.back() == MusicCue::Intro,"F5 return to menu retained game music");
         expect(!imported.showingBoard() && imported.menuPage() == IntroPage::Main && readStomped(importedFile).state == snapshot.state,
             "F5 after import did not save exactly or return to a drawable menu");
@@ -1712,13 +1736,15 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
         if (found == catalog.entries.end()) { continue; }
         const auto i = std::size_t(found-catalog.entries.begin());
         const int x = 380+int(i%3)*90, y = 175+int(i/3)*90;
-        browserClick(x,y); browserClick(x,y);
-        expect(saveBrowser.selectedSave() == int(i) && !saveBrowser.showingBoard(),"Thumbnail click bypassed Let's Play");
+        browserClick(x,y);
+        expect(saveBrowser.selectedSave() == int(i) && !saveBrowser.showingBoard(),"First thumbnail click did not select the slot");
         saveBrowser.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,480,430),true);
         saveBrowser.handleEvent(SDL_Event{},false);
         saveBrowser.handleEvent(pointer(SDL_MOUSEBUTTONUP,480,430),true); saveBrowser.update();
         expect(!saveBrowser.showingBoard(),"Focus recovery replayed a cancelled save load");
-        browserClick(480,430);
+        saveBrowser.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,x,y),true);
+        expect(!saveBrowser.showingBoard(),"Active thumbnail loaded inside input dispatch");
+        saveBrowser.handleEvent(pointer(SDL_MOUSEBUTTONUP,x,y),true); saveBrowser.update();
         const auto native = NativeStompedSave::parse(resources.readBinary(name,32*1024*1024));
         expect(saveBrowser.showingBoard() && saveBrowser.board()->grid().cells == native.grid.cells &&
             saveBrowser.board()->score() == unsigned(native.game.integer(568)) && saveBrowser.difficulty() == native.game.integer(120),
@@ -2099,6 +2125,8 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
     title.handleEvent(key(SDLK_F5),true);
     expect(title.showingBoard() && title.paused() && !std::filesystem::exists(snapshotFile),"F5 wrote inside an input callback");
     title.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,400,0),true); title.update();
+    expect(title.saveNotice() && title.showingBoard() && std::filesystem::exists(snapshotFile),"F5 did not wait for saved-game acknowledgement");
+    title.handleEvent(key(SDLK_RETURN),true); title.update();
     expect(!title.showingBoard() && title.menuPage() == IntroPage::Main && std::filesystem::exists(snapshotFile),
         "F5 did not save and return to the main menu");
     auto rawSnapshot = [&] { std::ifstream input(snapshotFile,std::ios::binary); return std::vector<std::uint8_t>(std::istreambuf_iterator<char>(input),{}); }();

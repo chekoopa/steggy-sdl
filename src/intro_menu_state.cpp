@@ -146,5 +146,6 @@ void IntroMenuState::setSaveGames(std::size_t count, int preferred)
 void IntroMenuState::chooseSaveGame(std::size_t index)
 {
     if (transitionPending() || page_ != IntroPage::SavedGames || index >= saveCount_) { return; }
-    saveGame_ = int(index);
+    if (saveGame_ == int(index)) { next(); }
+    else { saveGame_ = int(index); }
 }
