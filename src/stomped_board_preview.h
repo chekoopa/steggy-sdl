@@ -38,6 +38,7 @@ public:
     void draw();
     void drawGameOver() const;
     SDL_Point fieldDrawOffset() const { return drawOffset_; }
+    SDL_Point gameOverRecoil() const { return {recoilX_,recoilY_}; }
     void setDangerLineShake(bool enabled) { dangerLineShake_ = enabled; }
     bool dangerLineShake() const { return dangerLineShake_; }
     void setAudio(AudioSink* audio);
@@ -191,5 +192,6 @@ private:
     std::shared_ptr<ComboAnnouncements> announcements_;
     bool appSidebar_ = false;
     SDL_Point drawOffset_{}; // Current frame only; MT already belongs to the snapshot.
+    int recoilX_ = 0, recoilY_ = 0; // Native +312/+316: applied then halved by Game Over Draw.
     bool dangerLineShake_ = false; // App preference, outside SAV/DSV state.
 };

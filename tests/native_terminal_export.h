@@ -89,6 +89,7 @@ void testNativeTerminalExport(SDL_Renderer* renderer, const ImageLoader& resourc
         auto canonical = parsed; if (canonical.flash) { canonical.loaded->type = canonical.loaded->bonus = 0; }
         writeFixture(directory.path/(label+"-canonical.sav"),canonical);
         const ImageLoader cases(directory.path);
+        if (kind == 4) { testNativeRecoil(renderer,parsed,directory.path,parent,starting.difficulty); }
         TitlePreview host(renderer,7,cases,"properties/default.xml"), oracle(renderer,7,cases,"properties/default.xml");
         host.loadNativeSave(label+".sav"); oracle.loadNativeSave(label+"-canonical.sav");
         *host.board()->visualRandom() = Sexy::LegacyMTRand(12345); *oracle.board()->visualRandom() = Sexy::LegacyMTRand(12345);

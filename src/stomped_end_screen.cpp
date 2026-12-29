@@ -43,9 +43,10 @@ void StompedEndScreen::update()
     // 0x405070 uses truncation toward zero, not rounding.
     offset_ = int(double(offset_)*0.89999998); layout(); host_.update();
 }
-void StompedEndScreen::draw()
+void StompedEndScreen::draw(SDL_Point recoil)
 {
-    SdlUiGraphics g(renderer_,150,offset_);
+    SdlUiGraphics g(renderer_,150+recoil.x,offset_+recoil.y);
+    g.ClipRect(-recoil.x,-offset_-recoil.y,490,480);
     g.drawImageBox(background_.texture(),background_.bounds(),{10,0,480,480});
     const auto text = [&](const std::string& value, int x, int baseline, SDL_Color color, const SdlUiFont& font) {
         g.SetFont(&font); g.SetColor({0,0,0,255}); g.DrawString(value,x+2,baseline+2);

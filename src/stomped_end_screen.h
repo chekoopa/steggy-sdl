@@ -16,7 +16,7 @@ public:
         const Properties& properties, StompedEndStats stats, HighScoreTable scores, int initialOffset = -480);
     void handleEvent(const SDL_Event& event, bool focused);
     void update();
-    void draw();
+    void draw(SDL_Point recoil = {});
     void suspendInput() { host_.setFocused(false); }
     bool takeReplayRequest() { const bool result = replay_; replay_ = false; return result; }
     int offset() const { return offset_; }

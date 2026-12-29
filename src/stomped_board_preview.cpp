@@ -456,6 +456,7 @@ void StompedBoardPreview::update()
     const auto previousPhase = pressure_.phase();
     pressure_.finishTick(grid_);
     if (previousPhase != StompedPressure::Phase::GameOver && pressure_.phase() == StompedPressure::Phase::GameOver) {
+        recoilY_ = 60; // 0x411E36, before the first Game Over Draw.
         if (audio_) { audio_->music(MusicCue::GameOver); }
         playSound("footlands"); playSound("xgameover",175);
     }
@@ -485,6 +486,7 @@ void StompedBoardPreview::updateFlights()
             if (flight.egg.type() == 0) {
                 reactTank(100); playSound("explosion");
                 resolution_ = resolveBombBlast(grid_,flight.egg.landing());
+                recoilY_ = -50; // 0x4183C4, including an empty blast.
                 scoring_.resolveBomb(resolution_,bonuses_.mask());
             } else {
                 playSound("egglands");
@@ -617,7 +619,9 @@ void StompedBoardPreview::draw()
 {
     const auto offset = fieldShakeOffset(pressure_.phase() == StompedPressure::Phase::GameOver,
         grinding(),pressure_.remaining(),[&] { return random_.nextVisual(); },dangerLineShake_ && pressure_.dangerTicks() != 0);
-    drawOffset_ = {offset.first,offset.second};
+    if (pressure_.phase() == StompedPressure::Phase::GameOver) {
+        drawOffset_ = {recoilX_,recoilY_}; recoilX_ /= 2; recoilY_ /= 2;
+    } else { drawOffset_ = {offset.first,offset.second}; }
     SdlUiGraphics screen(renderer_);
     sidebar_.draw(screen, 0, 0);
     // 0x434F00: glyph width 17, advance width-2, total advance right-aligned at 124.
@@ -859,7 +863,7 @@ void StompedBoardPreview::drawGameOver() const
 {
     // 0x40FA80 draws this AFTER the generic draw, including game+324 (Inchy).
     if (endScreen_ || pressure_.phase() != StompedPressure::Phase::GameOver || !pressure_.gameOverAlpha()) { return; }
-    SdlUiGraphics field(renderer_,150,0); field.ClipRect(0,0,490,480);
+    SdlUiGraphics field(renderer_,150+drawOffset_.x,drawOffset_.y); field.ClipRect(-drawOffset_.x,-drawOffset_.y,490,480);
     const auto alpha = static_cast<Uint8>(pressure_.gameOverAlpha());
     const int x = 250-gameOver_.bounds().w/2, y = 240-gameOver_.bounds().h/2;
     gameOver_.drawRegion(field,gameOver_.bounds(),x+3,y+3,{0,0,0,alpha});

@@ -1085,6 +1085,7 @@ void testNativeChargeFlashAndLoss(SDL_Renderer* renderer, const ImageLoader& res
     std::cout << "Native charge blink, pause/reload, crushing and Game Over import passed\n";
 }
 
+#include "native_recoil_test.h"
 #include "native_terminal_export.h"
 
 void testNativeLateFlights(SDL_Renderer* renderer, const ImageLoader& resources,
@@ -1166,7 +1167,7 @@ void testNativeLateFlights(SDL_Renderer* renderer, const ImageLoader& resources,
                 const int saved = SDL_SaveBMP(surface,(parent/"inchy-sidebar-combo.bmp").u8string().c_str());
                 SDL_FreeSurface(surface); expect(saved == 0,SDL_GetError());
                 for (const auto offset : {50u,42u,34u,26u,18u}) {
-                    auto bad = snapshot(); bad.state[bad.state.size()-offset] = 255;
+                    auto bad = snapshot(); bad.state[bad.state.size()-offset-16] = 255; // v11 appends two recoil integers.
                     bool rejected = false;
                     try { restoreStomped(renderer,7,resources,bad); } catch (const std::exception&) { rejected = true; }
                     expect(rejected,"Malformed sidebar pose or speech clock was accepted");
@@ -2001,8 +2002,8 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
         auto resumed = restoreStomped(renderer.get(),7,resources,saved);
         for (unsigned invalid = 0; invalid < 2; ++invalid) {
             auto bad = saved;
-            if (invalid) { bad.state.back() = 2; }
-            else { bad.state[bad.state.size()-9] = 255; bad.state[bad.state.size()-8] = 127; }
+            if (invalid) { bad.state[bad.state.size()-17] = 2; }
+            else { bad.state[bad.state.size()-25] = 255; bad.state[bad.state.size()-24] = 127; }
             bool rejected = false;
             try { restoreStomped(renderer.get(),7,resources,bad); } catch (const std::exception&) { rejected = true; }
             expect(rejected,"Malformed app sidebar blink state was accepted");
@@ -4578,10 +4579,11 @@ int main(int argc, char** argv)
         const bool phaseOnly = argc == 5 && std::string(argv[4]) == "--phase-export-only";
         const bool fieldOnly = argc == 5 && std::string(argv[4]) == "--field-draw-only";
         const bool optionsOnly = argc == 5 && std::string(argv[4]) == "--options-only";
+        const bool recoilOnly = argc == 5 && std::string(argv[4]) == "--recoil-only";
         const bool skipPhaseTraces = argc == 5 && std::string(argv[4]) == "--skip-phase-traces";
-        expect(argc == 3 || argc == 4 || phaseOnly || fieldOnly || optionsOnly || skipPhaseTraces, "Expected fixture source, temporary directory and optional original data");
+        expect(argc == 3 || argc == 4 || phaseOnly || fieldOnly || optionsOnly || recoilOnly || skipPhaseTraces, "Expected fixture source, temporary directory and optional original data");
         if (phaseOnly || skipPhaseTraces) { writePhaseTraces = false; }
-        if (phaseOnly || fieldOnly || optionsOnly) {
+        if (phaseOnly || fieldOnly || optionsOnly || recoilOnly) {
             // Focused draw or phase checks, without the broad app scenarios
             // and expensive regeneration of phase reference CSVs.
             writePhaseTraces = false;
@@ -4593,6 +4595,7 @@ int main(int argc, char** argv)
             if (optionsOnly) { testExtendedOptions(renderer.get(),resources,std::filesystem::u8path(argv[2])); }
             else for (const auto* name : {"slot2.sav","slot4.sav"}) {
                 const auto save = NativeStompedSave::parse(resources.readBinary(name,32*1024*1024));
+                if (recoilOnly) { testNativeTerminalExport(renderer.get(),resources,save,std::filesystem::u8path(argv[2])); continue; }
                 if (fieldOnly) { testFieldShake(renderer.get(),resources,save,std::filesystem::u8path(argv[2])); continue; }
                 testNativeTransitions(renderer.get(),resources,save,std::filesystem::u8path(argv[2]));
                 testNativeImpulseAndAlert(renderer.get(),resources,save,std::filesystem::u8path(argv[2]));
@@ -4603,7 +4606,7 @@ int main(int argc, char** argv)
             testInput();
             testDrawing(std::filesystem::u8path(argv[1]), std::filesystem::u8path(argv[2]));
         }
-        if (argc >= 4 && !phaseOnly && !fieldOnly && !optionsOnly) {
+        if (argc >= 4 && !phaseOnly && !fieldOnly && !optionsOnly && !recoilOnly) {
             originalTitleCapture(std::filesystem::u8path(argv[3]), std::filesystem::u8path(argv[2]));
         }
         std::cout << (fieldOnly ? "Field draw, translation, pixels, RNG and reload checks passed\n" : phaseOnly ? "Native phase export, time/input gates, pixels and continuation checks passed\n" :

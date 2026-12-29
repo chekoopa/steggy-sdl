@@ -481,13 +481,14 @@ void TitlePreview::draw()
         }
         host_.draw(renderer_);
     }
-    if (endScreen_) { endScreen_->draw(); }
+    if (endScreen_) { endScreen_->draw(board_->fieldDrawOffset()); }
     if (showingMenu_) {
         if (board_) { board_->drawSidebar(); }
         else { SdlUiGraphics screen(renderer_); menu_->drawSidebar(screen,*sidebarActor_); }
     }
     if (board_ && board_->pressure().phase() == StompedPressure::Phase::GameOver) {
-        SdlUiGraphics field(renderer_,150,0); field.ClipRect(0,0,490,480);
+        const auto offset = board_->fieldDrawOffset();
+        SdlUiGraphics field(renderer_,150+offset.x,offset.y); field.ClipRect(-offset.x,-offset.y,490,480);
         menu_->drawInchy(field,40,60,InchyIntroKind::GameOver,gameOverTicks_);
     }
     if (board_) { board_->drawGameOver(); }
