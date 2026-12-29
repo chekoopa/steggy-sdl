@@ -16,6 +16,9 @@ public:
     const SaveGameEntry& entry() const { return slots_.at(std::size_t(selected_)); }
     void resume() { result_ = Result::Pending; host_.setFocused(false); }
     int cursorKind() const { return host_.cursorKind(); }
+    SDL_Rect bounds() const { return {190,15,428,450}; }
+    SDL_Rect saveBounds() const { return {save_.mX,save_.mY,save_.mWidth,save_.mHeight}; }
+    SDL_Rect cancelBounds() const { return {cancel_.mX,cancel_.mY,cancel_.mWidth,cancel_.mHeight}; }
     SDL_Rect slotBounds(unsigned i) const { return {254+int(i%4)*80,177+int(i/4)*100,60,60}; }
 private:
     void ButtonDepress(int id) override;

@@ -5,7 +5,7 @@ SaveGamePicker::SaveGamePicker(SDL_Renderer* renderer, const SaveGameCatalog& ca
     IntroMenuState& state, const SdlUiFont& tiny, const SdlUiFont& emptyFont, std::string emptyLabel)
     : renderer_(renderer), catalog_(catalog), state_(state), tiny_(tiny), emptyFont_(emptyFont), emptyLabel_(std::move(emptyLabel))
 {
-    Resize(335,130,270,279);
+    Resize(335,130,270,280); // Keep the port's pagination footer below the native 270px panel.
 }
 void SaveGamePicker::refresh()
 {
@@ -43,12 +43,13 @@ void SaveGamePicker::Draw(Sexy::Graphics* g)
             const auto label = entry.source == SaveGameEntry::Source::Port ? "F5" : "?";
             g->DrawString(label,x+30-tiny_.StringWidth(label)/2,y+26+tiny_.GetAscent());
         }
-        g->SetColor(selected ? SDL_Color{255,255,255,255} : SDL_Color{190,190,160,255});
+        // Legacy font images keep their own white pixels; the frame color
+        // above does not tint their glyphs.
+        g->SetColor({255,255,255,255});
         const auto centered = [&](const std::string& text, int top) {
             g->DrawString(text,x+30-tiny_.StringWidth(text)/2,top+tiny_.GetAscent());
         };
         centered(entry.mode,y-10); centered(entry.description,y+63);
-        if (entry.source != SaveGameEntry::Source::Port) { centered(entry.resource,y+71); }
     }
     if (catalog_.entries.size() > 9) {
         g->SetColor({255,255,255,255});

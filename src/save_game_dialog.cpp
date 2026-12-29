@@ -9,9 +9,13 @@ SaveGameDialog::SaveGameDialog(SDL_Renderer* r, Uint32 id, const ImageLoader& re
       save_(500,*this,button_,body_,properties.string("SAVE")), cancel_(501,*this,button_,body_,properties.string("DIALOG_BUTTON_CANCEL")),host_(id)
 {
     for (unsigned i = 0; i < slots_.size(); ++i) {
-        if (slots_[i].thumbnail) { thumbs_[i] = std::make_unique<UiImage>(r,*slots_[i].thumbnail); }
+        if (slots_[i].thumbnail) {
+            auto opaque = *slots_[i].thumbnail;
+            for (auto& pixel : opaque.pixels) { pixel |= 0xff000000u; }
+            thumbs_[i] = std::make_unique<UiImage>(r,opaque);
+        }
     }
-    save_.Resize(300,365,96,32); cancel_.Resize(412,365,96,32); host_.add(save_); host_.add(cancel_);
+    save_.Resize(306,383,96,32); cancel_.Resize(406,383,96,32); host_.add(save_); host_.add(cancel_);
 }
 void SaveGameDialog::ButtonDepress(int id)
 {
@@ -35,22 +39,27 @@ void SaveGameDialog::handleEvent(const SDL_Event& event, bool focused)
 }
 void SaveGameDialog::draw()
 {
-    SdlUiGraphics g(renderer_,190,15); g.drawImageBox(background_.texture(),background_.bounds(),{0,0,428,410});
+    SdlUiGraphics g(renderer_,190,15); g.drawImageBox(background_.texture(),background_.bounds(),{0,0,428,450});
     const auto text = [&](const std::string& value, int x, int y, const SdlUiFont& font, SDL_Color color) {
         g.SetFont(&font); g.SetColor({0,0,0,255}); g.DrawString(value,x+2,y+2); g.SetColor(color); g.DrawString(value,x,y);
     };
-    const auto title = properties_.string("SAVE_GAME"); text(title,(428-header_.StringWidth(title))/2,45,header_,{255,255,255,255});
+    const auto title = properties_.string("SAVE_GAME");
+    g.SetFont(&header_); g.SetColor({255,255,255,255});
+    g.DrawString(title,(428-header_.StringWidth(title))/2,38+header_.GetAscent());
     text(noSelection_ ? "Select a save game slot first." : properties_.string("SAVE_INSTRUCTIONS1"),48,83,body_,{255,255,200,255});
     text(properties_.string("SAVE_INSTRUCTIONS2"),48,103,body_,{255,255,200,255});
     text(properties_.string("SAVE_INSTRUCTIONS3"),92,118,body_,{255,255,200,255});
-    g.SetColor({0,0,0,160}); g.FillRect(52,142,323,193);
+    g.SetColor({0,0,0,160}); g.FillRect(52,142,323,268);
     for (unsigned i = 0; i < 8; ++i) {
         const int x = 64+int(i%4)*80, y = 162+int(i/4)*100;
-        g.SetColor(selected_ == int(i) ? SDL_Color{255,255,255,255} : SDL_Color{128,128,100,255}); g.FillRect(x-2,y-2,64,64);
+        g.SetColor(selected_ == int(i) ? SDL_Color{255,255,255,255} : SDL_Color{128,128,100,128}); g.FillRect(x-2,y-2,64,64);
         g.SetColor({0,0,0,255}); g.FillRect(x,y,60,60); if (thumbs_[i]) { thumbs_[i]->draw(g,x,y); }
         const auto label = !slots_[i].occupied ? properties_.string("EMPTY") : slots_[i].error.empty() ? slots_[i].description : "Unreadable save";
-        text(slots_[i].resource,x+30-tiny_.StringWidth(slots_[i].resource)/2,y-10,tiny_,{255,255,200,255});
-        text(label,x+30-tiny_.StringWidth(label)/2,y+67,tiny_,{255,255,200,255});
+        const auto mode = slots_[i].occupied ? slots_[i].mode : properties_.string("EMPTY");
+        // 0x433FE0 uses legacy TinyFont top coordinates, with no text shadow.
+        g.SetFont(&tiny_); g.SetColor({255,255,255,255});
+        g.DrawString(mode,x+30-tiny_.StringWidth(mode)/2,y-12+tiny_.GetAscent());
+        g.DrawString(label,x+30-tiny_.StringWidth(label)/2,y+65+tiny_.GetAscent());
     }
     host_.draw(renderer_);
 }

@@ -1279,12 +1279,81 @@ void testTankVoices(SDL_Renderer* renderer, const ImageLoader& resources, const 
     std::cout << "Tank four voices, single dispatch, bomb/destruction ordering and danger suppression passed\n";
 }
 
+void testSavePresentation(SDL_Renderer* renderer, SDL_Surface* surface, const ImageLoader& resources,
+    const std::filesystem::path& parent, TitlePreview& background)
+{
+    const auto properties = Properties::parse(resources.readText("properties/default.xml"));
+    auto catalog = SaveGameCatalog::load(resources,{});
+    expect(!catalog.entries.empty(),"Save presentation fixture needs an original save header");
+    if (catalog.entries.size() > 5) { catalog.entries.resize(5); }
+    std::array<SaveGameEntry,8> slots{};
+    for (unsigned i = 0; i < catalog.entries.size(); ++i) { slots[i] = catalog.entries[i]; slots[i].occupied = true; }
+    const auto tiny = BitmapFont::load(resources,"data/tinyfont.txt");
+    const auto expectText = [&](const std::string& value, int centerX, int top) {
+        const auto layout = tiny.layout(value); unsigned checked = 0;
+        for (const auto& glyph : layout.glyphs) {
+            const auto& atlas = tiny.layers()[glyph.layer].atlas;
+            for (int y = 0; y < glyph.source.h; ++y) { for (int x = 0; x < glyph.source.w; ++x) {
+                const auto expected = atlas.pixels[(glyph.source.y+y)*atlas.width+glyph.source.x+x];
+                if ((expected>>24) != 255) { continue; }
+                SDL_Rect pixel{centerX-layout.width/2+glyph.destination.x+x,top+glyph.destination.y+y,1,1};
+                Uint32 actual = 0;
+                expect(SDL_RenderReadPixels(renderer,&pixel,SDL_PIXELFORMAT_ARGB8888,&actual,4) == 0,SDL_GetError());
+                expect((actual&0xffffff) == (expected&0xffffff),"Save label differs from native TinyFont position or color"); ++checked;
+            } }
+        }
+        expect(checked > 5,"Save label comparison did not cover opaque glyph pixels");
+    };
+    SaveGameDialog dialog(renderer,7,resources,properties,slots);
+    const auto draw = [&] { clearFrame(renderer); background.draw(); dialog.draw(); };
+    draw();
+    const auto bounds = dialog.bounds(), save = dialog.saveBounds(), cancel = dialog.cancelBounds();
+    expect(bounds.x == 190 && bounds.y == 15 && bounds.w == 428 && bounds.h == 450 &&
+        save.x == 306 && save.y == 383 && save.w == 96 && save.h == 32 &&
+        cancel.x == 406 && cancel.y == 383,"Save window or footer differs from native Resize");
+    expectText(slots[0].mode,284,165); expectText(slots[0].description,284,242);
+    expectText(properties.string("EMPTY"),524,265); expectText(properties.string("EMPTY"),524,342);
+    const auto thumb = dialog.slotBounds(0);
+    expect(thumb.x == 254 && thumb.y == 177 && thumb.w == 60 && thumb.h == 60,"Save thumbnail moved away from its native rectangle");
+    std::array<Uint32,3600> pixels{};
+    expect(SDL_RenderReadPixels(renderer,&thumb,SDL_PIXELFORMAT_ARGB8888,pixels.data(),60*4) == 0,SDL_GetError());
+    expect(slots[0].thumbnail.has_value(),"Save presentation fixture has no thumbnail");
+    for (unsigned i = 0; i < pixels.size(); ++i) {
+        expect(pixels[i] == (slots[0].thumbnail->pixels[i]|0xff000000u),"Save thumbnail treated native RGB bytes as alpha");
+    }
+    dialog.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,280,200),false);
+    dialog.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,280,200,8),true);
+    expect(dialog.selected() == -1,"Save slot accepted an unfocused or foreign-window click");
+    dialog.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,280,200),true); draw();
+    SDL_Rect frame{252,175,1,1}; Uint32 selected = 0;
+    expect(SDL_RenderReadPixels(renderer,&frame,SDL_PIXELFORMAT_ARGB8888,&selected,4) == 0 && selected == 0xffffffffu,
+        "Selected save slot did not have its native white frame");
+    expect(SDL_SaveBMP(surface,(parent/"save-layout.bmp").u8string().c_str()) == 0,SDL_GetError());
+
+    IntroMenuState state; state.setSaveGames(catalog.entries.size());
+    state.press(11); state.release(7); state.commitTransition();
+    SdlUiFont font(renderer,BitmapFont::load(resources,"data/tinyfont.txt"));
+    SdlUiFont emptyFont(renderer,BitmapFont::load(resources,"data/AnnounceFont.txt"),-4);
+    SaveGamePicker picker(renderer,catalog,state,font,emptyFont,properties.string("NO_GAMES")); picker.refresh();
+    clearFrame(renderer); SdlUiGraphics g(renderer,335,130); picker.Draw(&g);
+    expectText(slots[0].mode,380,135); expectText(slots[0].description,380,208);
+    SDL_Rect sample{336,220,1,1}; Uint32 panel = 0;
+    expect(SDL_RenderReadPixels(renderer,&sample,SDL_PIXELFORMAT_ARGB8888,&panel,4) == 0,SDL_GetError());
+    SDL_Rect band{350,219,240,6}; std::array<Uint32,240*6> bandPixels{};
+    expect(SDL_RenderReadPixels(renderer,&band,SDL_PIXELFORMAT_ARGB8888,bandPixels.data(),240*4) == 0,SDL_GetError());
+    expect(std::all_of(bandPixels.begin(),bandPixels.end(),[&](Uint32 pixel) { return pixel == panel; }),
+        "Continue retained the extra filename row below the original description");
+    picker.MouseDown(45,45,0,1); expect(state.saveGame() == 0,"Continue thumbnail hit rectangle moved");
+    std::cout << "Save/Continue native layout, labels, opaque thumbnails and slot selection passed\n";
+}
+
 void testSaveSlots(SDL_Renderer* renderer, SDL_Surface* surface, const ImageLoader& resources, const std::filesystem::path& parent)
 {
     TestDirectory directory(parent); const auto quick = directory.path/"stomped.dsv";
     const auto original = resources.readBinary("slot4.sav",32*1024*1024);
     TitlePreview title(renderer,7,resources,"properties/default.xml",{}, {}, {},{},quick);
     title.loadNativeSave("slot4.sav"); title.draw();
+    testSavePresentation(renderer,surface,resources,parent,title);
     const auto buttonAtlas = resources.load("images/pausebuttons",false);
     const auto expectSaveButton = [&](int sourceX, int pressedOffset) {
         clearFrame(renderer); title.draw();
