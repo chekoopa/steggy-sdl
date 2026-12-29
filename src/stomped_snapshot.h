@@ -29,9 +29,16 @@ std::unique_ptr<StompedBoardPreview> restoreStomped(SDL_Renderer* renderer, Uint
     const ImageLoader& resources, const StompedSnapshot& snapshot);
 void saveStomped(const std::filesystem::path& path, const StompedSnapshot& snapshot);
 StompedSnapshot readStomped(const std::filesystem::path& path);
-// Stomped before defeat, including movement, round entry/Cleared, bonuses and ordered scene.
+// Game Over timing and result-panel position belong to the app controller,
+// not the board. Native export requires them explicitly for this phase.
+struct NativeSavePresentation {
+    unsigned gameOverTicks = 0;
+    std::optional<int> resultOffset;
+};
+// Stomped wire projection, including native reload semantics for flash/loss.
+// writeNewNativeStomped rejects open results: the original loader crashes.
 // SAV reseeds RNG and
 // reconstructs unsaved decorative state, as the original loader does.
 NativeStompedSave captureNativeStomped(const StompedBoardPreview& board, const ImageLoader& resources,
     const std::string& resource, int difficulty, const std::string& description, const Image& thumbnail,
-    std::uint32_t reloadSeed);
+    std::uint32_t reloadSeed, std::optional<NativeSavePresentation> presentation = {});

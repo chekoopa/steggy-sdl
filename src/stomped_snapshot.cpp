@@ -556,8 +556,9 @@ void StompedSnapshotCodec::importNative(StompedBoardPreview& b, const NativeStom
 
 NativeStompedSave StompedSnapshotCodec::exportNative(const StompedBoardPreview& b)
 {
-    check(!b.pressure_.lost() && !b.endScreen_ && !b.transitionFailed_,"SAV export does not yet support loss or a failed transition");
-    check(!b.chargeFlash_,"SAV export does not yet support charge flash");
+    check(!b.transitionFailed_,"SAV export does not support a failed transition");
+    check(!b.chargeFlash_ || (b.loaded_ && !b.chargeSwap_.active_ && !b.pressure_.lost()),
+        "Native charge flash requires a loaded charge without replacement or loss");
     check(!b.feeder_.blocked_,"SAV export does not support a blocked egg selection");
     check(b.flights_.size() <= 1024 && b.chargeSwap_.pending_ == bool(b.pendingSwap_),"Native projectile or replacement state");
     check(b.bonuses_.effects_.size() <= 1024,"Native active bonus count");
@@ -580,6 +581,8 @@ NativeStompedSave StompedSnapshotCodec::exportNative(const StompedBoardPreview& 
     g.words[128] = b.progress_.clearing_ || b.arrival_.inputBlocked(); g.words[260] = std::uint32_t(int(b.grid_.originY)); g.words[256] = 1;
     g.words[264] = b.queue_.pendingBonus_; g.words[292] = b.bonuses_.nextOffset_; g.words[296] = b.bonuses_.angle_;
     g.words[300] = b.bonuses_.mask_;
+    g.words[304] = b.pressure_.lost(); g.words[305] = b.pressure_.phase_ == StompedPressure::Phase::GameOver;
+    g.words[306] = b.endScreen_; g.words[320] = b.pressure_.gameOverAlpha_;
     g.words[308] = 350; g.words[332] = std::uint32_t(b.scoring_.comboIndex_); g.words[344] = std::uint32_t(b.arrival_.offset_);
     g.words[348] = std::uint32_t(b.queue_.excluded_); g.words[352] = std::uint32_t(b.queue_.previous_); g.words[456] = std::uint32_t(-480);
     g.words[460] = signedCounter(b.gameTime_); g.words[464] = b.scoring_.bestCombo_; g.words[468] = signedCounter(b.babiesHatched_);
@@ -592,7 +595,8 @@ NativeStompedSave StompedSnapshotCodec::exportNative(const StompedBoardPreview& 
     g.words[916] = b.pressure_.interval_; g.words[920] = b.pressure_.remaining_;
     s.sequence = b.queue_.types_; g.words[1436] = std::uint32_t(b.queue_.position_); g.words[1440] = std::uint32_t(b.queue_.lastScripted_);
     g.words[1444] = b.mamaWarning_.ticks_; g.words[1448] = std::uint32_t(b.pressure_.meter_); g.words[1452] = std::uint32_t(b.pressure_.meterTarget_);
-    auto grid = b.grid_; const auto count = StompedProgress::countOrdinaryEggs(grid,b.boardWidth());
+    auto grid = b.grid_; grid.serializedTail[29] = 0; // Counting copy, including destructive loss grids.
+    const auto count = StompedProgress::countOrdinaryEggs(grid,b.boardWidth());
     // Recount on a copy: empty and pre-reload grids may trim lastRow during
     // counting. The saved geometry must retain the actual current lastRow.
     g.words[1456] = count;
@@ -615,7 +619,7 @@ NativeStompedSave StompedSnapshotCodec::exportNative(const StompedBoardPreview& 
     tail(4,count); tail(12,b.pressure_.dangerTicks_);
     tail(24,GridHatchMarks::period(b.round().parameter)); // Native Grid Update divides by this runtime-derived period.
     s.grid.serializedTail[16] = b.pressure_.flash_; tail(17,b.pressure_.flashTicks_);
-    s.grid.serializedTail[22] = 0; s.grid.serializedTail[29] = 0;
+    s.grid.serializedTail[22] = 0; s.grid.serializedTail[29] = b.pressure_.lost();
     for (const auto& mark : b.hatchMarks_.objects_) {
         NativeSaveFields f; f.words = {{4,std::uint32_t(mark.cell.column)},{8,std::uint32_t(mark.cell.row)},{12,std::uint32_t(mark.remaining)}};
         s.marks.push_back(std::move(f));
@@ -714,15 +718,45 @@ NativeStompedSave StompedSnapshotCodec::exportNative(const StompedBoardPreview& 
         check(entry.first > previousOrder,"SAV export requires unique scene order (DSV 3 or newer)");
         previousOrder = entry.first; s.scene.push_back(std::move(entry.second));
     }
+    if (b.chargeFlash_) {
+        const auto& flash = *b.chargeFlash_; NativeSaveFields f;
+        f.words = {{12,std::uint32_t(flash.remaining)},{16,flash.bomb},{20,std::uint32_t(flash.toggleTicks)},{24,flash.originalType}};
+        s.flash = std::move(f);
+    }
     s.caption.words = {{12,0},{16,0},{28,0},{20,0},{24,1}};
     return s;
 }
 
-NativeStompedSave captureNativeStomped(const StompedBoardPreview& board, const ImageLoader& resources,
-    const std::string& resource, int difficulty, const std::string& description, const Image& thumbnail, std::uint32_t reloadSeed)
+namespace {
+void validateStompedSource(const StompedBoardPreview& board, const ImageLoader& resources, const std::string& resource, int difficulty)
 {
-    captureStomped(board,resources,resource,difficulty); // Validate state and exact source EGG without changing live RNG.
+    check(StompedSnapshotCodec::difficulty(board) == difficulty,"Difficulty metadata");
+    WriteArchive actualLevels, expectedLevels;
+    actualLevels.one(StompedSnapshotCodec::levels(board)); expectedLevels.one(StompedLevels::load(resources,resource));
+    check(actualLevels.bytes == expectedLevels.bytes,"The EGG data changed during play");
+}
+}
+
+NativeStompedSave captureNativeStomped(const StompedBoardPreview& board, const ImageLoader& resources,
+    const std::string& resource, int difficulty, const std::string& description, const Image& thumbnail, std::uint32_t reloadSeed,
+    std::optional<NativeSavePresentation> presentation)
+{
+    validateStompedSource(board,resources,resource,difficulty);
+    WriteArchive validation; validation.one(board); // Read-only validation; native SAV also represents loss.
     auto save = StompedSnapshotCodec::exportNative(board);
+    const bool lost = save.game.flag(304), over = save.game.flag(305), results = save.game.flag(306);
+    check(!lost || (!save.game.flag(912) && !save.game.flag(1568) && save.game.flag(176)),"Native loss phase flags");
+    check(!results || over,"Native results require Game Over");
+    check(over == presentation.has_value(),"Game Over export requires explicit presentation context; other phases must omit it");
+    if (presentation) {
+        const auto& p = *presentation;
+        check(save.grid.originY == 496.f,"Native Game Over requires grid Y 496");
+        check(results == p.resultOffset.has_value(),"Native results panel and offset disagree");
+        check(results ? p.gameOverTicks == 350 : p.gameOverTicks < 350,"Native Game Over elapsed clock");
+        check(!p.resultOffset || (*p.resultOffset >= -480 && *p.resultOffset <= 0),"Native results panel position");
+        save.game.words[308] = results ? 0u : 350-p.gameOverTicks;
+        if (p.resultOffset) { save.game.words[456] = std::uint32_t(*p.resultOffset); }
+    }
     save.description = description; save.thumbnail = thumbnail; save.selectionSeed = reloadSeed;
     save.embedded = resources.readBinary(resource,16*1024*1024); save.levels = StompedLevels::parse(save.embedded,"export.egg");
     save.restartOffset = std::uint32_t(save.levels.rounds[save.levels.startingRound(difficulty)].fileOffset);
@@ -752,10 +786,7 @@ StompedSnapshot captureStomped(const StompedBoardPreview& board, const ImageLoad
 {
     check(stateVersion >= 1 && stateVersion <= 10,"Unsupported version");
     check(!board.pressure().lost(),"Finished game");
-    check(StompedSnapshotCodec::difficulty(board) == difficulty,"Difficulty metadata");
-    WriteArchive actualLevels, expectedLevels;
-    actualLevels.one(StompedSnapshotCodec::levels(board)); expectedLevels.one(StompedLevels::load(resources,resource));
-    check(actualLevels.bytes == expectedLevels.bytes,"The EGG data changed during play");
+    validateStompedSource(board,resources,resource,difficulty);
     WriteArchive writer; writer.version = stateVersion; writer.one(board);
     return {resource,difficulty,stamp(resources.readBinary(resource,32*1024*1024)),std::move(writer.bytes),stateVersion,{}, {}};
 }

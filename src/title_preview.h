@@ -51,6 +51,10 @@ public:
     const ConfirmationDialog* saveNotice() const { return saveNotice_.get(); }
     bool showingOptions() const { return optionsPending_ || bool(options_); }
     const StompedEndScreen* endScreen() const { return endScreen_.get(); }
+    std::optional<NativeSavePresentation> nativePresentation() const {
+        if (!board_ || board_->pressure().phase() != StompedPressure::Phase::GameOver) { return {}; }
+        return NativeSavePresentation{gameOverTicks_,endScreen_ ? std::optional<int>{endScreen_->offset()} : std::nullopt};
+    }
     bool showingScoreName() const { return bool(scoreName_); }
     const ScoreNameDialog* scoreName() const { return scoreName_.get(); }
     const HighScores& scores() const { return scores_; }

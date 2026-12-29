@@ -49,4 +49,5 @@ struct NativeStompedSave {
     std::vector<std::uint8_t> encode() const;
 };
 // Creates a new file only. Never replaces an existing SAV or DSV.
+// Rejects open results: original 2.71 does not restore its Replay button.
 void writeNewNativeStomped(const std::filesystem::path& path, const NativeStompedSave& save);

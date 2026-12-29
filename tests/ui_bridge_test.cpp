@@ -1051,6 +1051,8 @@ void testNativeChargeFlashAndLoss(SDL_Renderer* renderer, const ImageLoader& res
     std::cout << "Native charge blink, pause/reload, crushing and Game Over import passed\n";
 }
 
+#include "native_terminal_export.h"
+
 void testNativeLateFlights(SDL_Renderer* renderer, const ImageLoader& resources,
     const NativeStompedSave& source, const std::filesystem::path& parent)
 {
@@ -1501,8 +1503,9 @@ void testNativeMotionExport(SDL_Renderer* renderer, const ImageLoader& resources
         auto flashing = base; NativeSaveFields flash;
         flash.words = {{12,175},{16,1},{20,15},{24,base.loaded->type}}; flashing.flash = flash;
         auto game = importNativeStomped(renderer,7,resources,flashing);
-        bool rejected = false; try { project(*game.board); } catch (const std::exception&) { rejected = true; }
-        expect(rejected,"SAV export silently discarded an unsupported charge flash");
+        const auto saved = project(*game.board);
+        expect(saved.flash && saved.flash->integer(12) == 175 && saved.flash->integer(24) == int(base.loaded->type),
+            "SAV export discarded the charge flash clocks or original type");
     }
     std::cout << "Native SAV moving eggs, multi-flight/bomb, delivery clocks and replacement boundaries passed\n";
 }
@@ -2021,6 +2024,7 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
         testNativeScene(renderer.get(),resources,native,parent);
         testNativeTransitions(renderer.get(),resources,native,parent);
         testNativeChargeFlashAndLoss(renderer.get(),resources,native,parent);
+        testNativeTerminalExport(renderer.get(),resources,native,parent);
         testNativeLateFlights(renderer.get(),resources,native,parent);
         testNativeImpulseAndAlert(renderer.get(),resources,native,parent);
         std::cout << name << ": native grid/score/queue import, portable reload and firing passed\n";
@@ -4466,8 +4470,11 @@ int main(int argc, char** argv)
     if (SDL_Init(0) != 0) { std::cerr << SDL_GetError() << '\n'; return 1; }
     int result = 1;
     try {
-        expect(argc == 3 || argc == 4 || (argc == 5 && std::string(argv[4]) == "--phase-export-only"), "Expected fixture source, temporary directory and optional original data");
-        if (argc == 5) {
+        const bool phaseOnly = argc == 5 && std::string(argv[4]) == "--phase-export-only";
+        const bool skipPhaseTraces = argc == 5 && std::string(argv[4]) == "--skip-phase-traces";
+        expect(argc == 3 || argc == 4 || phaseOnly || skipPhaseTraces, "Expected fixture source, temporary directory and optional original data");
+        if (phaseOnly || skipPhaseTraces) { writePhaseTraces = false; }
+        if (phaseOnly) {
             // Same phase scenarios/continuation checks, without the broad app
             // scenarios and expensive regeneration of runtime reference CSVs.
             writePhaseTraces = false;
@@ -4480,15 +4487,17 @@ int main(int argc, char** argv)
                 const auto save = NativeStompedSave::parse(resources.readBinary(name,32*1024*1024));
                 testNativeTransitions(renderer.get(),resources,save,std::filesystem::u8path(argv[2]));
                 testNativeImpulseAndAlert(renderer.get(),resources,save,std::filesystem::u8path(argv[2]));
+                testNativeChargeFlashAndLoss(renderer.get(),resources,save,std::filesystem::u8path(argv[2]));
+                testNativeTerminalExport(renderer.get(),resources,save,std::filesystem::u8path(argv[2]));
             }
         } else {
             testInput();
             testDrawing(std::filesystem::u8path(argv[1]), std::filesystem::u8path(argv[2]));
         }
-        if (argc == 4) {
+        if (argc >= 4 && !phaseOnly) {
             originalTitleCapture(std::filesystem::u8path(argv[3]), std::filesystem::u8path(argv[2]));
         }
-        std::cout << (argc == 5 ? "Native phase export, time/input gates, pixels and continuation checks passed\n" :
+        std::cout << (phaseOnly ? "Native phase export, time/input gates, pixels and continuation checks passed\n" :
             "UI input, hyperlink layout and SDL drawing checks passed\n");
         result = 0;
     } catch (const std::exception& error) { std::cerr << error.what() << '\n'; }

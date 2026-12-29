@@ -89,6 +89,10 @@ std::vector<std::uint8_t> NativeStompedSave::encode() const
 
 void writeNewNativeStomped(const std::filesystem::path& path, const NativeStompedSave& save)
 {
+    // 2.71 restores +306 but never constructs the Replay button (+516).
+    // Its next result-panel update dereferences null at 0x405091. Keep the
+    // wire codec usable for SDL import/analysis, but never publish that SAV.
+    if (save.game.flag(306)) { throw std::runtime_error("Cannot export open results: original 2.71 loader leaves Replay null and crashes; export before results open"); }
     const auto bytes = save.encode();
     if (path.empty()) { throw std::runtime_error("Missing SAV export path"); }
     if (!path.parent_path().empty()) { std::filesystem::create_directories(path.parent_path()); }
