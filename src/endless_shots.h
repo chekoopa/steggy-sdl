@@ -43,6 +43,7 @@ public:
     void load(QueuedEgg egg);
     void aim(int angle);
     void positionLoaded();
+    void setChargeOffset(int offset);
     // Common Update order: update sling/position, then feeder, then flights.
     // The host may have other operations between these phases.
     void beginTick();
@@ -65,7 +66,7 @@ public:
     bool started() const { return started_; }
     std::optional<unsigned> lastFired() const { return lastFired_; }
 private:
-    int center_, angle_ = 0;
+    int center_, angle_ = 0, chargeOffset_ = 0;
     std::optional<EggFlight> loaded_;
     float loadedSpark_ = 0;
     EggFeeder feeder_;

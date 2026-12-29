@@ -1,6 +1,7 @@
 #include "app_options.h"
 #include "endless_view.h"
 #include "platform_loop.h"
+#include "tutorial_overlay.h"
 #include <iostream>
 #include <memory>
 #include <string>
@@ -9,20 +10,22 @@ namespace {
 int run(int argc, char** argv)
 {
     AppOptions options;
-    bool smoke = false;
+    bool smoke = false, tutorial = false;
     for (int i = 1; i < argc; ++i) {
         const std::string argument = argv[i];
         if (argument == "--smoke-test") { smoke = true; }
+        else if (argument == "--tutorial") { tutorial = true; }
         else if (argument == "--data-dir" && i+1 < argc) {
             const std::string value = argv[++i];
             if (value.empty()) { throw std::invalid_argument("Empty --data-dir"); }
             options.dataDirectory = std::filesystem::u8path(value);
         }
         else if (argument == "--help") {
-            std::cout << "dynomite-endless-preview [--data-dir PATH] [--smoke-test]\n"
-                "Diagnostic Endless scene. Mouse aims/fires; Space/P pauses, R restarts, Escape exits.\n";
+            std::cout << "dynomite-endless-preview [--data-dir PATH] [--tutorial] [--smoke-test]\n"
+                "Diagnostic Endless scene; --tutorial previews verified steps 0-24.\n"
+                "Mouse aims/fires; Space/P pauses, R restarts, Escape exits.\n";
             return 0;
-        } else { throw std::invalid_argument("Expected --data-dir PATH, --smoke-test or --help"); }
+        } else { throw std::invalid_argument("Expected --data-dir PATH, --tutorial, --smoke-test or --help"); }
     }
     SDL_SetMainReady();
     if (SDL_Init(SDL_INIT_VIDEO|SDL_INIT_TIMER|SDL_INIT_EVENTS) != 0) { throw std::runtime_error(SDL_GetError()); }
@@ -38,22 +41,53 @@ int run(int argc, char** argv)
     if (!renderer) { renderer.reset(SDL_CreateRenderer(window.get(),-1,SDL_RENDERER_SOFTWARE)); }
     if (!renderer || SDL_RenderSetLogicalSize(renderer.get(),640,480) != 0) { throw std::runtime_error(SDL_GetError()); }
     ImageLoader resources(directory); EndlessView view(renderer.get(),resources);
-    auto runtime = std::make_unique<EndlessRuntime>();
+    std::unique_ptr<EndlessRuntime> standalone;
+    std::unique_ptr<TutorialSession> session;
+    if (tutorial) { session = std::make_unique<TutorialSession>(); }
+    else { standalone = std::make_unique<EndlessRuntime>(); }
     const auto id = SDL_GetWindowID(window.get());
+    std::unique_ptr<TutorialOverlay> overlay;
+    if (tutorial) {
+        overlay = std::make_unique<TutorialOverlay>(renderer.get(),id,resources);
+        SDL_SetWindowTitle(window.get(),"Dynomite SDL - Tutorial preview (steps 0-24)");
+    }
+    const auto game = [&]() -> EndlessRuntime& { return session ? session->runtime() : *standalone; };
     PlatformState platform(id,SDL_GetWindowFlags(window.get())&SDL_WINDOW_INPUT_FOCUS);
     UpdateClock clock(SDL_GetTicks64());
     int captured = -1, pointerX = 250, pointerY = 0;
-    unsigned frames = 0; bool fired = false, impact = false;
+    unsigned frames = 0, smokeTicks = 0; bool fired = false, impact = false, boundaryReported = false;
     const SDL_Rect buttons[] = {{24,148,104,54},{26,414,97,31},{98,285,26,25}};
     const auto hit = [&](int x, int y) { const SDL_Point p{x,y}; for (int i = 0; i < 3; ++i) { if (SDL_PointInRect(&p,&buttons[i])) { return i; } } return -1; };
-    const auto reset = [&] { runtime = std::make_unique<EndlessRuntime>(); clock.beginFrame(SDL_GetTicks64(),true); captured = -1; };
-    const auto pause = [&] { runtime->setPaused(!runtime->paused()); clock.beginFrame(SDL_GetTicks64(),true); captured = -1; };
+    const auto reset = [&] {
+        if (tutorial) { session = std::make_unique<TutorialSession>(); overlay->takeRequest(); overlay->sync(*session); }
+        else { standalone = std::make_unique<EndlessRuntime>(); }
+        boundaryReported = false;
+        if (tutorial) { SDL_SetWindowTitle(window.get(),"Dynomite SDL - Tutorial preview (steps 0-24)"); }
+        clock.beginFrame(SDL_GetTicks64(),true); captured = -1;
+    };
+    const auto pause = [&] { game().setPaused(!game().paused()); clock.beginFrame(SDL_GetTicks64(),true); captured = -1; };
+    const auto applyRequest = [&] {
+        if (!overlay) { return; }
+        const int request = overlay->takeRequest();
+        if (request >= 0) { session->button(request); overlay->sync(*session); }
+    };
+    const auto queueContinue = [&] {
+        const auto bounds = overlay->continueBounds();
+        SDL_Event e{}; e.type = SDL_WINDOWEVENT; e.window.windowID = id; e.window.event = SDL_WINDOWEVENT_FOCUS_GAINED;
+        if (SDL_PushEvent(&e) < 0) { throw std::runtime_error(SDL_GetError()); }
+        e = {}; e.type = SDL_MOUSEBUTTONDOWN; e.button.windowID = id; e.button.button = SDL_BUTTON_LEFT;
+        e.button.x = bounds.x+bounds.w/2; e.button.y = bounds.y+bounds.h/2;
+        if (SDL_PushEvent(&e) < 0) { throw std::runtime_error(SDL_GetError()); }
+        e.type = SDL_MOUSEBUTTONUP;
+        if (SDL_PushEvent(&e) < 0) { throw std::runtime_error(SDL_GetError()); }
+    };
     const auto event = [&](const SDL_Event& e) {
         platform.handleEvent(e);
         if (!platform.focused()) { captured = -1; }
         if (e.type == SDL_APP_WILLENTERBACKGROUND || e.type == SDL_APP_DIDENTERBACKGROUND || e.type == SDL_APP_DIDENTERFOREGROUND) {
             clock.beginFrame(SDL_GetTicks64(),true); captured = -1;
         }
+        if (overlay && overlay->handleEvent(e,platform.focused() && !game().paused())) { return; }
         if (!platform.focused()) { return; }
         if (e.type == SDL_KEYDOWN && e.key.windowID == id && !e.key.repeat) {
             if (e.key.keysym.sym == SDLK_ESCAPE) { platform.requestQuit(); }
@@ -61,12 +95,12 @@ int run(int argc, char** argv)
             else if (e.key.keysym.sym == SDLK_r) { reset(); }
         }
         if (e.type == SDL_MOUSEMOTION && e.motion.windowID == id && e.motion.x >= 150) {
-            pointerX = e.motion.x-150; pointerY = e.motion.y; runtime->aim(pointerX,pointerY);
+            pointerX = e.motion.x-150; pointerY = e.motion.y; game().aim(pointerX,pointerY);
         }
         if (e.type == SDL_MOUSEBUTTONDOWN && e.button.windowID == id && e.button.button == SDL_BUTTON_LEFT) {
             captured = hit(e.button.x,e.button.y);
             if (captured < 0 && e.button.x >= 150 && e.button.x < 640 && e.button.y >= 0 && e.button.y < 480) {
-                pointerX = e.button.x-150; pointerY = e.button.y; runtime->aim(pointerX,pointerY); runtime->click();
+                pointerX = e.button.x-150; pointerY = e.button.y; game().aim(pointerX,pointerY); game().click();
             }
         }
         if (e.type == SDL_MOUSEBUTTONUP && e.button.windowID == id && e.button.button == SDL_BUTTON_LEFT) {
@@ -78,28 +112,46 @@ int run(int argc, char** argv)
     };
     while (platform.running()) {
         SDL_Event e{}; while (SDL_PollEvent(&e)) { event(e); }
+        applyRequest();
         if (!platform.running()) { break; }
         if (platform.suspended()) {
             clock.beginFrame(SDL_GetTicks64(),true);
             if (SDL_WaitEventTimeout(&e,50)) { event(e); }
+            applyRequest();
             continue;
         }
         // Native Endless Update is gated by app activity. Discard elapsed
         // inactive time instead of replaying it when focus returns.
         clock.beginFrame(SDL_GetTicks64(),!smoke && !platform.focused());
         while (clock.takeUpdate()) {
-            runtime->update(); if (!runtime->paused()) { view.update((runtime->bonusMask()&1) != 0); }
-            if (!runtime->impacts().empty()) { impact = true; }
-            if (smoke && runtime->ticks() >= 180 && !fired) { runtime->aim(250,0); fired = bool(runtime->click().flightId); }
+            if (session) { session->update(); overlay->sync(*session); }
+            else { game().update(); }
+            if (!game().paused() && !(session && session->unsupportedEntry())) { view.update((game().bonusMask()&1) != 0); }
+            if (!game().impacts().empty()) { impact = true; }
+            if (session && session->unsupportedEntry() && !boundaryReported) {
+                boundaryReported = true;
+                SDL_SetWindowTitle(window.get(),"Dynomite SDL - Tutorial preview complete; R restarts, Escape exits");
+                std::cout << "Tutorial preview stopped before unsupported entry " << *session->unsupportedEntry() << '\n';
+            }
+            if (smoke) {
+                ++smokeTicks;
+                if (tutorial) {
+                    // Continue goes through the same SDL event queue as a player's click.
+                    if (session->step() && session->step()->state < 13) { queueContinue(); }
+                    if (session->step() && session->step()->state == 13 && !fired) {
+                        game().aim(250,0); fired = bool(game().click().flightId);
+                    }
+                } else if (game().ticks() >= 180 && !fired) { game().aim(250,0); fired = bool(game().click().flightId); }
+            }
         }
         SDL_SetRenderDrawColor(renderer.get(),24,28,32,255); SDL_RenderClear(renderer.get());
-        view.draw(*runtime,pointerX,pointerY); SDL_RenderPresent(renderer.get()); ++frames;
-        if (smoke && runtime->ticks() >= 320) { break; }
+        view.draw(game(),pointerX,pointerY); if (overlay) { overlay->draw(); } SDL_RenderPresent(renderer.get()); ++frames;
+        if (smoke && ((!tutorial && game().ticks() >= 320) || (tutorial && fired && impact) || smokeTicks >= 1000)) { break; }
         SDL_Delay(smoke ? 10 : 1);
     }
     if (smoke) {
-        if (!fired || !impact || runtime->ticks() < 320 || frames == 0) { throw std::runtime_error("Endless preview smoke failed"); }
-        std::cout << "Endless preview smoke passed: entrance, shot, impact and rendering (" << frames << " frames)\n";
+        if (!fired || !impact || (!tutorial && game().ticks() < 320) || frames == 0) { throw std::runtime_error("Endless/Tutorial preview smoke failed"); }
+        std::cout << (tutorial ? "Tutorial" : "Endless") << " preview smoke passed: entrance, shot, impact and rendering (" << frames << " frames)\n";
     }
     return 0;
 }

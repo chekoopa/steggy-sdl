@@ -11,7 +11,7 @@ void EndlessShots::reset(std::optional<QueuedEgg> loaded, std::optional<QueuedEg
 {
     if (loaded) { EggFlight::launch(center_,0,loaded->type,loaded->bonus); }
     if (held) { EggFlight::launch(center_,0,held->type,held->bonus); }
-    loaded_.reset(); loadedSpark_ = 0; angle_ = 0;
+    loaded_.reset(); loadedSpark_ = 0; angle_ = 0; chargeOffset_ = 0;
     feeder_.reset(center_,held); launcher_ = SlingshotMotion{};
     flights_.clear(); nextId_ = 0; bandFlight_.reset(); lastFired_.reset();
     acceptedClicks_ = 0; started_ = false;
@@ -29,7 +29,15 @@ void EndlessShots::aim(int angle)
 }
 void EndlessShots::positionLoaded()
 {
-    if (loaded_) { loaded_ = EggFlight::launch(center_,angle_,loaded_->type(),loaded_->bonus()); }
+    if (loaded_) {
+        loaded_ = EggFlight::launch(center_,angle_,loaded_->type(),loaded_->bonus());
+        loaded_->placeLoaded(loaded_->x(),loaded_->y()+float(chargeOffset_));
+    }
+}
+void EndlessShots::setChargeOffset(int offset)
+{
+    if (offset < 0 || offset > 56) { throw std::invalid_argument("Unsupported Endless charge offset"); }
+    chargeOffset_ = offset; launcher_.setVerticalOffset(offset); positionLoaded();
 }
 void EndlessShots::beginTick()
 {

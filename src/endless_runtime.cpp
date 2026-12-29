@@ -36,6 +36,7 @@ std::optional<QueuedEgg> EndlessRuntime::nextCharge()
 EndlessShotGates EndlessRuntime::gates() const
 {
     auto result = gates_;
+    if (chargeSwap_.active()) { result.chargeFlash2724 = 1; }
     if (motion_.phase() != EndlessMotion::Phase::Playing) { result.lost304 = 1; }
     if (motion_.phase() == EndlessMotion::Phase::GameOver) { result.gameOver305 = 1; }
     return result;
@@ -43,8 +44,30 @@ EndlessShotGates EndlessRuntime::gates() const
 void EndlessRuntime::aim(int pointerX, int pointerY)
 {
     if (paused_ || gates_.inputBlocked580 == 1 || motion_.phase() != EndlessMotion::Phase::Playing) { return; }
+    aimScripted(pointerX,pointerY);
+}
+void EndlessRuntime::aimScripted(int pointerX, int pointerY)
+{
     const int angle = EggFlight::aimAngle(field_.center,pointerX,pointerY);
     shots_.aim(angle); angle_ = angle;
+}
+void EndlessRuntime::clearScriptedGrid()
+{
+    field_.grid.cells.fill(0); field_.dynamites = GridDynamites{};
+    tail(field_.grid,4,0); field_.grid.serializedTail[22] = 0;
+    // Native 0x417190 retains lastRow and live hatch markers. The marker's
+    // next Update sees its empty cell and destroys it normally.
+}
+void EndlessRuntime::placeScriptedEgg(EggCellPosition cell, unsigned type, unsigned bonus)
+{
+    placeGeneratedEgg(field_.grid,field_.dynamites,cell,type,bonus,[this] { return random_.fallback(); });
+}
+void EndlessRuntime::beginScriptedCharge(unsigned type)
+{
+    if (type > 19) { throw std::invalid_argument("Unsupported Tutorial charge"); }
+    auto egg = nextCharge();
+    if (!egg) { throw std::runtime_error("Missing Tutorial charge"); }
+    egg->type = type; pendingSwap_ = egg; chargeSwap_.begin();
 }
 EndlessShotRequest EndlessRuntime::click()
 {
@@ -111,6 +134,8 @@ void EndlessRuntime::update()
     validate(field_.grid);
     ++ticks_; impacts_.clear(); crushed_.clear();
     const auto next = [this] { return random_.fallback(); };
+    if (chargeSwap_.update() && pendingSwap_) { shots_.load(*pendingSwap_); pendingSwap_.reset(); }
+    shots_.setChargeOffset(chargeSwap_.offset());
     shots_.beginTick();
     shots_.updateFeeder([this] { return nextCharge(); },motion_.phase() == EndlessMotion::Phase::GameOver,
         motion_.phase() != EndlessMotion::Phase::Playing,shots_.started());

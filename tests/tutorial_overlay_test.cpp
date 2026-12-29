@@ -1,0 +1,167 @@
+#include "tutorial_overlay.h"
+#include "endless_view.h"
+#include <iostream>
+#include <memory>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+namespace {
+void expect(bool value, const char* message)
+{
+    if (!value) { throw std::runtime_error(message); }
+}
+SDL_Event mouse(Uint32 type, SDL_Rect bounds)
+{
+    SDL_Event event{};
+    event.type = type; event.button.windowID = 1; event.button.button = SDL_BUTTON_LEFT;
+    event.button.state = type == SDL_MOUSEBUTTONDOWN ? SDL_PRESSED : SDL_RELEASED;
+    event.button.clicks = 1; event.button.x = bounds.x+bounds.w/2; event.button.y = bounds.y+bounds.h/2;
+    return event;
+}
+class Preview {
+public:
+    Preview(SDL_Renderer* renderer, const ImageLoader& resources, std::filesystem::path output)
+        : renderer_(renderer), output_(std::move(output)), view_(renderer,resources), overlay_(renderer,1,resources)
+    {
+        overlay_.sync(session_);
+    }
+    void update()
+    {
+        session_.update(); view_.update(false); overlay_.sync(session_);
+    }
+    void waitStep(int state, unsigned limit = 1000)
+    {
+        for (unsigned tick = 0; tick < limit && (!session_.step() || session_.step()->state != state); ++tick) {
+            expect(!session_.unsupportedEntry(),"Unexpected unsupported Tutorial entry"); update();
+        }
+        expect(session_.step() && session_.step()->state == state && overlay_.visible(),"Tutorial did not show the expected scene");
+    }
+    void pressContinue()
+    {
+        expect(session_.step() && !session_.step()->waitForGame && overlay_.visible(),"Continue requested outside an explanatory scene");
+        const auto state = session_.flow().state(); const auto bounds = overlay_.continueBounds();
+        expect(overlay_.handleEvent(mouse(SDL_MOUSEBUTTONDOWN,bounds),true),"Continue did not capture mouse down");
+        expect(overlay_.takeRequest() == -1,"Continue submitted on mouse down");
+        expect(overlay_.handleEvent(mouse(SDL_MOUSEBUTTONUP,bounds),true),"Continue did not consume captured mouse up");
+        expect(session_.flow().state() == state && overlay_.transitionPending(),"Button callback changed session before event-batch commit");
+        const int request = overlay_.takeRequest();
+        expect(request == 100 && overlay_.takeRequest() == -1,"Continue request was missing or delivered twice");
+        expect(session_.button(request),"Session rejected the real Continue callback");
+        overlay_.sync(session_); expect(!overlay_.visible(),"Continue did not immediately hide the old overlay");
+    }
+    void continueTo(int state)
+    {
+        while (!session_.step() || session_.step()->state < state) {
+            if (!session_.step()) { waitStep(session_.flow().state()); }
+            if (session_.step()->state == state) { break; }
+            pressContinue(); waitStep(session_.flow().state());
+        }
+        expect(session_.step()->state == state,"Tutorial skipped the requested scene");
+    }
+    void cancelCapture()
+    {
+        const auto bounds = overlay_.continueBounds();
+        expect(overlay_.handleEvent(mouse(SDL_MOUSEBUTTONDOWN,bounds),true),"Focus test did not capture Continue");
+        SDL_Event lost{}; lost.type = SDL_WINDOWEVENT; lost.window.windowID = 1; lost.window.event = SDL_WINDOWEVENT_FOCUS_LOST;
+        expect(!overlay_.handleEvent(lost,false),"Unfocused overlay retained input capture");
+        overlay_.handleEvent(mouse(SDL_MOUSEBUTTONUP,bounds),true);
+        expect(overlay_.takeRequest() == -1 && session_.step() && session_.step()->state == 1,
+            "Mouse release after focus loss submitted a stale Continue");
+    }
+    void capture(const char* name)
+    {
+        SDL_RenderSetClipRect(renderer_,nullptr);
+        SDL_SetRenderDrawColor(renderer_,24,28,32,255); SDL_RenderClear(renderer_);
+        const SDL_Rect incoming{10,15,620,450}; SDL_RenderSetClipRect(renderer_,&incoming);
+        const auto random = session_.runtime().randomPreview(); const auto ticks = session_.runtime().ticks();
+        const auto gameTime = session_.runtime().gameTime(); const auto state = session_.flow().state();
+        const auto delay = session_.flow().entryDelay(); const auto cells = session_.runtime().field().grid.cells;
+        view_.draw(session_.runtime(),250,40);
+        const auto base = pixels();
+        overlay_.draw();
+        expect(session_.runtime().randomPreview() == random && session_.runtime().ticks() == ticks &&
+            session_.runtime().gameTime() == gameTime && session_.flow().state() == state &&
+            session_.flow().entryDelay() == delay && session_.runtime().field().grid.cells == cells,
+            "Tutorial Draw changed RNG, game/Tutor clocks or the actual grid");
+        SDL_Rect after{}; SDL_RenderGetClipRect(renderer_,&after);
+        expect(SDL_RenderIsClipEnabled(renderer_) && after.x == incoming.x && after.y == incoming.y &&
+            after.w == incoming.w && after.h == incoming.h,"Tutorial Draw changed caller clip");
+        auto result = pixels(); unsigned changed = 0;
+        for (std::size_t i = 0; i < result.size(); ++i) { if (base[i] != result[i]) { ++changed; } }
+        expect(overlay_.visible() ? changed > 500 : changed == 0,"Tutorial visibility did not agree with rendered pixels");
+        auto* image = SDL_CreateRGBSurfaceWithFormatFrom(result.data(),640,480,32,640*4,SDL_PIXELFORMAT_ARGB8888);
+        expect(image != nullptr,SDL_GetError());
+        const int saved = SDL_SaveBMP(image,(output_/name).u8string().c_str()); SDL_FreeSurface(image);
+        expect(saved == 0,SDL_GetError()); SDL_RenderSetClipRect(renderer_,nullptr);
+    }
+    TutorialSession& session() { return session_; }
+    TutorialOverlay& overlay() { return overlay_; }
+private:
+    std::vector<std::uint32_t> pixels()
+    {
+        std::vector<std::uint32_t> result(640*480);
+        expect(SDL_RenderReadPixels(renderer_,nullptr,SDL_PIXELFORMAT_ARGB8888,result.data(),640*4) == 0,SDL_GetError());
+        return result;
+    }
+    SDL_Renderer* renderer_;
+    std::filesystem::path output_;
+    TutorialSession session_;
+    EndlessView view_;
+    TutorialOverlay overlay_;
+};
+}
+int main(int argc, char** argv)
+{
+    try {
+        expect(argc == 3,"Expected data directory and output directory");
+        SDL_SetMainReady(); expect(SDL_Init(0) == 0,SDL_GetError());
+        struct Quit { ~Quit() { SDL_Quit(); } } quit;
+        std::unique_ptr<SDL_Surface,decltype(&SDL_FreeSurface)> surface(
+            SDL_CreateRGBSurfaceWithFormat(0,640,480,32,SDL_PIXELFORMAT_ARGB8888),SDL_FreeSurface);
+        expect(bool(surface),SDL_GetError());
+        std::unique_ptr<SDL_Renderer,decltype(&SDL_DestroyRenderer)> renderer(SDL_CreateSoftwareRenderer(surface.get()),SDL_DestroyRenderer);
+        expect(bool(renderer),SDL_GetError());
+        ImageLoader resources(std::filesystem::u8path(argv[1]));
+        const auto output = std::filesystem::u8path(argv[2]); std::filesystem::create_directories(output);
+        Preview preview(renderer.get(),resources,output);
+        expect(!preview.overlay().visible(),"Tutorial showed text before initial delay");
+        preview.capture("tutorial-startup.bmp"); preview.waitStep(1); preview.capture("tutorial-01.bmp");
+        preview.cancelCapture(); preview.pressContinue();
+        for (int tick = 0; tick < 25; ++tick) {
+            preview.update(); expect(!preview.overlay().visible(),"Continue delay showed an overlay before 25 ticks elapsed");
+        }
+        preview.capture("tutorial-hidden.bmp"); preview.update(); preview.waitStep(2); preview.capture("tutorial-02.bmp");
+        preview.continueTo(3); preview.capture("tutorial-03.bmp");
+        preview.continueTo(14); preview.capture("tutorial-14.bmp");
+        expect(preview.session().runtime().activeChargeSwap(),"Red recipe did not issue a real charge swap");
+        preview.continueTo(16);
+        auto& game = preview.session().runtime();
+        for (int tick = 0; tick < 250 && (game.activeChargeSwap() || game.field().grid.originY < -11); ++tick) { preview.update(); }
+        expect(preview.session().step() && preview.session().step()->state == 16 && game.shots().loaded() && game.shots().loaded()->type() == 1,
+            "Red lesson advanced without a match or did not load red");
+        preview.capture("tutorial-16.bmp");
+        const auto oldBounds = preview.overlay().continueBounds();
+        expect(!preview.overlay().handleEvent(mouse(SDL_MOUSEBUTTONDOWN,oldBounds),true),"Practical lesson exposed Continue");
+        preview.overlay().handleEvent(mouse(SDL_MOUSEBUTTONUP,oldBounds),true);
+        expect(preview.overlay().takeRequest() == -1,"Practical lesson emitted a Continue request");
+        game.aim(250,40); expect(bool(game.click().flightId),"Red demonstration could not launch an actual shot");
+        preview.update(); preview.capture("tutorial-red-shot.bmp"); preview.waitStep(17);
+        expect((game.field().grid.cell(4,3)&255) == 0 && (game.field().grid.cell(4,0)&255) == 2,
+            "Red shot did not clear the red target while preserving its blue anchor");
+        preview.continueTo(20); expect(game.activeChargeSwap(),"Blue recipe did not issue a real charge swap");
+        preview.continueTo(21);
+        for (int tick = 0; tick < 300 && (game.activeChargeSwap() || game.field().grid.originY < -11); ++tick) { preview.update(); }
+        expect(preview.session().step() && preview.session().step()->state == 21 && game.shots().loaded() && game.shots().loaded()->type() == 2,
+            "Blue lesson advanced without a match or did not load blue");
+        preview.capture("tutorial-21.bmp"); game.aim(250,40);
+        expect(bool(game.click().flightId),"Blue demonstration could not launch an actual shot");
+        preview.update(); preview.capture("tutorial-blue-shot.bmp"); preview.waitStep(22);
+        expect((game.field().grid.cell(5,2)&255) == 0 && (game.field().grid.cell(6,5)&255) == 0 && !game.fallingEggs().empty(),
+            "Blue match did not clear its target and detach the red pair");
+        preview.continueTo(23); preview.capture("tutorial-23.bmp");
+        expect(game.field().grid.cell(4,4) == 18 && game.field().grid.cell(4,5) == 19,"Rock explanation did not install its actual grid");
+        std::cout << "Tutorial SDL real-assets frames, event-batch Continue, delay, focus cancellation, Draw invariants and real red/blue matches passed\n";
+        return 0;
+    } catch (const std::exception& e) { std::cerr << e.what() << '\n'; return 1; }
+}

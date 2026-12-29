@@ -77,9 +77,41 @@ void dangerBeforeImpact()
     const auto rng = runtime.randomPreview();
     expect(runtime.takeDrawRecoil() == 60 && runtime.takeDrawRecoil() == 30 && runtime.randomPreview() == rng,"Draw recoil decay consumed MT");
 }
+void scriptedCharge()
+{
+    constexpr std::uint32_t seed = 12345;
+    EggRandom expected(seed>>1,seed);
+    auto field = makeEndlessField(1,[&] { return expected.fallback(); },true);
+    const int bottom = int(int(double(field.grid.lastRow)*33.0-16.0)+double(field.grid.originY));
+    EndlessEggQueue queue(field.pendingBonus);
+    queue.next(field.grid,expected,bottom); queue.next(field.grid,expected,bottom);
+    const auto replacement = queue.next(field.grid,expected,bottom);
+    const auto nextSelection = expected.range(20), nextFallback = expected.fallback();
+    EndlessRuntime game(1,seed,true);
+    game.shots().reset(QueuedEgg{3,7},QueuedEgg{2,8});
+    game.beginScriptedCharge(4);
+    expect(game.randomPreview() == std::make_pair(nextSelection,nextFallback),"Scripted charge did not consume exactly one new queue entry");
+    expect(game.activeChargeSwap() && game.gates().chargeFlash2724 == 1 && game.scriptGates().chargeFlash2724 == 0 &&
+        game.shots().loaded()->type() == 3 && game.shots().loaded()->bonus() == 7,"Scripted swap prematurely recolored the old charge or stored a derived gate");
+    const float y = game.shots().loaded()->y();
+    for (int tick = 0; tick < 55; ++tick) { game.update(); }
+    expect(game.shots().loaded()->type() == 3 && game.shots().loaded()->y() == y+55,"Old charge did not descend for 55 ticks");
+    game.setPaused(true); game.update(); expect(game.shots().loaded()->y() == y+55,"Pause advanced charge swap"); game.setPaused(false);
+    game.update();
+    expect(game.shots().loaded()->type() == 4 && game.shots().loaded()->bonus() == replacement.bonus &&
+        game.shots().feeder().held()->egg.bonus == 8 && game.shots().loaded()->y() == y+56,"Tick 56 did not install the new charge and retain its bonus/held egg");
+    for (int tick = 0; tick < 55; ++tick) { game.update(); }
+    expect(game.activeChargeSwap() && game.shots().loaded()->y() == y+1,"Swap finished before tick 112");
+    game.update();
+    expect(!game.activeChargeSwap() && game.gates().chargeFlash2724 == 0 && game.shots().loaded()->y() == y,"Swap did not finish at tick 112");
+    const auto lastRow = game.field().grid.lastRow;
+    const auto random = game.randomPreview(); game.clearScriptedGrid();
+    expect(game.field().grid.lastRow == lastRow && game.randomPreview() == random,"Native grid clear changed lastRow or consumed randomness");
+    for (auto cell : game.field().grid.cells) { expect(cell == 0,"Native scripted clear left cells behind"); }
+}
 }
 int main()
 {
-    try { deterministic(); entryAndGates(); dangerBeforeImpact(); std::cout << "Endless runtime deterministic cycle, pause, gates and loss-before-impact passed\n"; return 0; }
+    try { deterministic(); entryAndGates(); dangerBeforeImpact(); scriptedCharge(); std::cout << "Endless runtime deterministic cycle, pause, gates, scripted charge/clear and loss-before-impact passed\n"; return 0; }
     catch (const std::exception& e) { std::cerr << e.what() << '\n'; return 1; }
 }

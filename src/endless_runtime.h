@@ -4,6 +4,7 @@
 #include "endless_shots.h"
 #include "tank.h"
 #include "kroney.h"
+#include "round_arrival.h"
 #include <utility>
 
 // Diagnostic runtime for the verified Endless field/shot stages. This does
@@ -22,6 +23,7 @@ public:
     bool paused() const { return paused_; }
     void setGates(EndlessShotGates value) { gates_ = value; }
     EndlessShotGates gates() const;
+    const EndlessShotGates& scriptGates() const { return gates_; } // Excludes derived swap/loss gates.
     void setBonusMask(unsigned value) { bonusMask_ = value; } // Literal diagnostic/Tutor command.
     unsigned bonusMask() const { return bonusMask_; }
     const EndlessField& field() const { return field_; }
@@ -47,6 +49,11 @@ public:
     int recoilY() const { return recoilY_; }
     int takeDrawRecoil(); // Game Over only: applies current Y then halves toward zero.
     std::pair<unsigned,std::uint32_t> randomPreview() const; // Passive test/diagnostic probe.
+    void clearScriptedGrid();
+    void placeScriptedEgg(EggCellPosition cell, unsigned type, unsigned bonus = 0);
+    void beginScriptedCharge(unsigned type);
+    void aimScripted(int pointerX, int pointerY);
+    bool activeChargeSwap() const { return chargeSwap_.active(); }
 private:
     std::optional<QueuedEgg> nextCharge();
     void sampleGrid();
@@ -60,6 +67,8 @@ private:
     Kroney kroney_;
     Kroney::Events kroneyEvents_;
     EndlessShotGates gates_;
+    ChargeSwap chargeSwap_;
+    std::optional<QueuedEgg> pendingSwap_;
     unsigned bonusMask_ = 0, dangerTicks_ = 0, flashTicks_ = 0;
     int cachedBottom_ = 0, angle_ = 0, recoilY_ = 0;
     bool paused_ = false, flash_ = false;
