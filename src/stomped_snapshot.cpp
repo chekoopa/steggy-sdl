@@ -31,6 +31,7 @@ std::uint64_t stamp(const std::vector<std::uint8_t>& bytes)
 // captured input and modal pause state are never serialized.
 struct StompedSnapshotCodec {
     static void importNative(StompedBoardPreview& board, const NativeStompedSave& save);
+    static NativeStompedSave exportNative(const StompedBoardPreview& board);
     static void importScene(StompedBoardPreview& board, const NativeSavedObject& object, bool latePopup);
     template<class A> static void visit(A& a, EggCellPosition& t) {
         a(t.column,t.row);
@@ -550,6 +551,102 @@ void StompedSnapshotCodec::importNative(StompedBoardPreview& b, const NativeStom
     b.tank_ = Tank{}; b.paused_ = b.transitionFailed_ = false; b.endScreen_ = results;
     if (lost) { *b.announcements_ = {}; }
     finish(b);
+}
+
+NativeStompedSave StompedSnapshotCodec::exportNative(const StompedBoardPreview& b)
+{
+    check(!b.arrival_.active_ && !b.progress_.clearing_ && !b.pressure_.lost() && !b.endScreen_ && !b.transitionFailed_,
+        "SAV export requires an ordinary playing round");
+    check(!b.pressure_.descending_ && b.pressure_.impulse_ == 0,"SAV export requires stationary grid geometry");
+    check(b.flights_.empty() && !b.bandFlight_ && !b.chargeSwap_.active_ && !b.pendingSwap_ && !b.chargeFlash_ &&
+        b.loaded_ && b.feeder_.held_ && !b.feeder_.thrown_ && !b.feeder_.invalid_ && !b.feeder_.selectPending_,
+        "SAV export requires loaded and held eggs without a flight or charge replacement");
+    check(b.bonuses_.effects_.empty() && b.bonuses_.collections_.empty() && b.bonuses_.mask_ == 0,
+        "SAV export does not yet support active bonuses");
+    check(b.falling_.empty() && b.fallingDynamites_.empty() && b.explosions_.empty() && b.shells_.empty() && b.popups_.empty() &&
+        b.debris_.whites.empty() && b.debris_.yolks.empty() && b.debris_.stars.empty() && b.debris_.hatchlings.empty(),
+        "SAV export does not yet support transient scene objects");
+    const auto signedCounter = [](std::uint64_t value) {
+        check(value <= std::uint64_t(std::numeric_limits<std::int32_t>::max()),"Counter exceeds the original signed 32-bit range");
+        return std::uint32_t(value);
+    };
+    const auto real = [](NativeSaveFields& fields, unsigned offset, float value) {
+        check(std::isfinite(value),"Native export float"); std::uint32_t bits; std::memcpy(&bits,&value,4); fields.words[offset] = bits;
+    };
+    NativeStompedSave s; s.mode = "Stomped Puzzle"; s.roundIndex = b.progress_.index_; s.globalFlag = b.progress_.fired_;
+    auto& g = s.game;
+    for (unsigned offset : {576u,568u,120u,124u,100u,104u,108u,112u,116u,176u,177u,260u,264u,292u,296u,300u,
+        304u,305u,306u,308u,312u,316u,320u,332u,344u,348u,352u,456u,460u,464u,468u,364u,256u,448u,452u,128u,
+        888u,892u,896u,900u,904u,908u,912u,913u,914u,916u,920u,1436u,1440u,1444u,1448u,1452u,1456u,1460u,
+        1464u,1468u,1472u,1548u,1552u,1568u,1572u,1576u}) { g.words[offset] = 0; }
+    g.words[576] = b.scoreTag_; g.words[568] = signedCounter(b.scoring_.total_); g.words[120] = b.scoring_.difficulty_;
+    g.words[104] = b.arrival_.width_; g.words[108] = b.arrival_.width_/2; g.words[112] = 250; g.words[116] = 352;
+    g.words[176] = g.words[177] = 1; g.words[260] = std::uint32_t(int(b.grid_.originY)); g.words[256] = 1;
+    g.words[264] = b.queue_.pendingBonus_; g.words[292] = b.bonuses_.nextOffset_; g.words[296] = b.bonuses_.angle_;
+    g.words[308] = 350; g.words[332] = std::uint32_t(b.scoring_.comboIndex_); g.words[344] = std::uint32_t(b.arrival_.offset_);
+    g.words[348] = std::uint32_t(b.queue_.excluded_); g.words[352] = std::uint32_t(b.queue_.previous_); g.words[456] = std::uint32_t(-480);
+    g.words[460] = signedCounter(b.gameTime_); g.words[464] = b.scoring_.bestCombo_; g.words[468] = signedCounter(b.babiesHatched_);
+    g.words[364] = b.progress_.fired_; g.strings[476] = "STOMPED PUZZLE HIGH SCORES";
+    real(g,888,b.pressure_.impulse_); real(g,892,b.pressure_.targetY_);
+    g.words[900] = b.round().targetWidth; g.words[904] = std::uint32_t(b.round().horizontalOffset);
+    g.words[908] = std::uint32_t(b.arrival_.settle_); g.words[913] = 1;
+    g.words[916] = b.pressure_.interval_; g.words[920] = b.pressure_.remaining_;
+    s.sequence = b.queue_.types_; g.words[1436] = std::uint32_t(b.queue_.position_); g.words[1440] = std::uint32_t(b.queue_.lastScripted_);
+    g.words[1444] = b.mamaWarning_.ticks_; g.words[1448] = std::uint32_t(b.pressure_.meter_); g.words[1452] = std::uint32_t(b.pressure_.meterTarget_);
+    auto grid = b.grid_; const auto count = StompedProgress::countOrdinaryEggs(grid,b.boardWidth());
+    check(count > 0 && grid.lastRow == b.grid_.lastRow,"SAV export requires a nonempty settled grid");
+    g.words[1456] = count;
+    // +1460 has no gameplay readers in Stomped; its unused completed-shot
+    // statistic is reset, rather than inferred from the bounded script cursor.
+    g.words[1464] = signedCounter(b.progress_.roundNumber_);
+    auto caption = b.roundCaptionTemplate_; const auto marker = caption.find("%d");
+    check(marker != std::string::npos,"Native round caption template"); caption.replace(marker,2,std::to_string(b.progress_.roundNumber_));
+    g.strings[1476] = caption; g.strings[1497] = b.round().title;
+    g.words[1548] = b.arrival_.titleAlpha_; g.words[1552] = b.arrival_.hold_;
+    s.grid = b.grid_; s.grid.attachments.clear();
+    for (const auto& attachment : b.gridDynamites_.objects_) { if (attachment.alive) { s.grid.attachments.push_back(attachment.cell); } }
+    const auto tail = [&](unsigned offset, std::uint32_t value) {
+        for (unsigned i = 0; i < 4; ++i) { s.grid.serializedTail[offset+i] = std::uint8_t(value>>(8*i)); }
+    };
+    tail(0,std::uint32_t(b.pressure_.cachedBottom_)); tail(4,count); tail(12,b.pressure_.dangerTicks_);
+    tail(24,GridHatchMarks::period(b.round().parameter)); // Native Grid Update divides by this runtime-derived period.
+    s.grid.serializedTail[16] = b.pressure_.flash_; tail(17,b.pressure_.flashTicks_);
+    s.grid.serializedTail[22] = 0; s.grid.serializedTail[29] = 0;
+    for (const auto& mark : b.hatchMarks_.objects_) {
+        NativeSaveFields f; f.words = {{4,std::uint32_t(mark.cell.column)},{8,std::uint32_t(mark.cell.row)},{12,std::uint32_t(mark.remaining)}};
+        s.marks.push_back(std::move(f));
+    }
+    auto& sling = s.sling;
+    for (unsigned i = 20; i < 136; i += 4) { sling.words[i] = 0; }
+    for (unsigned i = 2636; i <= 2672; i += 4) { sling.words[i] = 0; }
+    sling.words[20] = b.angle_; sling.words[32] = b.launcher_.handX_; sling.words[36] = b.launcher_.handY_;
+    real(sling,40,b.launcher_.recoilX_); real(sling,44,b.launcher_.recoilY_);
+    sling.words[2636] = b.mouseX_; sling.words[2640] = b.mouseY_; sling.words[2644] = 250+b.arrival_.offset_; sling.words[2648] = 432;
+    sling.words[2652] = 24; sling.words[2656] = b.aimGuide_.extension_; sling.words[2664] = b.aimGuide_.terminalOffset_;
+    sling.words[2668] = b.aimGuide_.red_; sling.words[2672] = b.aimGuide_.cyan_; sling.words[2724] = sling.words[2732] = 0;
+    s.loaded = NativeSavedEgg{b.loaded_->type_,b.loaded_->bonus_,b.loadedSpark_,b.loaded_->x_,b.loaded_->y_};
+    const auto& held = *b.feeder_.held_; s.held = NativeSavedEgg{held.egg.type,held.egg.bonus,held.spark,held.x,held.y};
+    auto& feeder = s.feeder;
+    real(feeder,12,b.feeder_.bob_); real(feeder,16,b.feeder_.hidden_); feeder.words[20] = b.feeder_.phase_;
+    real(feeder,24,4.f); real(feeder,28,b.feeder_.throwVy_); feeder.words[40] = 0; feeder.words[44] = 1000;
+    feeder.words[48] = b.feeder_.specialAlert_; feeder.words[52] = std::uint32_t(b.feeder_.alertTicks_);
+    feeder.words[56] = b.feeder_.alertVisible_; feeder.words[57] = feeder.words[58] = 0;
+    s.caption.words = {{12,0},{16,0},{28,0},{20,0},{24,1}};
+    return s;
+}
+
+NativeStompedSave captureNativeStomped(const StompedBoardPreview& board, const ImageLoader& resources,
+    const std::string& resource, int difficulty, const std::string& description, const Image& thumbnail, std::uint32_t reloadSeed)
+{
+    captureStomped(board,resources,resource,difficulty); // Validate state and exact source EGG without changing live RNG.
+    auto save = StompedSnapshotCodec::exportNative(board);
+    save.description = description; save.thumbnail = thumbnail; save.selectionSeed = reloadSeed;
+    save.embedded = resources.readBinary(resource,16*1024*1024); save.levels = StompedLevels::parse(save.embedded,"export.egg");
+    save.restartOffset = std::uint32_t(save.levels.rounds[save.levels.startingRound(difficulty)].fileOffset);
+    save.nextRoundOffset = std::uint32_t(save.roundIndex+1 < save.levels.rounds.size() ?
+        save.levels.rounds[save.roundIndex+1].fileOffset : save.embedded.size()-1);
+    NativeStompedSave::parse(save.encode()); // Check the completed wire image before any file is opened.
+    return save;
 }
 
 ImportedStompedGame importNativeStomped(SDL_Renderer* renderer, Uint32 windowId,

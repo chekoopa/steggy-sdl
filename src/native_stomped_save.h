@@ -2,6 +2,7 @@
 #include "stomped_levels.h"
 #include <map>
 #include <optional>
+#include <filesystem>
 
 // Common SLOTn.SAV header, also readable for modes not implemented by the port.
 struct NativeSaveHeader {
@@ -45,4 +46,7 @@ struct NativeStompedSave {
     std::uint32_t nextRoundOffset = 0, restartOffset = 0;
     std::size_t roundIndex = 0;
     static NativeStompedSave parse(const std::vector<std::uint8_t>& bytes);
+    std::vector<std::uint8_t> encode() const;
 };
+// Creates a new file only. Never replaces an existing SAV or DSV.
+void writeNewNativeStomped(const std::filesystem::path& path, const NativeStompedSave& save);

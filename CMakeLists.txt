@@ -128,9 +128,13 @@ target_include_directories(game_settings PUBLIC src)
 add_library(ui_bridge STATIC src/save_game_dialog.cpp src/save_game_catalog.cpp src/save_game_picker.cpp src/native_stomped_save.cpp src/stomped_snapshot.cpp src/stomped_end_screen.cpp src/score_name_dialog.cpp src/high_scores.cpp src/high_scores_dialog.cpp src/credits_dialog.cpp src/confirmation_dialog.cpp src/options_dialog.cpp src/ui_bridge.cpp src/title_preview.cpp src/menu_preview.cpp src/stomped_picker.cpp
     src/stomped_board_preview.cpp)
 target_link_libraries(ui_bridge PUBLIC sexy_ui text_resources game_settings)
+target_sources(ui_bridge PRIVATE src/native_stomped_save_writer.cpp)
 target_link_libraries(ui_bridge PUBLIC intro_menu_state stomped_catalog egg_flight egg_resolution egg_effects slingshot aim_guide tank mama_warning grid_objects egg_feeder egg_queue stomped_progress round_arrival timed_bonuses stomped_score stomped_pressure)
 
 add_executable(dynomite-sdl src/main.cpp)
+add_executable(dynomite-sav-export src/native_save_export_main.cpp)
+target_compile_definitions(dynomite-sav-export PRIVATE SDL_MAIN_HANDLED)
+target_link_libraries(dynomite-sav-export PRIVATE ui_bridge)
 # The installed SDL and the compiler may come from different MinGW prefixes.
 get_target_property(sdl_include_paths SDL2::SDL2 INTERFACE_INCLUDE_DIRECTORIES)
 foreach(sdl_include IN LISTS sdl_include_paths)

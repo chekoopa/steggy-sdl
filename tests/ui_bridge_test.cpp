@@ -1235,6 +1235,67 @@ void testNativeImpulseAndAlert(SDL_Renderer* renderer, const ImageLoader& resour
     std::cout << "Native impulse/damping, suspended entry/clear, special alert and F5 passed\n";
 }
 
+void testNativeExport(SDL_Renderer* renderer, const ImageLoader& resources, const NativeStompedSave& source,
+    const std::filesystem::path& parent)
+{
+    expect(source.encode() == native_fixture::encode(source),"Production SAV encoder differs from the independently used fixture encoder");
+    const auto originalBytes = resources.readBinary(source.game.integer(120) == 2 ? "slot2.sav" : "slot4.sav",32*1024*1024);
+    const auto reencoded = source.encode();
+    expect(reencoded.size() == originalBytes.size() &&
+        std::equal(reencoded.begin()+NativeSaveHeader::byteSize,reencoded.end(),originalBytes.begin()+NativeSaveHeader::byteSize),
+        "Production SAV wire body differs byte-for-byte from the supplied original file");
+    auto imported = importNativeStomped(renderer,7,resources,source); auto& board = *imported.board;
+    // Let the imported entrance descent finish, without firing or changing the source files.
+    for (unsigned tick = 0; tick < 240; ++tick) { board.update(); }
+    const auto before = captureStomped(board,resources,imported.resource,imported.difficulty);
+    const auto native = captureNativeStomped(board,resources,imported.resource,imported.difficulty,"Port export",source.thumbnail,12345);
+    expect(captureStomped(board,resources,imported.resource,imported.difficulty).state == before.state,
+        "Native export consumed RNG or changed the live board");
+    const auto parsed = NativeStompedSave::parse(native.encode());
+    auto reloaded = importNativeStomped(renderer,7,resources,parsed);
+    const auto& restored = *reloaded.board;
+    expect(restored.grid().cells == board.grid().cells && restored.grid().originY == board.grid().originY &&
+        restored.grid().lastRow == board.grid().lastRow && restored.score() == board.score() &&
+        restored.roundNumber() == board.roundNumber() && restored.gameTime() == board.gameTime() &&
+        restored.loadedType() == board.loadedType() && restored.loadedBonus() == board.loadedBonus() &&
+        restored.pressure().remaining() == board.pressure().remaining() && restored.pressure().meter() == board.pressure().meter() &&
+        restored.feeder().held()->egg.type == board.feeder().held()->egg.type && restored.feeder().held()->egg.bonus == board.feeder().held()->egg.bonus,
+        "Export/import lost stable gameplay fields");
+    expect(parsed.embedded == source.embedded && parsed.game.words.at(576) == source.game.words.at(576) &&
+        parsed.description == "Port export" && parsed.selectionSeed == 12345 && parsed.roundIndex == board.roundIndex(),
+        "Native export changed its EGG, score identity, seed or metadata");
+    TestDirectory directory(parent); const auto file = directory.path/"SLOT7.SAV";
+    writeNewNativeStomped(file,native);
+    bool rejected = false; try { writeNewNativeStomped(file,native); } catch (const std::exception&) { rejected = true; }
+    expect(rejected && std::filesystem::file_size(file) == native.encode().size(),"SAV export overwrote an existing file");
+    for (unsigned kind = 0; kind < 3; ++kind) {
+        auto bad = native;
+        if (kind == 0) { bad.description = std::string(20,'x'); }
+        else if (kind == 1) { bad.thumbnail.pixels.pop_back(); }
+        else { bad.nextRoundOffset = 0; }
+        rejected = false; try { writeNewNativeStomped(directory.path/"bad.sav",bad); } catch (const std::exception&) { rejected = true; }
+        expect(rejected && !std::filesystem::exists(directory.path/"bad.sav"),"Invalid SAV metadata created a partial file");
+    }
+    saveStomped(parent/("native-export-"+std::to_string(imported.difficulty)+".dsv"),before);
+    board.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,400,0),true);
+    expect(board.shotInFlight(),"Native export fixture could not fire");
+    rejected = false;
+    try { captureNativeStomped(board,resources,imported.resource,imported.difficulty,"Port export",source.thumbnail,12345); }
+    catch (const std::exception&) { rejected = true; }
+    expect(rejected,"Restricted SAV export silently discarded a projectile");
+    auto fresh = settledBoard(renderer,7,resources,StompedLevels::load(resources,imported.resource),imported.difficulty,12345);
+    const auto freshSave = captureNativeStomped(fresh,resources,imported.resource,imported.difficulty,"Fresh port game",source.thumbnail,12345);
+    std::uint32_t hatchPeriod = 0;
+    for (unsigned i = 0; i < 4; ++i) { hatchPeriod |= std::uint32_t(freshSave.grid.serializedTail[24+i])<<(8*i); }
+    expect(hatchPeriod == GridHatchMarks::period(fresh.round().parameter),"Fresh port export did not rebuild the original runtime hatch period");
+    auto freshReloaded = importNativeStomped(renderer,7,resources,NativeStompedSave::parse(freshSave.encode()));
+    expect(freshReloaded.board->grid().cells == fresh.grid().cells && freshReloaded.board->loadedType() == fresh.loadedType() &&
+        freshReloaded.board->roundNumber() == 1 && freshReloaded.board->score() == 0,"Fresh port game did not survive original SAV projection");
+    saveStomped(parent/("native-export-fresh-"+std::to_string(imported.difficulty)+".dsv"),
+        captureStomped(fresh,resources,imported.resource,imported.difficulty));
+    std::cout << "Native SAV wire encoding, stable projection, reseeding, live-state preservation and create-only export passed\n";
+}
+
 void testTankVoices(SDL_Renderer* renderer, const ImageLoader& resources, const StompedLevels& original)
 {
     constexpr const char* voices[] = {"","fireinthehole","charge","kaboom","blastit"};
@@ -1604,6 +1665,7 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
         if (!std::filesystem::exists(data/name)) { continue; }
         const auto bytes = resources.readBinary(name,32*1024*1024);
         const auto native = NativeStompedSave::parse(bytes);
+        testNativeExport(renderer.get(),resources,native,parent);
         TestDirectory importedDirectory(parent);
         const auto importedFile = importedDirectory.path/"imported.dsv";
         TitlePreview imported(renderer.get(),7,resources,"properties/default.xml",{}, {}, {}, {},importedFile);
