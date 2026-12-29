@@ -50,14 +50,16 @@ void testFieldShake()
 {
     unsigned calls = 0;
     const auto next = [&] { return calls++; };
-    expect(fieldShakeOffset(false,false,2,next) == std::pair<int,int>{0,0} && calls == 0,"Normal field consumed shake RNG");
-    expect(fieldShakeOffset(false,false,1,next) == std::pair<int,int>{-1,0} && calls == 2,"Last shot did not sample X then Y from the low MT bits");
-    expect(fieldShakeOffset(false,true,100,next) == std::pair<int,int>{-1,0} && calls == 4,"Grind did not enable the same field shake");
-    expect(fieldShakeOffset(true,true,1,next) == std::pair<int,int>{0,0} && calls == 4,"Game Over continued random field shake");
+    expect(fieldShakeOffset(false,false,2,false,next) == std::pair<int,int>{0,0} && calls == 0,"Normal field consumed shake RNG");
+    expect(fieldShakeOffset(false,false,1,false,next) == std::pair<int,int>{-1,0} && calls == 2,"Last shot did not sample X then Y from the low MT bits");
+    expect(fieldShakeOffset(false,true,100,false,next) == std::pair<int,int>{-1,0} && calls == 4,"Grind did not enable the same field shake");
+    expect(fieldShakeOffset(false,false,100,true,next) == std::pair<int,int>{-1,0} && calls == 6,"Danger did not enable field shake independently of Mama Meter");
+    expect(fieldShakeOffset(false,true,1,true,next) == std::pair<int,int>{-1,0} && calls == 8,"Overlapping shake triggers changed the MT budget");
+    expect(fieldShakeOffset(true,true,1,true,next) == std::pair<int,int>{0,0} && calls == 8,"Game Over continued random field shake");
     for (unsigned x = 0; x < 2; ++x) { for (unsigned y = 0; y < 2; ++y) {
         unsigned index = 0;
         const auto bits = [&] { return index++ ? y+100 : x+100; };
-        expect(fieldShakeOffset(false,false,1,bits) == std::pair<int,int>{int(x)-1,int(y)-1} && index == 2,
+        expect(fieldShakeOffset(false,false,1,false,bits) == std::pair<int,int>{int(x)-1,int(y)-1} && index == 2,
             "Field shake used more than one low-bit draw per axis");
     } }
 }

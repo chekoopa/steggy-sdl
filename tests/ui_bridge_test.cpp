@@ -569,7 +569,51 @@ void testFieldShake(SDL_Renderer* renderer, const ImageLoader& resources, const 
         auto observed = *active.board->visualRandom();
         expect(predicted.Next() == observed.Next(),"Grind shake depended on the last-shot warning");
     }
-    std::cout << "Native field shake translation, sidebar, MT budget, bonus Grind and reload passed\n";
+    // Test the sampled bottom independently of Grind and remaining==1.
+    for (const int bottom : {352,353}) {
+        auto boundary = steady;
+        boundary.grid.lastRow = 10; boundary.grid.originY = float(bottom-314);
+        boundary.grid.cells[410] = 2;
+        std::fill(boundary.grid.serializedTail.begin()+12,boundary.grid.serializedTail.begin()+22,0);
+        boundary.game.words[896] = 0;
+        number(boundary.game,888,bottom == 352 ? -1.f : 0.f);
+        auto atLine = import(boundary); auto& board = *atLine.board;
+        board.update();
+        expect(board.pressure().cachedBottom() == bottom && board.pressure().remaining() == 2 &&
+            board.pressure().dangerTicks() == unsigned(bottom > 352),"Lower-line boundary did not sample 352/353 independently of Mama Meter");
+        bool moved = false;
+        for (unsigned frame = 0; frame < 16; ++frame) {
+            auto predicted = *board.visualRandom();
+            const int dx = bottom > 352 ? int(predicted.Next()&1u)-1 : 0;
+            const int dy = bottom > 352 ? int(predicted.Next()&1u)-1 : 0;
+            render(board,pixels); const auto offset = board.fieldDrawOffset();
+            expect(offset.x == dx && offset.y == dy,"Lower-line shake did not use sampled danger");
+            auto observed = *board.visualRandom();
+            expect(predicted.Next() == observed.Next(),"Lower-line shake changed the two-draw MT budget");
+            moved |= dx != 0 || dy != 0;
+        }
+        expect(moved == (bottom > 352),"Lower-line shake started before crossing or never moved");
+        saveStomped(directory.path/"danger-shake.dsv",captureStomped(board,resources,atLine.resource,atLine.difficulty));
+        auto reloaded = restoreStomped(renderer,7,resources,readStomped(directory.path/"danger-shake.dsv"));
+        render(board,pixels); render(*reloaded,resumedPixels);
+        expect(pixels == resumedPixels && captureStomped(board,resources,atLine.resource,atLine.difficulty).state ==
+            captureStomped(*reloaded,resources,atLine.resource,atLine.difficulty).state,"Lower-line shake diverged after reload");
+        if (bottom == 352) {
+            // The first update moves down one pixel after sampling 352. The
+            // following update sees 353 and must activate the warning shake.
+            board.update(); reloaded->update();
+            expect(board.pressure().cachedBottom() == 353 && board.pressure().dangerTicks() == 1,
+                "Crossing the line did not activate danger on the next grid sample");
+            auto predicted = *board.visualRandom();
+            const int dx = int(predicted.Next()&1u)-1, dy = int(predicted.Next()&1u)-1;
+            render(board,pixels); render(*reloaded,resumedPixels);
+            expect(board.fieldDrawOffset().x == dx && board.fieldDrawOffset().y == dy && pixels == resumedPixels,
+                "Crossing the lower line did not start reproducible shake after reload");
+            auto observed = *board.visualRandom();
+            expect(predicted.Next() == observed.Next(),"Crossing the lower line changed shake MT consumption");
+        }
+    }
+    std::cout << "Native field shake translation, sidebar, MT budget, bonus Grind, lower-line boundary and reload passed\n";
 }
 
 void testNativeScene(SDL_Renderer* renderer, const ImageLoader& resources, const NativeStompedSave& source,
@@ -3576,7 +3620,8 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
                 const auto calm = calmSteggy.pixels[std::size_t(y*99+x)];
                 const auto terror = scaredSteggy.pixels[std::size_t(y*99+x)];
                 if ((calm >> 24) != 255 || (terror >> 24) != 255 || calm == terror) { continue; }
-                SDL_Rect pixel{150+250+board.horizontalOffset()-176+x,int(board.feeder().bodyOffset()+372.0)+y,1,1};
+                const auto shake = board.fieldDrawOffset();
+                SDL_Rect pixel{150+250+board.horizontalOffset()-176+x+shake.x,int(board.feeder().bodyOffset()+372.0)+y+shake.y,1,1};
                 Uint32 actual = 0;
                 expect(SDL_RenderReadPixels(renderer.get(),&pixel,SDL_PIXELFORMAT_ARGB8888,&actual,4) == 0,SDL_GetError());
                 expect((actual & 0xffffff) == ((scared ? terror : calm) & 0xffffff),
@@ -3604,6 +3649,8 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
     expect(!rescue.pressure().lost() && rescue.pressure().dangerTicks() == 0 && rescue.grid().lastRow == 0,
         "Rescuing match did not clear the unsafe bottom and reset danger");
     rescue.draw(); expectSteggy(rescue,false);
+    expect(rescue.fieldDrawOffset().x == 0 && rescue.fieldDrawOffset().y == 0,
+        "Rescuing match did not stop danger shake");
     expect(SDL_SaveBMP(surface.get(),(parent / "stomped-steggy-rescued.bmp").u8string().c_str()) == 0,SDL_GetError());
 
     // With no rescue, the 326th unsafe tick begins crushing and ultimately fades Game Over.
