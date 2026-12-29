@@ -17,6 +17,8 @@ public:
     void handleEvent(const SDL_Event& event, bool focused);
     void update();
     void draw(SDL_Point recoil = {});
+    void drawPanel(SDL_Point recoil = {});
+    void drawReplay();
     void suspendInput() { host_.setFocused(false); }
     bool takeReplayRequest() { const bool result = replay_; replay_ = false; return result; }
     int offset() const { return offset_; }

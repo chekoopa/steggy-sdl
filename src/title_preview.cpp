@@ -481,7 +481,7 @@ void TitlePreview::draw()
         }
         host_.draw(renderer_);
     }
-    if (endScreen_) { endScreen_->draw(board_->fieldDrawOffset()); }
+    if (endScreen_) { endScreen_->drawPanel(board_->fieldDrawOffset()); }
     if (showingMenu_) {
         if (board_) { board_->drawSidebar(); }
         else { SdlUiGraphics screen(renderer_); menu_->drawSidebar(screen,*sidebarActor_); }
@@ -492,6 +492,7 @@ void TitlePreview::draw()
         menu_->drawInchy(field,40,60,InchyIntroKind::GameOver,gameOverTicks_);
     }
     if (board_) { board_->drawGameOver(); }
+    if (endScreen_) { endScreen_->drawReplay(); }
     if (options_) { options_->draw(); }
     if (exit_) { exit_->draw(); }
     if (newGame_) { newGame_->draw(); }

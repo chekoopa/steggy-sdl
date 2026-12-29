@@ -107,6 +107,40 @@ void testNativeRecoil(SDL_Renderer* renderer, NativeStompedSave base, const std:
             }
         }
     }
+    {
+        // A sliding results panel lets even the normal +60 recoil overlap Inchy
+        // and Replay. Replay must cover Inchy; the panel itself stays behind it.
+        auto s = base; s.game.words[306] = 1; s.game.words[308] = 0;
+        s.game.words[456] = std::uint32_t(-235); s.game.words[312] = 0; s.game.words[316] = 60;
+        write(directory/"replay-overlap.sav",s); const ImageLoader cases(directory);
+        TitlePreview host(renderer,7,cases,"properties/default.xml"); host.loadNativeSave("replay-overlap.sav");
+        std::vector<std::uint32_t> pixels(640*480), expected(pixels.size());
+        clearFrame(renderer); host.draw(); expect(SDL_RenderReadPixels(renderer,nullptr,SDL_PIXELFORMAT_ARGB8888,pixels.data(),640*4) == 0,SDL_GetError());
+        const auto bounds = host.endScreen()->replayBounds();
+        const auto properties = Properties::parse(cases.readText("properties/default.xml"));
+        StompedEndScreen reference(renderer,7,cases,properties,host.endScreen()->stats(),host.scores().tables[0],-235);
+        clearFrame(renderer); reference.drawReplay();
+        expect(SDL_RenderReadPixels(renderer,nullptr,SDL_PIXELFORMAT_ARGB8888,expected.data(),640*4) == 0,SDL_GetError());
+        const auto button = cases.load("images/largedbutton"), inchy = cases.load("images/inchy-large");
+        unsigned intersection = 0;
+        for (int y = 0; y < button.height; ++y) { for (int x = 0; x < button.width; ++x) {
+            if ((button.pixels[y*button.width+x]>>24) != 255) { continue; }
+            const int sx = bounds.x+x, sy = bounds.y+y;
+            expect(pixels[sy*640+sx] == expected[sy*640+sx],"Large Inchy covered Replay during results recoil");
+            const int ix = sx-190, iy = sy-120; // Pose 350, body 0; current-frame recoil (0,60).
+            if (ix >= 0 && ix < 162 && iy >= 0 && iy < 158) {
+                const auto body = inchy.pixels[iy*inchy.width+ix];
+                if ((body>>24) == 255 && body != expected[sy*640+sx]) { ++intersection; }
+            }
+        } }
+        expect(intersection > 500,"Replay/Inchy fixture did not cover a visible overlap");
+        if (difficulty == 1) {
+            auto* surface = SDL_CreateRGBSurfaceWithFormatFrom(pixels.data(),640,480,32,640*4,SDL_PIXELFORMAT_ARGB8888);
+            expect(surface != nullptr,SDL_GetError());
+            const int result = SDL_SaveBMP(surface,(parent/"replay-over-inchy.bmp").u8string().c_str()); SDL_FreeSurface(surface);
+            expect(result == 0,SDL_GetError());
+        }
+    }
     if (difficulty == 1) { saveStomped(parent/"native-recoil-latent.dsv",snapshot); write(parent/"native-recoil-latent.sav",wire); }
     std::cout << "Native signed recoil, Draw decay, natural loss/bomb, DSV 10/11, layers and fixed Replay passed\n";
 }

@@ -45,6 +45,17 @@ void StompedEndScreen::update()
 }
 void StompedEndScreen::draw(SDL_Point recoil)
 {
+    drawPanel(recoil);
+    drawReplay();
+}
+void StompedEndScreen::drawReplay()
+{
+    // Native Replay is a separate root widget, drawn after Game::Draw returns
+    // and resets its legacy translation (0x40FC16 / WidgetManager 0x47A8E8).
+    host_.draw(renderer_);
+}
+void StompedEndScreen::drawPanel(SDL_Point recoil)
+{
     SdlUiGraphics g(renderer_,150+recoil.x,offset_+recoil.y);
     g.ClipRect(-recoil.x,-offset_-recoil.y,490,480);
     g.drawImageBox(background_.texture(),background_.bounds(),{10,0,480,480});
@@ -76,5 +87,4 @@ void StompedEndScreen::draw(SDL_Point recoil)
         text(scores_.entries[i].name,60,y,{255,255,255,255},small_);
         text(score,438-small_.StringWidth(score),y,{255,255,255,255},small_);
     }
-    host_.draw(renderer_);
 }

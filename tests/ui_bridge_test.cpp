@@ -1086,6 +1086,7 @@ void testNativeChargeFlashAndLoss(SDL_Renderer* renderer, const ImageLoader& res
 }
 
 #include "native_recoil_test.h"
+#include "replay_recoil_test.h"
 #include "native_terminal_export.h"
 
 void testNativeLateFlights(SDL_Renderer* renderer, const ImageLoader& resources,
@@ -1901,6 +1902,7 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
     expect(bool(renderer), SDL_GetError());
     const ImageLoader resources(data);
     testExtendedOptions(renderer.get(),resources,parent);
+    testReplayRecoil(renderer.get(),resources,parent);
     {
         RecordedAudio speech;
         TitlePreview intro(renderer.get(),7,resources,"properties/default.xml"); intro.setAudio(&speech);
@@ -4580,10 +4582,11 @@ int main(int argc, char** argv)
         const bool fieldOnly = argc == 5 && std::string(argv[4]) == "--field-draw-only";
         const bool optionsOnly = argc == 5 && std::string(argv[4]) == "--options-only";
         const bool recoilOnly = argc == 5 && std::string(argv[4]) == "--recoil-only";
+        const bool replayOnly = argc == 5 && std::string(argv[4]) == "--replay-only";
         const bool skipPhaseTraces = argc == 5 && std::string(argv[4]) == "--skip-phase-traces";
-        expect(argc == 3 || argc == 4 || phaseOnly || fieldOnly || optionsOnly || recoilOnly || skipPhaseTraces, "Expected fixture source, temporary directory and optional original data");
+        expect(argc == 3 || argc == 4 || phaseOnly || fieldOnly || optionsOnly || recoilOnly || replayOnly || skipPhaseTraces, "Expected fixture source, temporary directory and optional original data");
         if (phaseOnly || skipPhaseTraces) { writePhaseTraces = false; }
-        if (phaseOnly || fieldOnly || optionsOnly || recoilOnly) {
+        if (phaseOnly || fieldOnly || optionsOnly || recoilOnly || replayOnly) {
             // Focused draw or phase checks, without the broad app scenarios
             // and expensive regeneration of phase reference CSVs.
             writePhaseTraces = false;
@@ -4592,7 +4595,8 @@ int main(int argc, char** argv)
             std::unique_ptr<SDL_Renderer,decltype(&SDL_DestroyRenderer)> renderer(SDL_CreateSoftwareRenderer(surface.get()),SDL_DestroyRenderer);
             expect(bool(renderer),SDL_GetError());
             const ImageLoader resources(std::filesystem::u8path(argv[3]));
-            if (optionsOnly) { testExtendedOptions(renderer.get(),resources,std::filesystem::u8path(argv[2])); }
+            if (replayOnly) { testReplayRecoil(renderer.get(),resources,std::filesystem::u8path(argv[2])); }
+            else if (optionsOnly) { testExtendedOptions(renderer.get(),resources,std::filesystem::u8path(argv[2])); }
             else for (const auto* name : {"slot2.sav","slot4.sav"}) {
                 const auto save = NativeStompedSave::parse(resources.readBinary(name,32*1024*1024));
                 if (recoilOnly) { testNativeTerminalExport(renderer.get(),resources,save,std::filesystem::u8path(argv[2])); continue; }
@@ -4606,7 +4610,7 @@ int main(int argc, char** argv)
             testInput();
             testDrawing(std::filesystem::u8path(argv[1]), std::filesystem::u8path(argv[2]));
         }
-        if (argc >= 4 && !phaseOnly && !fieldOnly && !optionsOnly && !recoilOnly) {
+        if (argc >= 4 && !phaseOnly && !fieldOnly && !optionsOnly && !recoilOnly && !replayOnly) {
             originalTitleCapture(std::filesystem::u8path(argv[3]), std::filesystem::u8path(argv[2]));
         }
         std::cout << (fieldOnly ? "Field draw, translation, pixels, RNG and reload checks passed\n" : phaseOnly ? "Native phase export, time/input gates, pixels and continuation checks passed\n" :
