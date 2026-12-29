@@ -1,10 +1,11 @@
 #pragma once
 #include "audio_sink.h"
+#include "inchy_announcer_state.h"
 #include <array>
 #include <algorithm>
 #include <vector>
 
-// Output clocks only; these do not consume RNG or enter a game snapshot.
+// Music output clocks do not consume RNG or enter a game snapshot.
 class MusicFades {
 public:
     struct Track { double gain = 0, step = 0; bool active = false; };
@@ -29,31 +30,4 @@ public:
     }
 private:
     std::array<Track,3> tracks_{};
-};
-
-class ComboAnnouncements {
-public:
-    bool request(unsigned rank) {
-        if (rank < 1 || rank > 7 || terminalTicks_) { return false; }
-        pending_.push_back({50,rank}); return true;
-    }
-    template<class Emit> void update(const Emit& emit) {
-        if (terminalTicks_) { --terminalTicks_; }
-        for (auto i = pending_.begin(); i != pending_.end();) {
-            if (--i->ticks == 0) {
-                const auto rank = i->rank;
-                terminalTicks_ = rank == 7 ? 130 : 0; // 0x423250: sum of Dynamite mouth-frame durations.
-                emit(rank); i = pending_.erase(i);
-            } else { ++i; }
-        }
-    }
-    static const char* sound(unsigned rank) {
-        constexpr const char* names[] = {"xcombo","xsupercombo","xcambriancombo","xtriassiccombo",
-            "xjurassiccombo","xcretaceouscombo","xdynamitecombo"};
-        return names[rank-1];
-    }
-private:
-    struct Pending { unsigned ticks, rank; };
-    std::vector<Pending> pending_;
-    unsigned terminalTicks_ = 0;
 };

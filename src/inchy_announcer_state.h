@@ -1,0 +1,80 @@
+#pragma once
+#include <array>
+#include <vector>
+
+struct StompedSnapshotCodec;
+
+// 0x423010/0x423040/0x423250/0x423650. Presentation only, with no RNG draws.
+class ComboAnnouncements {
+    friend struct StompedSnapshotCodec;
+public:
+    bool request(unsigned rank) {
+        if (rank < 1 || rank > 7 || (rank_ == 7 && speaking())) { return false; }
+        pending_.push_back({50,rank+1}); return true;
+    }
+    void show(unsigned delay = 100) { if (!phase_) { pending_.push_back({delay,0}); } }
+    void hide() { if (phase_ == 5) { pending_.push_back({0,1}); } }
+    template<class Emit> void update(const Emit& emit) {
+        if (phase_ && phase_ != 5 && --phaseTicks_ == 0) {
+            if (phase_ == 1) { phase_ = 2; phaseTicks_ = 3; }
+            else if (phase_ == 2) { phase_ = 5; }
+            else if (phase_ == 3) { phase_ = 4; phaseTicks_ = 3; }
+            else { phase_ = 0; }
+        }
+        if (phase_ == 5 && mouthRank_ && !speaking()) { balloon_ = false; }
+        if (speaking()) { ++mouthTicks_; }
+        for (auto i = pending_.begin(); i != pending_.end();) {
+            if (i->ticks) { --i->ticks; }
+            if (!i->ticks) {
+                const auto action = i->action;
+                rank_ = 0;
+                if (action < 2) { phase_ = action ? 3 : 1; phaseTicks_ = 3; }
+                else {
+                    rank_ = mouthRank_ = action-1; mouthTicks_ = 0; balloon_ = true;
+                    emit(rank_);
+                }
+                i = pending_.erase(i);
+            } else { ++i; }
+        }
+    }
+    int body() const { return phase_ == 5 ? 2 : phase_ == 1 || phase_ == 4 ? 0 : phase_ == 2 || phase_ == 3 ? 1 : -1; }
+    int mouth() const {
+        if (phase_ != 5 || !speaking()) { return -1; }
+        auto ticks = mouthTicks_;
+        for (const auto& frame : sequence(mouthRank_)) {
+            if (ticks < frame.ticks) { return frame.image; }
+            ticks -= frame.ticks;
+        }
+        return -1;
+    }
+    unsigned caption() const { return balloon_ ? rank_ : 0; }
+    bool speaking() const { return mouthRank_ && mouthTicks_ < duration(mouthRank_); }
+    static unsigned duration(unsigned rank) {
+        unsigned ticks = 0; for (const auto& frame : sequence(rank)) { ticks += frame.ticks; } return ticks;
+    }
+    static const char* sound(unsigned rank) {
+        constexpr const char* names[] = {"xcombo","xsupercombo","xcambriancombo","xtriassiccombo",
+            "xjurassiccombo","xcretaceouscombo","xdynamitecombo"};
+        return names[rank-1];
+    }
+private:
+    struct Frame { int image = 0; unsigned ticks = 0; };
+    static const std::array<Frame,9>& sequence(unsigned rank) {
+        static constexpr std::array<std::array<Frame,9>,8> frames{{
+            {},
+            {{{2,15},{0,20}}},
+            {{{0,15},{3,5},{1,15},{3,10},{2,5},{1,15},{0,35}}},
+            {{{2,5},{1,15},{3,10},{0,5},{2,10},{1,25},{0,35}}},
+            {{{0,10},{2,10},{1,10},{2,10},{1,10},{3,10},{1,25},{0,35}}},
+            {{{0,15},{1,15},{3,5},{2,15},{3,5},{1,25},{0,35}}},
+            {{{2,15},{3,10},{1,15},{3,10},{2,15},{3,10},{2,20},{0,35}}},
+            {{{2,5},{1,10},{2,10},{0,15},{3,10},{1,15},{3,10},{2,20},{0,35}}}
+        }};
+        return frames[rank < frames.size() ? rank : 0];
+    }
+    struct Pending { unsigned ticks, action; };
+    std::vector<Pending> pending_;
+    unsigned phase_ = 0, phaseTicks_ = 0;
+    unsigned rank_ = 0, mouthRank_ = 0, mouthTicks_ = 0;
+    bool balloon_ = false;
+};

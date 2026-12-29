@@ -77,8 +77,47 @@ void testInchyIntro() {
     expect(inchyIntroPose(InchyIntroKind::Silent,175).mouth == -1 &&
         inchyIntroPose(InchyIntroKind::Silent,10000).body == 0,"Returning menu repeated its greeting");
 }
+void testSidebarInchy() {
+    ComboAnnouncements actor; unsigned played = 0;
+    const auto emit = [&](unsigned rank) { played = rank; };
+    actor.show();
+    for (unsigned i = 0; i < 99; ++i) { actor.update(emit); }
+    expect(actor.body() == -1,"Sidebar Inchy appeared before its delay");
+    actor.update(emit); expect(actor.body() == 0,"First Inchy entrance frame differs");
+    for (unsigned i = 0; i < 3; ++i) { actor.update(emit); }
+    expect(actor.body() == 1,"Second Inchy entrance frame differs");
+    for (unsigned i = 0; i < 3; ++i) { actor.update(emit); }
+    expect(actor.body() == 2,"Inchy did not finish its six-tick entrance");
+    actor.request(1); for (unsigned i = 0; i < 50; ++i) { actor.update(emit); }
+    expect(played == 1 && actor.caption() == 1 && actor.mouth() == 2,"Combo caption, voice and first mouth frame did not start together");
+    for (unsigned i = 0; i < 15; ++i) { actor.update(emit); }
+    expect(actor.mouth() == 0,"Combo mouth changed at the wrong boundary");
+    for (unsigned i = 0; i < 20; ++i) { actor.update(emit); }
+    expect(actor.mouth() == -1 && actor.caption() == 1,"Combo caption did not retain the native completion tick");
+    actor.update(emit); expect(actor.caption() == 0,"Completed combo caption remained visible");
+    actor.hide(); actor.update(emit); expect(actor.body() == 1,"Inchy hide did not begin with frame one");
+    for (unsigned i = 0; i < 3; ++i) { actor.update(emit); }
+    expect(actor.body() == 0,"Inchy hide skipped its second frame");
+    for (unsigned i = 0; i < 3; ++i) { actor.update(emit); }
+    expect(actor.body() == -1,"Inchy hide did not finish");
+    constexpr unsigned durations[] = {35,100,105,120,115,130,130};
+    for (unsigned rank = 1; rank <= 7; ++rank) {
+        actor = {}; actor.show(0);
+        for (unsigned i = 0; i < 7; ++i) { actor.update(emit); }
+        actor.request(rank);
+        for (unsigned i = 0; i < 50; ++i) { actor.update(emit); }
+        for (unsigned i = 0; i < durations[rank-1]; ++i) {
+            expect(actor.speaking() && actor.caption() == rank && actor.mouth() >= 0 && actor.mouth() <= 3,
+                "Combo mouth ended before its native duration");
+            actor.update(emit);
+        }
+        expect(!actor.speaking() && actor.mouth() == -1 && actor.caption() == rank,
+            "Combo caption or mouth duration differs");
+        actor.update(emit); expect(actor.caption() == 0,"Finished combo caption did not disappear");
+    }
+}
 }
 int main() {
-    try { testFades(); testCombos(); testInchyIntro(); std::cout << "Music fades, native combo queue and Inchy intro sequences passed\n"; }
+    try { testFades(); testCombos(); testInchyIntro(); testSidebarInchy(); std::cout << "Music fades, combo queue and both Inchy presenters passed\n"; }
     catch (const std::exception& e) { std::cerr << e.what() << '\n'; return 1; }
 }

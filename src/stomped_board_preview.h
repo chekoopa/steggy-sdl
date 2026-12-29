@@ -36,6 +36,7 @@ public:
     void draw();
     void setAudio(AudioSink* audio);
     void startMusicOnShot() { audioStartOnShot_ = true; }
+    const ComboAnnouncements& announcer() const { return announcements_; }
     bool takeNewGameRequest() { const bool value = newGameRequested_; newGameRequested_ = false; return value; }
     bool paused() const { return paused_ || modalPaused_; }
     void setModalPaused(bool paused);
@@ -126,6 +127,7 @@ private:
     UiImage gameOver_, mamaMeter_, mamaPortrait_, thermoGlow_;
     UiImage booms_, yolkSheet_, eggWhite_, wowStars_, babySheet_, rubberBand_, handSheet_, steggy_, steggyTerror_, alert_;
     UiImage eggPiles_, rope_, ceiling_, foot_, tankSheet_, tankEyes_, tankMouth_, tankTerror_, tankSweat_, textBalloons_, textWords_;
+    UiImage inchySmall_, inchyMouth_, comboText_;
     std::vector<UiImage> shellAtlases_;
     BitmapFont popupFont_;
     TextRenderer popupText_;

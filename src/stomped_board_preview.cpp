@@ -42,6 +42,9 @@ StompedBoardPreview::StompedBoardPreview(SDL_Renderer* renderer, Uint32 windowId
       tankMouth_(renderer, resources.load("images/tankmouthsheet")), tankTerror_(renderer, resources.load("images/tankterror")),
       tankSweat_(renderer, resources.load("images/tanksweat")), textBalloons_(renderer, resources.load("images/textballoons")),
       textWords_(renderer, resources.load("images/textwords")),
+      inchySmall_(renderer, resources.load("images/inchysmallsheet")),
+      inchyMouth_(renderer, resources.load("images/inchysmallmouthsheet")),
+      comboText_(renderer, resources.load("images/combotext")),
       popupFont_(BitmapFont::load(resources,"data/AnnounceFont.txt")), popupText_(renderer,popupFont_),
       newGame_(0, *this, buttons_, {0,0,102,52}, {103,0,102,52}),
       optionsButton_(1, *this, buttons_, {207,0,89,32}, {207,34,89,33}),
@@ -65,6 +68,9 @@ StompedBoardPreview::StompedBoardPreview(SDL_Renderer* renderer, Uint32 windowId
         throw std::runtime_error("Unsupported Stomped snapshot geometry or egg atlas");
     }
     validateRound(round());
+    if (inchySmall_.bounds().w != 219 || inchySmall_.bounds().h != 73 ||
+        inchyMouth_.bounds().w != 40 || inchyMouth_.bounds().h != 14 ||
+        comboText_.bounds().w != 568 || comboText_.bounds().h != 24) { throw std::runtime_error("Unsupported Inchy combo atlas"); }
     if (eggPiles_.bounds().w != 434 || eggPiles_.bounds().h != 95 || rope_.bounds().w != 26 || rope_.bounds().h != 8 ||
         ceiling_.bounds().w != 49 || ceiling_.bounds().h != 22 || foot_.bounds().w != 291 || foot_.bounds().h != 480 ||
         tankSheet_.bounds().w != 324 || tankSheet_.bounds().h != 122 || tankEyes_.bounds().w != 56 || tankEyes_.bounds().h != 13 ||
@@ -93,6 +99,7 @@ StompedBoardPreview::StompedBoardPreview(SDL_Renderer* renderer, Uint32 windowId
     loadNextEgg();
     feeder_.reset(250+horizontalOffset(),nextQueuedEgg());
     mouseX_ = 250+horizontalOffset();
+    announcements_.show(100);
     if (start == Start::Arrival) {
         arrival_.beginInitial(grid_);
         pressure_.reset(roundInterval(),grid_);
@@ -247,7 +254,7 @@ void StompedBoardPreview::updateTank()
 }
 void StompedBoardPreview::setAudio(AudioSink* audio)
 {
-    audio_ = audio; host_.setAudio(audio); pendingSounds_.clear(); announcements_ = {}; audioDanger_ = false; syncAudioLoops();
+    audio_ = audio; host_.setAudio(audio); pendingSounds_.clear(); audioDanger_ = false; syncAudioLoops();
 }
 void StompedBoardPreview::playSound(const char* name, unsigned delay)
 {
@@ -399,10 +406,12 @@ void StompedBoardPreview::update()
     updateTank();
     hatchMarks_.update(grid_,boardWidth(),round().parameter,[&] { return random_.nextVisual(); });
     gridDynamites_.update();
+    const bool previouslyLost = pressure_.lost();
     pressure_.beginTick(grid_,boardWidth(),bonuses_.mask(),[&](EggCellPosition cell, std::uint32_t word) {
         // 0x416F16 masks out both baby and bonus flags before 0x415A20.
         addEggEffects(cell,word&255,false);
     });
+    if (!previouslyLost && pressure_.lost()) { announcements_.hide(); }
     if (pressure_.dangerTicks() && !audioDanger_ && !pressure_.lost()) { playSound("aooga"); }
     audioDanger_ = pressure_.dangerTicks() != 0;
     // 0x406AA0 counts the grid before its projectile list updates; 0x411740 then
@@ -467,7 +476,7 @@ void StompedBoardPreview::updateFlights()
                 if (resolution_.matched.size() >= 3) {
                     playSound("breakegg"); playSound("explosion");
                     if (bonuses_.mask()&14) { playSound("scoremultiplier"); }
-                    if (audio_ && combo >= 1 && combo <= 7) { announcements_.request(unsigned(combo)); }
+                    if (combo >= 1 && combo <= 7) { announcements_.request(unsigned(combo)); }
                 }
             }
             addScorePopups(true);
@@ -827,6 +836,16 @@ void StompedBoardPreview::draw()
         }
     }
     host_.draw(renderer_);
+    if (const int body = announcements_.body(); body >= 0) {
+        screen.DrawImage(inchySmall_.texture(),{body*73,0,73,73},40,313);
+        if (const int mouth = announcements_.mouth(); mouth >= 0) {
+            screen.DrawImage(inchyMouth_.texture(),{mouth*10,0,10,14},74,355);
+        }
+    }
+    if (const auto rank = announcements_.caption()) {
+        screen.DrawImage(textBalloons_.texture(),{240,0,120,71},36,266);
+        screen.DrawImage(comboText_.texture(),{int(rank-1)*71,0,71,24},62,285);
+    }
 }
 
 void StompedBoardPreview::drawScorePopup(const ScorePopup& popup)

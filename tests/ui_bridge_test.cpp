@@ -326,22 +326,22 @@ void testNativeActive(SDL_Renderer* renderer, const ImageLoader& resources, cons
     TestDirectory directory(parent);
     auto idle = importNativeStomped(renderer,7,resources,source);
     const auto legacy = captureStomped(*idle.board,resources,idle.resource,idle.difficulty,1);
-    const auto current = captureStomped(*idle.board,resources,idle.resource,idle.difficulty);
+    const auto current = captureStomped(*idle.board,resources,idle.resource,idle.difficulty,7);
     expect(current.state.size() == legacy.state.size()+8 && current.state.size() ==
         captureStomped(*idle.board,resources,idle.resource,idle.difficulty,3).state.size()+7,"Legacy feeder/arrival layout changed");
     saveStomped(directory.path/"legacy.dsv",legacy);
     auto legacyBoard = restoreStomped(renderer,7,resources,readStomped(directory.path/"legacy.dsv"));
-    expect(captureStomped(*legacyBoard,resources,idle.resource,idle.difficulty).state == current.state,
+    expect(captureStomped(*legacyBoard,resources,idle.resource,idle.difficulty,7).state == current.state,
         "Version 1 simulation did not migrate to the current model");
     const auto v4 = captureStomped(*idle.board,resources,idle.resource,idle.difficulty,4);
     auto v4Board = restoreStomped(renderer,7,resources,v4);
     expect(v4.state.size()+6 == current.state.size() &&
-        captureStomped(*v4Board,resources,idle.resource,idle.difficulty).state == current.state,
+        captureStomped(*v4Board,resources,idle.resource,idle.difficulty,7).state == current.state,
         "Version 4 did not default the new charge flash to absent");
     const auto v5 = captureStomped(*idle.board,resources,idle.resource,idle.difficulty,5);
     auto v5Board = restoreStomped(renderer,7,resources,v5);
     expect(v5.state.size()+5 == current.state.size() &&
-        captureStomped(*v5Board,resources,idle.resource,idle.difficulty).state == current.state,
+        captureStomped(*v5Board,resources,idle.resource,idle.difficulty,7).state == current.state,
         "Version 5 did not default the new impulse and special alert fields");
     std::vector<std::uint32_t> pixels(640*480), restoredPixels(640*480);
     for (unsigned kind = 0; kind < 8; ++kind) {
@@ -386,7 +386,8 @@ void testNativeActive(SDL_Renderer* renderer, const ImageLoader& resources, cons
         auto resumed = restoreStomped(renderer,7,resources,readStomped(directory.path/"active.dsv"));
         if (kind == 0) {
             const auto v1Flight = captureStomped(board,resources,imported.resource,imported.difficulty,1);
-            expect(snapshot.state.size() == v1Flight.state.size()+9,"Legacy projectile layout changed");
+            expect(captureStomped(board,resources,imported.resource,imported.difficulty,7).state.size() ==
+                v1Flight.state.size()+9,"Legacy projectile layout changed");
             resumed = restoreStomped(renderer,7,resources,v1Flight);
         }
         if (kind == 1 || kind == 4) {
@@ -835,6 +836,64 @@ void testNativeLateFlights(SDL_Renderer* renderer, const ImageLoader& resources,
     const int left = 250-matching.game.integer(104)/2;
     matching.grid.cells[400] = 0x103; matching.grid.cells[500] = 3;
     matching.flights = {flight(3,0,float(left+3*33+16),45,0,-1)};
+    {
+        auto combo = matching; combo.game.words[332] = 2;
+        auto game = import(combo); auto& actorBoard = *game.board;
+        RecordedAudio speech; actorBoard.setAudio(&speech);
+        std::unique_ptr<StompedBoardPreview> copy;
+        const auto snapshot = [&] { return captureStomped(actorBoard,resources,game.resource,game.difficulty); };
+        const auto reload = [&] {
+            saveStomped(directory.path/"sidebar.dsv",snapshot());
+            copy = restoreStomped(renderer,7,resources,readStomped(directory.path/"sidebar.dsv"));
+        };
+        reload();
+        for (unsigned tick = 1; tick <= 152; ++tick) {
+            actorBoard.update(); copy->update();
+            expect(snapshot().state == captureStomped(*copy,resources,game.resource,game.difficulty).state,
+                "Sidebar pending action or active speech diverged after reload");
+            expect(actorBoard.announcer().body() == (tick < 100 ? -1 : tick < 103 ? 0 : tick < 106 ? 1 : 2),
+                "Sidebar entrance did not follow its 100/103/106 boundaries");
+            if (tick == 50) { expect(speech.sounds.end() == std::find(speech.sounds.begin(),speech.sounds.end(),"xsupercombo"),"Combo voice fired early"); }
+            if (tick == 51) {
+                expect(actorBoard.announcer().caption() == 2 &&
+                    std::count(speech.sounds.begin(),speech.sounds.end(),"xsupercombo") == 1,"Combo caption/voice did not dispatch together");
+            }
+            if (tick == 49 || tick == 103 || tick == 120) { reload(); }
+            if (tick == 106) {
+                expect(actorBoard.announcer().caption() == 0 && actorBoard.announcer().mouth() == 1,
+                    "Entrance did not clear the earlier caption while preserving its mouth sequence");
+                actorBoard.handleEvent(key(SDLK_ESCAPE),true);
+                const auto frozen = snapshot();
+                for (unsigned i = 0; i < 12; ++i) { actorBoard.update(); }
+                expect(snapshot().state == frozen.state,"Manual pause advanced sidebar speech");
+                actorBoard.handleEvent(key(SDLK_ESCAPE),true);
+                actorBoard.setModalPaused(true);
+                for (unsigned i = 0; i < 12; ++i) { actorBoard.update(); }
+                actorBoard.setModalPaused(false);
+                expect(snapshot().state == captureStomped(*copy,resources,game.resource,game.difficulty).state,
+                    "Modal pause advanced sidebar speech");
+                actorBoard.draw();
+                std::vector<std::uint32_t> pixels(640*480), restoredPixels(640*480);
+                expect(SDL_RenderReadPixels(renderer,nullptr,SDL_PIXELFORMAT_ARGB8888,pixels.data(),640*4) == 0,SDL_GetError());
+                copy->draw();
+                expect(SDL_RenderReadPixels(renderer,nullptr,SDL_PIXELFORMAT_ARGB8888,restoredPixels.data(),640*4) == 0,SDL_GetError());
+                expect(pixels == restoredPixels,"Sidebar body, mouth or balloon drawing changed after reload");
+                SDL_Surface* surface = SDL_CreateRGBSurfaceWithFormatFrom(pixels.data(),640,480,32,640*4,SDL_PIXELFORMAT_ARGB8888);
+                expect(surface != nullptr,SDL_GetError());
+                const int saved = SDL_SaveBMP(surface,(parent/"inchy-sidebar-combo.bmp").u8string().c_str());
+                SDL_FreeSurface(surface); expect(saved == 0,SDL_GetError());
+                for (const auto offset : {41u,33u,25u,17u,9u}) {
+                    auto bad = snapshot(); bad.state[bad.state.size()-offset] = 255;
+                    bool rejected = false;
+                    try { restoreStomped(renderer,7,resources,bad); } catch (const std::exception&) { rejected = true; }
+                    expect(rejected,"Malformed sidebar pose or speech clock was accepted");
+                }
+            }
+            if (tick == 151) { expect(actorBoard.announcer().mouth() == -1,"Super Combo mouth did not finish"); }
+            if (tick == 152) { expect(actorBoard.announcer().caption() == 0,"Completed sidebar caption stayed visible"); }
+        }
+        expect(std::count(speech.sounds.begin(),speech.sounds.end(),"xsupercombo") == 1,"Reload or pause repeated a dispatched combo");
+    }
     auto matched = import(matching); auto& b = *matched.board;
     const auto base = b.score(); const auto babies = b.babiesHatched();
     const auto points = StompedScore::calculate(25,0,-1,matched.difficulty)+StompedScore::calculate(3,0,-1,matched.difficulty);
