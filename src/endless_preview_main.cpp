@@ -3,6 +3,9 @@
 #include "platform_loop.h"
 #include "tutorial_overlay.h"
 #include "stomped_board_preview.h"
+#include "fossil_session.h"
+#include "fossil_view.h"
+#include "fossil_museum.h"
 #include <iostream>
 #include <memory>
 #include <string>
@@ -23,7 +26,7 @@ int run(int argc, char** argv)
         }
         else if (argument == "--help") {
             std::cout << "dynomite-endless-preview [--data-dir PATH] [--tutorial] [--smoke-test]\n"
-                "Diagnostic Endless scene; --tutorial previews verified steps 0-78.\n"
+                "Diagnostic Endless scene; --tutorial previews verified steps 0-98.\n"
                 "Mouse aims/fires; Space/P pauses, R restarts, Escape exits.\n";
             return 0;
         } else { throw std::invalid_argument("Expected --data-dir PATH, --tutorial, --smoke-test or --help"); }
@@ -42,12 +45,21 @@ int run(int argc, char** argv)
     if (!renderer) { renderer.reset(SDL_CreateRenderer(window.get(),-1,SDL_RENDERER_SOFTWARE)); }
     if (!renderer || SDL_RenderSetLogicalSize(renderer.get(),640,480) != 0) { throw std::runtime_error(SDL_GetError()); }
     ImageLoader resources(directory); EndlessView view(renderer.get(),resources);
+    FossilView fossilView(renderer.get(),resources);
+    const auto fossilConfig = initialFossilRound(FossilMode::Strategic);
+    const auto fossilImages = loadFossilFragmentImages(resources,fossilConfig);
     const auto id = SDL_GetWindowID(window.get());
     const auto makeTutorial = [&] {
         return std::make_unique<TutorialSession>(12345,[&](EggRandom random) {
             return std::make_unique<StompedBoardPreview>(renderer.get(),id,resources,StompedLevels::load(resources,"default.egg"),2,
                 12345,StompedBoardPreview::Start::Arrival,std::shared_ptr<ComboAnnouncements>{},
                 std::shared_ptr<Sexy::LegacyMTRand>{},std::optional<EggRandom>{std::move(random)},true);
+        },[&](EggRandom random) {
+            return std::make_unique<FossilSession>(
+                std::make_unique<FossilRuntime>(fossilConfig,fossilImages.footprint,std::move(random),true),
+                [&](const FossilMuseumCollection& collection) {
+                    return std::make_unique<FossilMuseum>(renderer.get(),id,resources,collection);
+                });
         });
     };
     std::unique_ptr<EndlessRuntime> standalone;
@@ -57,7 +69,7 @@ int run(int argc, char** argv)
     std::unique_ptr<TutorialOverlay> overlay;
     if (tutorial) {
         overlay = std::make_unique<TutorialOverlay>(renderer.get(),id,resources);
-        SDL_SetWindowTitle(window.get(),"Dynomite SDL - Tutorial preview (steps 0-78)");
+        SDL_SetWindowTitle(window.get(),"Dynomite SDL - Tutorial preview (steps 0-98)");
     }
     const auto game = [&]() -> EndlessRuntime& { return session ? session->runtime() : *standalone; };
     const auto activePaused = [&] { return session ? session->paused() : standalone->paused(); };
@@ -70,11 +82,11 @@ int run(int argc, char** argv)
     const SDL_Rect buttons[] = {{24,148,104,54},{26,414,97,31},{98,285,26,25}};
     const auto hit = [&](int x, int y) { const SDL_Point p{x,y}; for (int i = 0; i < 3; ++i) { if (SDL_PointInRect(&p,&buttons[i])) { return i; } } return -1; };
     const auto reset = [&] {
-        view.reset();
+        view.reset(); fossilView.reset();
         if (tutorial) { session = makeTutorial(); overlay->takeRequest(); overlay->sync(*session); }
         else { standalone = std::make_unique<EndlessRuntime>(); }
         boundaryReported = false;
-        if (tutorial) { SDL_SetWindowTitle(window.get(),"Dynomite SDL - Tutorial preview (steps 0-78)"); }
+        if (tutorial) { SDL_SetWindowTitle(window.get(),"Dynomite SDL - Tutorial preview (steps 0-98)"); }
         clock.beginFrame(SDL_GetTicks64(),true); captured = -1;
     };
     const auto pause = [&] {
@@ -103,6 +115,7 @@ int run(int argc, char** argv)
             clock.beginFrame(SDL_GetTicks64(),true); captured = -1;
         }
         if (overlay && overlay->handleEvent(e,platform.focused() && !activePaused())) { return; }
+        if (session && session->fossil() && session->fossil()->handleMuseumEvent(e,platform.focused())) { return; }
         if (!platform.focused()) { return; }
         if (e.type == SDL_KEYDOWN && e.key.windowID == id && !e.key.repeat) {
             if (e.key.keysym.sym == SDLK_ESCAPE) { platform.requestQuit(); }
@@ -142,9 +155,14 @@ int run(int argc, char** argv)
             const auto beforeTicks = session ? session->activeTicks() : game().ticks();
             const auto beforeSection = session ? session->gameGeneration() : game().sectionResetCount();
             const bool beforeStomped = session && session->stomped();
+            const bool beforeFossil = session && session->fossil();
             if (session) { session->update(); overlay->sync(*session); }
             else { game().update(); }
-            if (!session || !session->stomped()) {
+            if (session && session->fossil()) {
+                const auto& fossil = session->fossil()->runtime();
+                if (!beforeFossil) { fossilView.reset(); }
+                else if (fossil.ticks() != beforeTicks) { fossilView.update((fossil.bonusMask()&1) != 0); }
+            } else if (!session || !session->stomped()) {
                 if ((session ? session->gameGeneration() : game().sectionResetCount()) != beforeSection) { view.reset(); }
                 else if (!beforeStomped && game().ticks() != beforeTicks) { view.update((game().bonusMask()&1) != 0); }
                 if (!game().impacts().empty()) { impact = true; }
@@ -166,7 +184,12 @@ int run(int argc, char** argv)
             }
         }
         SDL_SetRenderDrawColor(renderer.get(),24,28,32,255); SDL_RenderClear(renderer.get());
-        if (session && session->stomped()) { session->stomped()->draw(); }
+        if (session && session->fossil()) {
+            auto& fossil = *session->fossil();
+            fossilView.setMuseumButtonPose(fossil.museumButtonHovered(),fossil.museumButtonPressed());
+            fossilView.draw(fossil.runtime(),pointerX,pointerY);
+            if (fossil.museum()) { fossil.museum()->draw(); }
+        } else if (session && session->stomped()) { session->stomped()->draw(); }
         else { view.draw(game(),pointerX,pointerY); }
         if (overlay) { overlay->draw(); } SDL_RenderPresent(renderer.get()); ++frames;
         if (smoke && ((!tutorial && game().ticks() >= 320) || (tutorial && fired && impact) || smokeTicks >= 1000)) { break; }

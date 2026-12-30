@@ -18,7 +18,7 @@ TutorialOverlay::TutorialOverlay(SDL_Renderer* renderer, Uint32 windowId, const 
         const int buttonId = id++;
         auto link = std::make_unique<Sexy::HyperlinkWidget>(buttonId,static_cast<Sexy::ButtonListener&>(*this));
         link->mFont = &linkFont_; link->mLabel = properties_.string(key);
-        const bool available = buttonId == 1000; // Endless branch starts at state50.
+        const bool available = buttonId == 1000; // Backends are enabled during sync.
         link->mColor = available ? SDL_Color{0,255,0,255} : SDL_Color{100,128,100,255};
         link->mOverColor = link->mColor;
         link->mDisabled = !available; link->mVisible = false;
@@ -65,7 +65,7 @@ void TutorialOverlay::sync(const TutorialSession& session)
     continue_.Resize(s.x+s.width+s.insetX-200,s.y+s.insetY-layout_.height/2+layout_.height+53,77,17);
     continue_.mVisible = !s.waitForGame && !session.unsupportedEntry();
     for (unsigned i = 0; i < links_.size(); ++i) {
-        const bool available = i == 0 || (i == 1 && session.supportsStomped());
+        const bool available = i == 0 || (i == 1 && session.supportsStomped()) || (i == 2 && session.supportsFossil());
         links_[i]->mDisabled = !available;
         links_[i]->mColor = available ? SDL_Color{0,255,0,255} : SDL_Color{100,128,100,255};
         links_[i]->mOverColor = links_[i]->mColor;

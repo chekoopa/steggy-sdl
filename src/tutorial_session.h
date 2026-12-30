@@ -5,6 +5,7 @@
 #include <memory>
 
 class StompedBoardPreview;
+class FossilSession;
 
 struct TutorialPoint { int x, y; };
 struct TutorialStep {
@@ -17,13 +18,15 @@ struct TutorialStep {
 };
 
 // Tutor uses its actual game class. A host-supplied Stomped factory extends
-// the headless Endless section (0..65) through the Stomped lessons (66..78).
+// the headless Endless section (0..65) through Stomped (66..78); the optional
+// Fossil factory adds the real first-fragment game and Museum lessons (79..98).
 // Unsupported scene entry is reported and freezes progression; it is never
 // replaced with a different mode or an invented teaching outcome.
 class TutorialSession {
 public:
     using StompedFactory = std::function<std::unique_ptr<StompedBoardPreview>(EggRandom)>;
-    explicit TutorialSession(std::uint32_t seed = 12345, StompedFactory stompedFactory = {});
+    using FossilFactory = std::function<std::unique_ptr<FossilSession>(EggRandom)>;
+    explicit TutorialSession(std::uint32_t seed = 12345, StompedFactory stompedFactory = {}, FossilFactory fossilFactory = {});
     ~TutorialSession();
     void update();
     bool button(int id); // Call after finishing the current event batch.
@@ -32,8 +35,11 @@ public:
     void aim(int pointerX, int pointerY);
     bool click(); // True when a projectile was launched by the active game.
     std::uint64_t activeTicks() const;
-    std::uint64_t gameGeneration() const { return runtime_.sectionResetCount()+(stomped_ ? 1u : 0u); }
+    std::uint64_t gameGeneration() const { return runtime_.sectionResetCount()+(stomped_ ? 1u : 0u)+(fossil_ ? 1u : 0u); }
     bool supportsStomped() const { return bool(stompedFactory_); }
+    bool supportsFossil() const { return bool(fossilFactory_); }
+    FossilSession* fossil() { return fossil_.get(); }
+    const FossilSession* fossil() const { return fossil_.get(); }
     StompedBoardPreview* stomped() { return stomped_.get(); }
     const StompedBoardPreview* stomped() const { return stomped_.get(); }
     const EndlessShotGates& stompedGates() const { return stompedGates_; }
@@ -48,6 +54,8 @@ private:
     EndlessRuntime runtime_;
     StompedFactory stompedFactory_;
     std::unique_ptr<StompedBoardPreview> stomped_;
+    FossilFactory fossilFactory_;
+    std::unique_ptr<FossilSession> fossil_;
     EndlessShotGates stompedGates_;
     TutorialFlow flow_;
     std::optional<TutorialStep> step_;

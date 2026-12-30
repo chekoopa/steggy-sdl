@@ -1,6 +1,7 @@
 #include "tutorial_session.h"
 #include "tutorial_scenes.h"
 #include "stomped_board_preview.h"
+#include "fossil_session.h"
 #include <stdexcept>
 
 namespace {
@@ -84,6 +85,26 @@ const char* const messages[] = {
     "SO_IF_YOU_FIRE_ENOUGH_EGGS_MAMA_WILL_SQUASH_YOU_FLAT",
     "STOMPED_PUZZLES_CAN_BE_SLOW_PACED_GAMES_THAT_GIVE_YOU_TIME_TO_THINK_ABOUT_WHERE_AND_WHY_YOURE_GOING_TO_SHOOT_EACH_EGG",
     "BUT_BEWARE__SOME_OF_THE_HARDER_PUZZLES_CAN_TWIST_YOUR_MIND",
+    "", // 79 replaces the active game with actual Strategic Fossil.
+    "NOW_I_WANT_TO_TALK_TO_YOU_ABOUT_THE_FOSSIL_CHALLENGE",
+    "THERES_ONLY_ONE_SKILL_LEVEL_IN_THE_FOSSIL_CHALLENGE__IT_STARTS_OUT_EASY_AND_ENDS_UP_HARD",
+    "HERES_A_FOSSIL",
+    "WELL_ITS_A_FRAGMENT_OF_A_FOSSIL__EVERY_FOSSIL_HERE_IS_MADE_UP_OF_THREE_FRAGMENTS",
+    "YOUR_GOAL_IS_TO_BREAK_ALL_THE_EGGS_AROUND_THE_FOSSIL_SO_THAT_IT_FALLS",
+    "THE_FOSSIL_PUZZLE_HAS_TWO_PLAY_MODES__STRATEGIC_AND_PANIC",
+    "STRATEGIC_MODE_IS_GEARED_MORE_TOWARD_PEOPLE_WHO_PREFER_A_THOUGHFUL_PUZZLE_AND_RELY_LESS_ON_THEIR_REFLEXES",
+    "IN_STRATEGIC_MODE_THE_EGGS_DONT_MOVE__YET___THINK_OF_IT_AS_A_STOMPED_PUZZLE_WITHOUT_THE_MAMA_METER",
+    "AND_KRONEYS_BACK",
+    "WHEN_KRONEYS_SAND_RUNS_OUT_THE_WHOLE_PUZZLE_WILL_SHIFT_DOWN_A_BIT__SO_STRATEGIC_MODE_GIVES_YOU_MORE_TIME_TO_MAKE_DECISIONS__BUT_NOT_ALL_THE_TIME_IN_THE_WORLD",
+    "BUT_PANIC_MODE_IS_MORE_INTENSE__THE_WALL_OF_EGGS_WILL_SLOWLY_COME_DOWN_TOWARD_YOU_CONSTANTLY_AND_YOU_HAVE_TO_SHOOT_AS_QUICKLY_AS_YOU_CAN",
+    "TO_MAKE_MATTERS_WORSE_WHENEVER_KRONEYS_SAND_RUNS_OTU_THE_PUZZLE_WILL_SPEED_UP_PERMANENTLY",
+    "SO_CHOOSE_YOUR_FOSSIL_GAME_MODE_CAREFULLY__IF_YOURE_A_THINKER_GO_STRATEGIC__IF_YOU_WANT_ACTION_PANIC_IS_RIGHT_FOR_YOU",
+    "DOWN_HERE_YOULL_SEE_THE_MUSEUM_BUTTON__GO_AHEAD_AND_CLICK_IT",
+    "WELCOME_TO_THE_GLORIOUS_DYNOMITE_MUSEUM",
+    "THE_MUSEUM_SHOWS_YOU_ALL_THE_FOSSILS_YOU_HAVE_COMPLETED_AND_ALL_THE_FOSSILS_YOU_HAVE_LEFT_TO_GO",
+    "THE_TWO_ARROWS_AT_THE_BOTTOM_OF_THE_SCREEN_WILL_LET_YOU_VIEW_FOSSILS_THAT_ARE_OFFSCREEN__TRY_IT",
+    "AND_I_DONT_MIND_TELLING_YOU_IF_YOU_MANAGE_TO_ASSEMBLE_ALL_THE_FOSSILS_YOULL_GET_A_RATHER_LARGE_BONUS",
+    "THATS_THE_FOSSIL_CHALLENGE__CLOSE_THE_MUSEUM_AND_WELL_GO_ON_TO_TIME_TRIAL",
 };
 TutorialStep presentation(int state)
 {
@@ -149,37 +170,57 @@ TutorialStep presentation(int state)
     case 76: step.y=250; step.height=130; break;
     case 77: step.y=220; step.height=130; break;
     case 78: step.y=210; step.height=130; break;
+    case 80: case 81: case 84: case 96: case 97: case 98: step.y=210; step.height=130; break;
+    case 82: step.x=380; step.y=113; step.width=320; step.height=160; step.insetY=30; step.target=TutorialPoint{384,113}; break;
+    case 83: case 86: case 87: case 94: step.y=200; step.height=130; break;
+    case 85: step.y=215; step.height=130; break;
+    case 88: step.x=400; step.y=170; step.width=330; step.height=155; step.insetY=25; step.target=TutorialPoint{569,103}; break;
+    case 89: case 90: case 91: case 92: step.y=170; step.height=155; step.insetY=25;
+        if(state==91) { step.x=200; } if(state==92) { step.x=205; } break;
+    case 93: step.x=124; step.y=370; step.width=455; step.height=130; step.insetX=35; step.target=TutorialPoint{109,402}; step.waitForGame=true; break;
+    case 95: step.y=205; step.height=130; break;
     default: break;
     }
     return step;
 }
 }
-TutorialSession::TutorialSession(std::uint32_t seed, StompedFactory factory) : runtime_(1,seed,true), stompedFactory_(std::move(factory))
+TutorialSession::TutorialSession(std::uint32_t seed, StompedFactory factory, FossilFactory fossilFactory)
+    : runtime_(1,seed,true), stompedFactory_(std::move(factory)), fossilFactory_(std::move(fossilFactory))
 {
     // 0x43A530 sets the initial aim before blocking the game's input.
     runtime_.aimScripted(305,300);
 }
 TutorialSession::~TutorialSession() = default;
-bool TutorialSession::paused() const { return stomped_ ? stomped_->paused() : runtime_.paused(); }
+bool TutorialSession::paused() const { return fossil_ ? fossil_->paused() : stomped_ ? stomped_->paused() : runtime_.paused(); }
 void TutorialSession::setPaused(bool value)
 {
-    if (stomped_) { stomped_->setTutorialPaused(value); } else { runtime_.setPaused(value); }
+    if (fossil_) { fossil_->setPaused(value); } else if (stomped_) { stomped_->setTutorialPaused(value); } else { runtime_.setPaused(value); }
 }
 void TutorialSession::aim(int x, int y)
 {
     if (unsupported_) { return; }
-    if (stomped_) { stomped_->tutorialAim(x,y); } else { runtime_.aim(x,y); }
+    if (fossil_) { fossil_->runtime().aim(x,y); } else if (stomped_) { stomped_->tutorialAim(x,y); } else { runtime_.aim(x,y); }
 }
 bool TutorialSession::click()
 {
     if (unsupported_) { return false; }
+    if (fossil_) { return bool(fossil_->runtime().click().flightId); }
     if (stomped_) { return stomped_->tutorialClick(); }
     return bool(runtime_.click().flightId);
 }
-std::uint64_t TutorialSession::activeTicks() const { return stomped_ ? stomped_->tutorialTicks() : runtime_.ticks(); }
+std::uint64_t TutorialSession::activeTicks() const { return fossil_ ? fossil_->runtime().ticks() : stomped_ ? stomped_->tutorialTicks() : runtime_.ticks(); }
 TutorialObservations TutorialSession::observe() const
 {
     TutorialObservations observations;
+    if(fossil_) {
+        const auto& game=fossil_->runtime();const auto& grid=game.field().grid;
+        observations.gridY=grid.originY;observations.gridLastRow=grid.lastRow;observations.gridBottom=game.cachedBottom();
+        observations.dangerTicks=int(game.dangerTicks());observations.bonusMask=game.bonusMask();
+        observations.game180=int(game.shots().acceptedClicks());
+        observations.gameOver305=game.phase()==FossilRuntime::Phase::GameOver ? 1 : 0;
+        observations.gameOverAlpha=int(game.gameOverAlpha());observations.museumOpen=fossil_->museum()!=nullptr;
+        return observations;
+    }
     if (stomped_) {
         const auto& grid = stomped_->grid(); const auto& pressure = stomped_->pressure();
         observations.gridY = grid.originY; observations.gridLastRow = grid.lastRow;
@@ -206,7 +247,7 @@ TutorialObservations TutorialSession::observe() const
 }
 std::optional<TutorialFlow::Entry> TutorialSession::enter(int state, TutorialObservations& observations)
 {
-    if (state < 0 || state > 78) { return {}; }
+    if (state < 0 || state > 98) { return {}; }
     if (state == 0) { step_.reset(); observations=observe(); return TutorialFlow::Entry{}; }
     if (state == 50) {
         runtime_.resetForTutorialSection();
@@ -221,6 +262,27 @@ std::optional<TutorialFlow::Entry> TutorialSession::enter(int state, TutorialObs
         stompedGates_ = {}; stompedGates_.inputBlocked580=1; stompedGates_.aimOnly128=1;
         board->setTutorialGates(1,1,0);
         stomped_ = std::move(board); step_.reset(); observations=observe(); return TutorialFlow::Entry{};
+    }
+    if(state==79) {
+        if(!fossilFactory_) { return {}; }
+        auto game=fossilFactory_(stomped_ ? stomped_->randomState() : runtime_.randomState());
+        if(!game || !game->runtime().isTutorial() || game->runtime().field().config.mode!=FossilMode::Strategic ||
+            game->runtime().field().config.fossil!=1 || game->runtime().field().config.part!=1) {
+            throw std::runtime_error("Tutorial requires a real first-fragment Strategic Fossil backend");
+        }
+        auto gates=game->runtime().scriptGates();gates.inputBlocked580=1;gates.aimOnly128=1;gates.countdown336=0;
+        game->runtime().setGates(gates);game->runtime().editKroney().setDuration(100000.f);
+        fossil_=std::move(game);step_.reset();observations=observe();return TutorialFlow::Entry{};
+    }
+    if(state>=80) {
+        if(!fossil_) { return {}; }
+        auto gates=fossil_->runtime().scriptGates();gates.inputBlocked580=1;gates.aimOnly128=1;gates.countdown336=0;
+        fossil_->runtime().setGates(gates);step_=presentation(state);
+        if(state==98) {
+            step_->waitForGame=fossil_->museum()!=nullptr;
+            if(!step_->waitForGame) { step_->messageKey="AND_THATS_THE_FOSSIL_CHALLENGE"; }
+        }
+        observations=observe();return TutorialFlow::Entry{step_->waitForGame};
     }
     if (state >= 67) {
         if (!stomped_) { return {}; }
@@ -285,7 +347,7 @@ void TutorialSession::update()
 {
     if (paused() || unsupported_) { return; }
     // Root-widget order: game Update precedes Tutor Update.
-    if (stomped_) { stomped_->update(); } else { runtime_.update(); }
+    if (fossil_) { fossil_->update(); } else if (stomped_) { stomped_->update(); } else { runtime_.update(); }
     auto observations = observe();
     const auto action = flow_.update(observations,[this](int state, TutorialObservations& sample) { return enter(state,sample); });
     if (action.clearGrid) { runtime_.clearScriptedGrid(); }
@@ -293,7 +355,8 @@ void TutorialSession::update()
     if (action.game616Field28) { runtime_.editField().descent.setRate(*action.game616Field28); }
     if (action.kroneyDuration) { runtime_.editKroney().setDuration(*action.kroneyDuration); }
     if (action.clearGame336) {
-        if (stomped_) { stompedGates_.countdown336=0; stomped_->setTutorialGates(stompedGates_.inputBlocked580,stompedGates_.aimOnly128,0); }
+        if(fossil_) { auto gates=fossil_->runtime().scriptGates();gates.countdown336=0;fossil_->runtime().setGates(gates); }
+        else if (stomped_) { stompedGates_.countdown336=0; stomped_->setTutorialGates(stompedGates_.inputBlocked580,stompedGates_.aimOnly128,0); }
         else { auto gates = runtime_.scriptGates(); gates.countdown336=0; runtime_.setGates(gates); }
     }
     if (flow_.state() != flow_.enteredState()) { step_.reset(); }

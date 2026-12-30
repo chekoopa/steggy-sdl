@@ -17,6 +17,8 @@ class EggFeeder {
 public:
     using NextEgg = std::function<std::optional<QueuedEgg>()>;
     void reset(int centerX, std::optional<QueuedEgg> held);
+    // Native constructor leaves the feeder empty and selects on its first update.
+    void selectOnNextUpdate() { selectPending_ = true; blocked_ = false; }
     void shoot();
     void invalidateHeld() { invalid_ = true; blocked_ = false; }
     std::optional<CarriedEgg> update(int centerX, bool gameOver, const NextEgg& next, bool active = true);

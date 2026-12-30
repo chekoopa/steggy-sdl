@@ -1,0 +1,124 @@
+#pragma once
+#include "fossil_round.h"
+#include "fossil_motion.h"
+#include "fossil_egg_queue.h"
+#include "endless_shots.h"
+#include "egg_effects.h"
+#include "tank.h"
+#include "kroney.h"
+#include "timed_bonuses.h"
+#include <utility>
+
+// First Fossil fragment only. Museum presentation is owned by the host; an
+// exhausted first fragment never silently creates an unverified second part.
+class FossilRuntime {
+public:
+    enum class Phase { Playing, Crushing, GameOver };
+    FossilRuntime(const FossilRoundConfig&, const FossilFragmentMask&, std::uint32_t seed = 12345, bool tutorial = false);
+    FossilRuntime(const FossilRoundConfig&, const FossilFragmentMask&, EggRandom random, bool tutorial = false);
+    void update();
+    void aim(int localX, int y);
+    void aimScripted(int localX, int y);
+    EndlessShotRequest click();
+    void setPaused(bool value) { paused_ = value; }
+    bool paused() const { return paused_; }
+    bool isTutorial() const { return tutorial_; }
+    void setGates(EndlessShotGates value) { gates_ = value; }
+    EndlessShotGates gates() const;
+    const EndlessShotGates& scriptGates() const { return gates_; }
+    const FossilField& field() const { return field_; }
+    FossilField& editField() { return field_; }
+    const FossilMotion& motion() const { return motion_; }
+    FossilMotion& editMotion() { return motion_; }
+    bool ready() const { return ready_; }
+    void setScriptedReady(bool value) { ready_ = value; }
+    const EndlessShots& shots() const { return shots_; }
+    EndlessShots& shots() { return shots_; }
+    const Tank& tank() const { return tank_; }
+    const Kroney& kroney() const { return kroney_; }
+    Kroney& editKroney() { return kroney_; }
+    const Kroney::Events& kroneyEvents() const { return kroneyEvents_; }
+    const GridHatchMarks& hatchMarks() const { return hatchMarks_; }
+    const TimedBonuses& bonuses() const { return bonuses_; }
+    unsigned bonusMask() const { return bonusMask_; }
+    std::pair<int,int> bonusTarget() const;
+    const std::vector<BonusScoreAward>& pointAwards() const { return pointAwards_; }
+    const std::vector<EndlessImpact>& impacts() const { return impacts_; }
+    const std::vector<RemovedEgg>& crushedEggs() const { return crushed_; }
+    const std::vector<FallingEgg>& fallingEggs() const { return falling_; }
+    const EggDebris& debris() const { return debris_; }
+    const std::vector<EggShellFragment>& shells() const { return shells_; }
+    const std::vector<EggExplosion>& explosions() const { return explosions_; }
+    const std::vector<FallingDynamite>& fallingDynamites() const { return fallingDynamites_; }
+    std::optional<std::pair<int,int>> fragmentDrawAnchor() const;
+    bool fragmentCollected() const { return collected_; }
+    unsigned collectionAlpha() const { return collectionAlpha_; }
+    unsigned collectionTicks() const { return collectionTicks_; }
+    bool collectionBonusAwarded() const { return collectionBonusAwarded_; }
+    unsigned rawFossilPoints() const { return collectionBonusAwarded_?100u:0u; }
+    unsigned fragmentPulseAlpha() const { return pulseAlpha_; }
+    unsigned titleAlpha() const { return titleAlpha_; }
+    unsigned promptAlpha() const { return promptAlpha_; } // Native game+612.
+    bool museumRequested() const { return museumRequested_; }
+    bool takeMuseumRequest();
+    void setMuseumActive(bool value) { museumActive_ = value; }
+    bool museumActive() const { return museumActive_; }
+    std::uint64_t ticks() const { return ticks_; }
+    std::uint64_t gameTime() const { return gameTime_; }
+    int cachedBottom() const { return cachedBottom_; }
+    unsigned dangerTicks() const { return dangerTicks_; }
+    bool flash() const { return flash_; }
+    int aimAngle() const { return angle_; }
+    Phase phase() const { return phase_; }
+    bool lost() const { return phase_ != Phase::Playing; }
+    unsigned gameOverAlpha() const { return gameOverAlpha_; }
+    int recoilY() const { return recoilY_; }
+    int takeDrawRecoil();
+    std::pair<int,int> takeDrawOffset(); // 0x408BF0 Draw-only MT/recoil clock.
+    unsigned pendingBonus() const { return queue_.pendingBonus(); }
+    std::uint64_t babiesHatched() const { return babiesHatched_; }
+    std::uint64_t rewardsIssued() const { return rewardsIssued_; }
+    EggRandom randomState() const { return random_; }
+    std::pair<unsigned,std::uint32_t> randomPreview() const;
+    void clearScriptedGrid();
+    void placeScriptedEgg(EggCellPosition, unsigned type, unsigned bonus = 0);
+    void setScriptedHatch(EggCellPosition, int remaining);
+private:
+    std::optional<QueuedEgg> nextCharge();
+    void sampleGrid();
+    void updateEffects();
+    void updateCollection();
+    void collectedFragment();
+    void destroyEgg(const RemovedEgg&, bool destroyed);
+    void removeDynamite(EggCellPosition, bool destroyed);
+    void resolveImpact(const EndlessImpact&);
+    EggRandom random_;
+    FossilField field_;
+    FossilMotion motion_;
+    FossilEggQueue queue_;
+    EndlessShots shots_{250};
+    Tank tank_;
+    Kroney kroney_;
+    Kroney::Events kroneyEvents_;
+    GridHatchMarks hatchMarks_;
+    TimedBonuses bonuses_;
+    EndlessShotGates gates_;
+    Phase phase_ = Phase::Playing;
+    bool paused_ = false, tutorial_ = false, ready_ = false, collected_ = false;
+    bool museumRequested_ = false, museumRequestPending_ = false, museumActive_ = false;
+    bool collectionBonusAwarded_ = false;
+    std::uint64_t ticks_ = 0, gameTime_ = 0, nextSceneOrder_ = 0, babiesHatched_ = 0, rewardsIssued_ = 0;
+    int cachedBottom_ = 0, angle_ = 0, recoilY_ = 0;
+    unsigned bonusMask_ = 0, dangerTicks_ = 0, flashTicks_ = 0, gameOverAlpha_ = 0;
+    bool flash_ = false;
+    unsigned collectionAlpha_ = 0, collectionTicks_ = 0, pulseAlpha_ = 128, titleAlpha_ = 0, promptAlpha_ = 0;
+    int pulseStep_ = 2, titleDelay_ = 500;
+    std::vector<BonusScoreAward> pointAwards_;
+    std::vector<EndlessImpact> impacts_;
+    std::vector<RemovedEgg> crushed_;
+    std::vector<FallingEgg> falling_;
+    EggDebris debris_;
+    std::vector<EggShellFragment> shells_;
+    std::vector<EggExplosion> explosions_;
+    std::vector<FallingDynamite> fallingDynamites_;
+};

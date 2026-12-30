@@ -1,0 +1,43 @@
+#pragma once
+#include "ui_bridge.h"
+#include <array>
+#include <memory>
+
+// App fossil images are one-based; index0 is unused. Masks use the original
+// cumulative channel flags (1 red, 2 green, 4 blue), not a fragment counter.
+struct FossilMuseumCollection {
+    int firstFossil = 1, currentFossil = 1, currentPart = 1;
+    std::array<unsigned,16> collectedMasks{};
+    int page = 0; // Native game+788 / Museum+12: horizontal pixel offset.
+};
+
+// Museum 0x42CAE0 / 0x42E300 / 0x42E460. The owner holds the actual object
+// while open and handles its close request after dispatching the event batch.
+// It does not initialize or advance the next Fossil round.
+class FossilMuseum {
+public:
+    FossilMuseum(SDL_Renderer* renderer, Uint32 windowId, const ImageLoader& resources, FossilMuseumCollection collection);
+    ~FossilMuseum();
+    FossilMuseum(const FossilMuseum&) = delete;
+    FossilMuseum& operator=(const FossilMuseum&) = delete;
+    bool handleEvent(const SDL_Event& event, bool focused);
+    void update(bool freeze336 = false);
+    void draw();
+    bool takeCloseRequest();
+    int page() const;
+    void setPage(int value); // 0x42C050: clamp negative offsets to zero.
+    void revealCollectedFragment(); // Automatic collection entry 0x42D000.
+    bool revealing() const;
+    int entranceY() const;
+    int revealAlpha() const;
+    int outlineAlpha() const;
+    int revealWait() const;
+    std::uint64_t ticks() const;
+    bool capturing() const;
+    SDL_Rect closeBounds() const;
+    SDL_Rect leftBounds() const;
+    SDL_Rect rightBounds() const;
+private:
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
+};

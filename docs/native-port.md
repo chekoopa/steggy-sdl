@@ -1955,3 +1955,16 @@ EndlessRuntime объединяет существующие модели с и�
 Новые библиотеки fossil_round/fossil_fragment/fossil_motion/fossil_egg_queue/fossil_field_view и пять тестовых программ собираются на Windows x64. Все51 CTest прошли; отдельно прошли fragment-тест с оригинальными изображениями и field-view pixel/clip/RNG-проверка для обоих первых полей. Повторные реальные SDL-маршруты базовых уроков/Endless доStomped67 и раздела67…78/границы79 тоже прошли. Ключевые BMP fossil-foundation-check просмотрены. Полная начальная RNG-последовательность407AC0/всех актёров по-прежнему не заявляется.
 
 IDA MCP снова вернул Transport closed; новые выводы основаны на обычном objdump и сохранённых материалах. Оригинальный EXE не запускался. Полные адреса, текущая граница API, порядок стадий и следующие работы — [fossil.md](fossil.md); свидетельства и хэши — build/native-fossil/foundation-evidence.json.
+
+
+## Fossil Runtime, Museum и Tutorial79…98
+
+Собран отдельный FossilRuntime для первого Strategic/Panic фрагмента с общими выстрелами/персонажами/эффектами, native очередью/движением, потерей и сбором50 после ухода падающего объекта за650. Fallen40A410 доводит alpha/hold до запроса Museum, raw bonus100 сохраняется отдельно от ещё не подключённого счёта оболочки. Сбор не подменён отрывом. Init оставляет feeder пустым, второй заряд выбирается на первом Update через родной selectPending.
+
+FossilSession владеет реальным FossilMuseum42CAE0. Галерея всех15 исходных окаменелостей, ручное открытие40AD90, automatic42D000, прокрутка/въезд/проявление42E460, текст и SDL-виджеты перенесены отдельно. Порядок обновления сохраняет остановку поля при Museum и возобновление в тот же тик после ручного закрытия. Маски не записываются раньше next-round Init40AED0. Automatic-close явно останавливается перед неподдержанным part2; специальный финальный Rex не реализован.
+
+CommonFieldView выделен из прежнего EndlessView; оба игровых класса передают нейтральное представление общей сцены. FossilView добавляет фрагмент с исходным контуром436260, fallen-подписи, Museum-кнопку и особенности наложения/GameOver. TutorialSession принимает третью фабрику и проходит79…98 с настоящим Museum;93 ждёт открытия,98 выбирает текст/ожидание по указателю на входе. Прямой SDL-link1002 доступен, следующая граница99 — Time Trial. Полный Tutorial из меню и кампания Fossil ещё не подключены.
+
+Оригинальный EXE не запускался. IDA static-экспорты и objdump сохранены в build/native-fossil, renderer — build/native-tutorial/fossil-draw-static.txt. Команды запуска и ограничения — [fossil.md](fossil.md) и [tutorial.md](tutorial.md).
+
+Проверки текущего этапа: Windows x64 Debug, все53 CTest, три реальных SDL-маршрута Tutorial-Fossil, Museum/Session/View и четыре smoke прошли. Все14 кадров Endless до/после выделения общего renderer совпали побитово. Свидетельства: build/native-fossil/runtime-evidence.json. Оригинал не запускался.
