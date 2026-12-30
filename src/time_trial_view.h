@@ -12,7 +12,9 @@ public:
     TimeTrialView(SDL_Renderer*,const ImageLoader&);
     void update(bool lightbulb) { common_.update(lightbulb); }
     void reset() { common_.reset(); }
-    void draw(TimeTrialRuntime&,int pointerX,int pointerY);
+    // Common Draw paints the results before the persistent Inchy controller;
+    // Time Trial's outer Cleared overlay is disabled once results exist.
+    void draw(TimeTrialRuntime&,int pointerX,int pointerY,const std::function<void()>& drawResults={});
     std::optional<EggCellPosition> aimHint(const TimeTrialRuntime&,int pointerY) const;
 private:
     void timer(SdlUiGraphics&,std::int64_t);

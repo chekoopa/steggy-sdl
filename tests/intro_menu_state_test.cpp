@@ -184,9 +184,28 @@ void testTutorialRequest()
         "A hidden Tutorial control requested a launch from another page");
 }
 
+void testTimeTrialRequest()
+{
+    IntroMenuState state;
+    state.release(7); commit(state,IntroPage::Modes);
+    state.press(6); state.release(7); commit(state,IntroPage::Difficulty);
+    state.press(1);
+    expect(state.difficulty()==2 && !state.transitionPending(),"Changing Time Trial skill launched a game");
+    state.press(1); state.release(1); state.press(2); state.release(9);
+    expect(state.transitionPending() && state.difficulty()==2 && state.page()==IntroPage::Difficulty &&
+        !state.commitTransition(),"Time Trial did not defer launch or accepted stale input");
+    expect(state.takeTimeTrialStart() && !state.takeTimeTrialStart() && !state.transitionPending() &&
+        !state.takeStompedStart() && !state.takeTutorialRequest(),"Time Trial launch was not isolated and one-shot");
+    state.release(7);
+    expect(state.takeTimeTrialStart(),"Let's Play did not launch Time Trial");
+    state.press(1); state.newGame(); commit(state,IntroPage::Main);
+    expect(!state.takeTimeTrialStart() && state.mode()==GameMode::TimeTrial && state.difficulty()==2,
+        "Returning to Main retained the pending launch or lost Time Trial settings");
+}
+
 int main()
 {
-    try { testNavigation(); testStomped(); testContinueRequest(); testTutorialRequest();
-        std::cout << "IntroScreen navigation and deferred Tutorial request checks passed\n"; return 0; }
+    try { testNavigation(); testStomped(); testContinueRequest(); testTutorialRequest(); testTimeTrialRequest();
+        std::cout << "IntroScreen navigation and deferred gameplay request checks passed\n"; return 0; }
     catch (const std::exception& error) { std::cerr << error.what() << '\n'; return 1; }
 }

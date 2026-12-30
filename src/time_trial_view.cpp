@@ -66,18 +66,19 @@ void TimeTrialView::rowCounter(SdlUiGraphics& field,const TimeTrialRuntime& r)
     field.SetFont(&font_); field.SetColor({255,255,255,255});
     field.DrawString(text,461-font_.StringWidth(text),332);
 }
-void TimeTrialView::draw(TimeTrialRuntime& r,int x,int y)
+void TimeTrialView::draw(TimeTrialRuntime& r,int x,int y,const std::function<void()>& drawResults)
 {
     auto f=frame(r);
     f.sidebarScore=[&](SdlUiGraphics& g) { timer(g,r.elapsedTicks()); };
     f.afterClock=[&](SdlUiGraphics& g) { rowCounter(g,r); r.recordRowsDraw(); };
     f.afterCommon=[&](SdlUiGraphics& g) {
         prompt(g,r);
+        if(drawResults) { drawResults(); }
         if(!r.won()) { return; }
         // 0x404628 draws game+324 last in the common scene; Time Trial then
         // paints Cleared over it. Native mode2 shares the existing end animation.
         inchy_.draw(g,40,60,InchyIntroKind::GameOver,r.winTicks());
-        if(!r.winAlpha()) { return; }
+        if(drawResults || !r.winAlpha()) { return; }
         const auto bounds=cleared_.bounds(); const int cx=250-bounds.w/2,cy=220-bounds.h/2;
         const auto alpha=Uint8(r.winAlpha());
         cleared_.drawRegion(g,bounds,cx+3,cy+3,{0,0,0,alpha});

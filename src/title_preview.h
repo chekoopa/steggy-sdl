@@ -14,8 +14,11 @@
 
 class TutorialHost;
 class TutorialSession;
+class TimeTrialHost;
+class TimeTrialRuntime;
+class TimeTrialEndScreen;
 
-// Title -> IntroScreen -> Stomped or Tutorial, using the original resources.
+// Title -> IntroScreen -> native gameplay hosts, using the original resources.
 class TitlePreview : private Sexy::ButtonListener {
 public:
     using ApplySettings = std::function<bool(const GameSettings&)>;
@@ -50,6 +53,9 @@ public:
     bool showingBoard() const { return bool(board_); }
     bool showingTutorial() const { return bool(tutorial_); }
     const TutorialSession* tutorial() const;
+    bool showingTimeTrial() const { return bool(timeTrial_); }
+    const TimeTrialRuntime* timeTrial() const;
+    const TimeTrialEndScreen* timeTrialEndScreen() const;
     bool paused() const;
     const SaveGameDialog* saveDialog() const { return saveDialog_.get(); }
     const ScoreNameDialog* saveDescription() const { return saveDescription_.get(); }
@@ -85,6 +91,7 @@ private:
     void returnToMenu();
     void startBoard(bool replay = false);
     void startTutorial();
+    void startTimeTrial(bool replay = false);
     void adoptSidebar();
     void drawCursor();
     void requestSaveDialog();
@@ -126,6 +133,8 @@ private:
     std::unique_ptr<MenuPreview> menu_;
     std::unique_ptr<StompedBoardPreview> board_;
     std::unique_ptr<TutorialHost> tutorial_;
+    std::unique_ptr<TimeTrialHost> timeTrial_;
+    std::int32_t timeTrialScoreTag_ = 0;
     std::unique_ptr<OptionsDialog> options_;
     std::unique_ptr<ConfirmationDialog> exit_, newGame_;
     bool newGamePending_ = false;

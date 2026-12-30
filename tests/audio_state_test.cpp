@@ -27,7 +27,7 @@ void testFades() {
     for (unsigned i = 0; i < 250; ++i) { fades.update(); }
     expect(!fades.track(2).active && near(fades.track(0).gain,.5),"Return-to-menu crossfade differs");
     fades.transition(MusicCue::Silent);
-    for (unsigned i = 0; i < 3; ++i) { expect(!fades.track(i).active,"Silent retained a music stream"); }
+    for (unsigned i = 0; i < 4; ++i) { expect(!fades.track(i).active,"Silent retained a music stream"); }
     fades.transition(MusicCue::Stomped);
     for (unsigned i = 0; i < 100; ++i) { fades.update(); }
     fades.transition(MusicCue::StompedReady);
@@ -48,6 +48,20 @@ void testFades() {
     expect(!fades.track(0).active,"Game Over retained the new-game jingle");
     fades.transition(MusicCue::StompedReady);
     expect(!fades.track(0).active,"Replay restarted the new-game jingle");
+    fades.transition(MusicCue::GameStart);
+    fades.transition(MusicCue::TimeTrial);
+    fades.update();
+    expect(fades.track(0).gain==1 && near(fades.track(3).gain,.002),
+        "Time Trial first shot faded the separate jingle or skipped its own fade-in");
+    const auto outgoing=fades.track(0);
+    fades.transition(MusicCue::TimeTrialWin);
+    expect(MusicFades::index(MusicCue::TimeTrialWin) == MusicFades::index(MusicCue::TimeTrial) &&
+        fades.track(3).gain == 1 && fades.track(3).step == 0 &&
+        fades.track(0).gain==outgoing.gain && fades.track(0).step==outgoing.step,
+        "Time Trial win did not restart its own song while preserving other song IDs");
+    fades.transition(MusicCue::StompedReady);
+    for (unsigned i = 0; i < 250; ++i) { fades.update(); }
+    expect(!fades.track(3).active,"Time Trial replay retained the finished song");
 }
 void testCombos() {
     ComboAnnouncements queue; std::vector<unsigned> played;

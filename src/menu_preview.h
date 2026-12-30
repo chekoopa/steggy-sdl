@@ -39,6 +39,7 @@ public:
     std::size_t stompedSet() const { return state_.stompedSet(); }
     std::string stompedResource() const;
     bool takeStompedStart() { return state_.takeStompedStart(); }
+    bool takeTimeTrialStart() { return state_.takeTimeTrialStart(); }
     bool takeContinueRequest() { return state_.takeContinueRequest(); }
     bool takeTutorialRequest() { return state_.takeTutorialRequest(); }
     const SaveGameCatalog& saves() const { return saves_; }

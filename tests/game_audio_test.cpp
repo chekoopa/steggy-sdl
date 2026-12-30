@@ -131,6 +131,24 @@ int main(int argc, char** argv)
             for (unsigned tick = 0; tick < 25; ++tick) { audio.update(); }
             expect(audio.musicGain(MusicCue::GameStart) == 1 && std::abs(audio.musicGain(MusicCue::Stomped)-.05) < 1e-10,
                 "First-shot fade changed the jingle's relative volume");
+            audio.music(MusicCue::TimeTrial);
+            output.nonzero=false;SDL_Delay(100);
+            expect(audio.musicOrder()==43 && audio.musicGain(MusicCue::TimeTrial)==0 &&
+                std::abs(audio.musicGain(MusicCue::Stomped)-.05)<1e-10,
+                "Time Trial did not use Amazonas order 43 as a separate song ID");
+            for(unsigned tick=0;tick<25;++tick) { audio.update(); }
+            expect(std::abs(audio.musicGain(MusicCue::TimeTrial)-.05)<1e-10,
+                "Time Trial gameplay lost the native fade-in rate");
+            audio.loop(SoundLoop::Grind,true);
+            audio.sound("xgameover");
+            audio.music(MusicCue::TimeTrialWin);
+            expect(audio.musicGain(MusicCue::TimeTrialWin)==1 && Mix_Playing(0) && Mix_Playing(-1)>=2,
+                "Time Trial win faded its own song or interrupted active effects");
+            output.nonzero=false;SDL_Delay(100);
+            expect(audio.musicOrder()==39 && output.nonzero,"Time Trial win did not decode Amazonas order 39");
+            audio.music(MusicCue::StompedReady);
+            for(unsigned tick=0;tick<250;++tick) { audio.update(); }
+            expect(!audio.musicPlaying(),"Time Trial replay did not fade out the win song");
         }
         SDL_Quit(); std::cout << "Audio device, WAV/cache decode, loops, independent volume and pause passed\n";
         return 0;

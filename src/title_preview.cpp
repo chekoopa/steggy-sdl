@@ -3,6 +3,8 @@
 #include "tutorial_host.h"
 #include "fossil_session.h"
 #include "time_trial_runtime.h"
+#include "time_trial_host.h"
+#include "time_trial_end_screen.h"
 
 #include <stdexcept>
 #include <iostream>
@@ -59,8 +61,11 @@ TitlePreview::TitlePreview(SDL_Renderer* renderer, Uint32 windowId, const ImageL
 TitlePreview::~TitlePreview() = default;
 
 const TutorialSession* TitlePreview::tutorial() const { return tutorial_ ? &tutorial_->session() : nullptr; }
+const TimeTrialRuntime* TitlePreview::timeTrial() const { return timeTrial_ ? &timeTrial_->game() : nullptr; }
+const TimeTrialEndScreen* TitlePreview::timeTrialEndScreen() const { return timeTrial_ ? timeTrial_->results() : nullptr; }
 GameMode TitlePreview::gameMode() const
 {
+    if(timeTrial_) { return GameMode::TimeTrial; }
     if(tutorial_) {
         const auto& session=tutorial_->session();
         if(session.timeTrial()) { return GameMode::TimeTrial; }
@@ -72,6 +77,7 @@ GameMode TitlePreview::gameMode() const
 }
 int TitlePreview::difficulty() const
 {
+    if(timeTrial_) { return timeTrial_->difficulty(); }
     if(tutorial_) { return gameMode()==GameMode::Endless ? 1 : 2; }
     return board_ ? activeDifficulty_ : menu_->difficulty();
 }
@@ -79,15 +85,19 @@ bool TitlePreview::paused() const
 {
     return saveNotice_ || saveDialogPending_ || saveDialog_ || savePending_ || replayPending_ || scoreName_ || newGamePending_ || newGame_ ||
         optionsPending_ || options_ || exitPending_ || exit_ || (board_ && board_->paused()) ||
-        (tutorial_ && (tutorial_->modalPaused() || tutorial_->session().paused()));
+        (tutorial_ && (tutorial_->modalPaused() || tutorial_->session().paused())) || (timeTrial_ && timeTrial_->paused());
 }
 
 void TitlePreview::setAudio(AudioSink* audio)
 {
     audio_ = audio; host_.setAudio(audio); menu_->setAudio(audio);
-    if (audio_) { audio_->music(board_ ? (board_->pressure().phase() == StompedPressure::Phase::GameOver ? MusicCue::GameOver : MusicCue::Stomped) : MusicCue::Intro); }
+    if (audio_) {
+        audio_->music(timeTrial_ ? (timeTrial_->game().won() ? MusicCue::TimeTrialWin : timeTrial_->game().started() ? MusicCue::TimeTrial : MusicCue::StompedReady) :
+            board_ ? (board_->pressure().phase() == StompedPressure::Phase::GameOver ? MusicCue::GameOver : MusicCue::Stomped) : MusicCue::Intro);
+    }
     if (board_) { board_->setAudio(audio); }
     if(tutorial_) { tutorial_->setAudio(audio); }
+    if(timeTrial_) { timeTrial_->setAudio(audio); }
 }
 
 void TitlePreview::handleEvent(const SDL_Event& event, bool focused)
@@ -123,6 +133,14 @@ void TitlePreview::handleEvent(const SDL_Event& event, bool focused)
         if (!endScreen_ && !board_->pressure().lost()) {
             savePending_ = true; board_->setModalPaused(true); menu_->suspendInput();
         } else { status_ = "Cannot save a finished game."; statusTicks_ = 200; }
+        return;
+    }
+    if(timeTrial_) {
+        timeTrial_->handleEvent(event,focused);
+        if(timeTrial_->takeReplayRequest()) { replayPending_=true;timeTrial_->setModalPaused(true);return; }
+        if(timeTrial_->takeNewGameRequest()) { newGamePending_=true;timeTrial_->setModalPaused(true);return; }
+        if(timeTrial_->takeExitRequest()) { exitPending_=true;timeTrial_->setModalPaused(true);return; }
+        if(timeTrial_->takeOptionsRequest()) { optionsPending_=true;timeTrial_->setModalPaused(true);return; }
         return;
     }
     if(tutorial_) {
@@ -180,12 +198,13 @@ void TitlePreview::ButtonDepress(int id)
 void TitlePreview::returnToMenu()
 {
     const bool wasTutorial=bool(tutorial_);
-    if(tutorial_) { applicationRandom_=tutorial_->randomState();sidebarRandom_=applicationRandom_.visualRandom();tutorial_->suspendInput(); }
+    if(timeTrial_) { applicationRandom_=timeTrial_->randomState();sidebarRandom_=applicationRandom_.visualRandom();timeTrial_->suspendInput(); }
+    else if(tutorial_) { applicationRandom_=tutorial_->randomState();sidebarRandom_=applicationRandom_.visualRandom();tutorial_->suspendInput(); }
     else if(board_) { applicationRandom_=board_->randomState();sidebarRandom_=applicationRandom_.visualRandom(); }
     sidebarActor_->hide();
     introTicks_ = 0; introGreeting_ = false;
     if (audio_ && !wasTutorial) { audio_->music(MusicCue::Intro); }
-    endScreen_.reset(); board_.reset(); tutorial_.reset(); menu_->suspendInput(); menu_->returnToMain(); menu_->update();
+    endScreen_.reset(); board_.reset(); tutorial_.reset(); timeTrial_.reset(); menu_->suspendInput(); menu_->returnToMain(); menu_->update();
     newGamePending_=false;status_.clear();statusTicks_=0;
 }
 
@@ -195,9 +214,26 @@ void TitlePreview::startTutorial()
     auto tutorial=std::make_unique<TutorialHost>(renderer_,windowId_,resources_,applicationRandom_,sidebarActor_);
     tutorial->setAudio(audio_);
     tutorial->handleEvent(SDL_Event{},focused_);
-    menu_->suspendInput();endScreen_.reset();board_.reset();tutorial_=std::move(tutorial);
+    menu_->suspendInput();endScreen_.reset();board_.reset();timeTrial_.reset();tutorial_=std::move(tutorial);
     introTicks_=0;introGreeting_=false;gameOverTicks_=0;scoreChecked_=false;
     status_.clear();statusTicks_=0;
+}
+
+void TitlePreview::startTimeTrial(bool replay)
+{
+    const int difficulty=replay ? timeTrial_->difficulty() : menu_->difficulty();
+    auto random=replay ? timeTrial_->randomState() : applicationRandom_;
+    random.bindVisualRandom(sidebarRandom_);
+    auto game=std::make_unique<TimeTrialHost>(renderer_,windowId_,resources_,random,difficulty,sidebarActor_,scores_.tables[3]);
+    game->setAudio(audio_);
+    game->handleEvent(SDL_Event{},focused_);
+    const auto tag=SDL_GetTicks();
+    timeTrialScoreTag_=std::int32_t(tag<=0x7fffffffu ? std::int64_t(tag) : std::int64_t(tag)-0x100000000ll);
+    menu_->suspendInput();endScreen_.reset();board_.reset();tutorial_.reset();timeTrial_=std::move(game);
+    activeDifficulty_=difficulty;sidebarRandom_=timeTrial_->game().visualRandom();
+    introTicks_=0;introGreeting_=false;gameOverTicks_=0;scoreChecked_=false;
+    status_.clear();statusTicks_=0;
+    if(audio_) { audio_->music(replay ? MusicCue::StompedReady : MusicCue::GameStart); }
 }
 
 void TitlePreview::startBoard(bool replay)
@@ -250,11 +286,11 @@ void TitlePreview::loadNativeSave(const std::string& resource)
 void TitlePreview::update()
 {
     if (quitRequested_) { return; }
-    if (ready() && showingMenu_ && !tutorial_ && focused_ && !paused()) {
+    if (ready() && showingMenu_ && !tutorial_ && !timeTrial_ && focused_ && !paused()) {
         sidebarActor_->update([&](unsigned rank) { if (audio_) { audio_->sound(ComboAnnouncements::sound(rank)); } },
             [&] { return sidebarRandom_->Next(); });
     }
-    if (showingMenu_ && !board_ && !tutorial_ && !paused() && focused_ && introTicks_ < 350) {
+    if (showingMenu_ && !board_ && !tutorial_ && !timeTrial_ && !paused() && focused_ && introTicks_ < 350) {
         ++introTicks_;
         if (audio_ && introTicks_ == 125) { audio_->sound("inchypop"); }
         if (audio_ && introTicks_ == 175 && introGreeting_) { audio_->sound("xwelcometodynomite"); }
@@ -327,8 +363,12 @@ void TitlePreview::update()
         savePending_ = false; return;
     }
     if (replayPending_) {
-        try { startBoard(true); }
-        catch (const std::exception& e) { std::cerr << "Could not replay Stomped: " << e.what() << '\n'; board_->setModalPaused(false); }
+        try { if(timeTrial_) { startTimeTrial(true); } else { startBoard(true); } }
+        catch (const std::exception& e) {
+            std::cerr << "Could not replay game: " << e.what() << '\n';
+            if(board_) { board_->setModalPaused(false); }
+            if(timeTrial_) { timeTrial_->setModalPaused(false); }
+        }
         replayPending_ = false; return;
     }
     if (scoreName_) {
@@ -336,30 +376,44 @@ void TitlePreview::update()
         if (scoreName_->result() == ScoreNameDialog::Result::Okay) {
             try {
                 auto name = scoreName_->name().substr(0,15);
-                auto table = scores_.tables[0];
-                const auto raw = std::uint32_t(board_->score());
-                const auto value = std::int32_t(raw <= 0x7fffffffu ? std::int64_t(raw) : std::int64_t(raw)-0x100000000ll);
-                if (!table.insert({board_->scoreTag(),scoreName_->name(),value})) { throw std::runtime_error("Result no longer qualifies"); }
+                const unsigned mode=timeTrial_ ? 3 : 0;
+                auto table = scores_.tables[mode];
+                const auto raw = board_ ? std::uint32_t(board_->score()) : 0u;
+                const auto value = timeTrial_ ? timeTrial_->results()->stats().score() :
+                    std::int32_t(raw <= 0x7fffffffu ? std::int64_t(raw) : std::int64_t(raw)-0x100000000ll);
+                const auto tag=timeTrial_ ? timeTrialScoreTag_ : board_->scoreTag();
+                if (!table.insert({tag,scoreName_->name(),value})) { throw std::runtime_error("Result no longer qualifies"); }
                 auto displayTable = table;
                 saveHighScoreTable(scoresDirectory_,table);
-                scores_.tables[0] = std::move(table); if (endScreen_) { endScreen_->setScores(std::move(displayTable)); } lastScoreName_ = std::move(name);
+                scores_.tables[mode] = std::move(table);
+                if (endScreen_) { endScreen_->setScores(displayTable); }
+                if (timeTrial_) { timeTrial_->setScores(std::move(displayTable)); }
+                lastScoreName_ = std::move(name);
                 try { saveLastScoreName(scoresDirectory_,lastScoreName_); }
                 catch (const std::exception& e) { std::cerr << "Could not save last score name: " << e.what() << '\n'; }
-                scoreName_.reset(); board_->setModalPaused(false);
+                scoreName_.reset();
+                if(board_) { board_->setModalPaused(false); }
+                if(timeTrial_) { timeTrial_->setModalPaused(false); }
             } catch (const std::exception& e) { std::cerr << "Could not save high score: " << e.what() << '\n'; scoreName_->saveFailed(); }
-        } else if (scoreName_->result() == ScoreNameDialog::Result::Cancel) { scoreName_.reset(); board_->setModalPaused(false); }
+        } else if (scoreName_->result() == ScoreNameDialog::Result::Cancel) {
+            scoreName_.reset();
+            if(board_) { board_->setModalPaused(false); }
+            if(timeTrial_) { timeTrial_->setModalPaused(false); }
+        }
         return;
     }
     if (newGamePending_) {
         if(tutorial_) { returnToMenu();return; } // Native app+4244 bypasses confirmation.
         // 0x41E770 bypasses confirmation only once game+305 is set.
-        if (board_->pressure().phase() == StompedPressure::Phase::GameOver) { returnToMenu(); }
+        if ((timeTrial_ && timeTrial_->game().won()) || (board_ && board_->pressure().phase() == StompedPressure::Phase::GameOver)) { returnToMenu(); }
         else {
             try {
                 newGame_ = std::make_unique<ConfirmationDialog>(renderer_,windowId_,resources_,properties_,
                     properties_.string("FOSSAPP_NEW_GAME"),properties_.string("ARE_YOU_SURE_YOU_WANT_TO_QUIT_THE_CURRENT_GAME"));
             } catch (const std::exception& e) {
-                std::cerr << "Could not open New Game: " << e.what() << '\n'; board_->setModalPaused(false);
+                std::cerr << "Could not open New Game: " << e.what() << '\n';
+                if(board_) { board_->setModalPaused(false); }
+                if(timeTrial_) { timeTrial_->setModalPaused(false); }
             }
         }
         newGamePending_ = false; return;
@@ -370,7 +424,10 @@ void TitlePreview::update()
         if (result != ConfirmationDialog::Result::Pending) {
             newGame_.reset();
             if (result == ConfirmationDialog::Result::Yes) { returnToMenu(); }
-            else { board_->setModalPaused(false); }
+            else {
+                if(board_) { board_->setModalPaused(false); }
+                if(timeTrial_) { timeTrial_->setModalPaused(false); }
+            }
         }
         return;
     }
@@ -408,6 +465,7 @@ void TitlePreview::update()
             std::cerr << "Could not open Exit Game: " << e.what() << '\n';
             if (board_) { board_->setModalPaused(false); }
             if(tutorial_) { tutorial_->setModalPaused(false); }
+            if(timeTrial_) { timeTrial_->setModalPaused(false); }
         }
         exitPending_ = false;
         return;
@@ -419,6 +477,7 @@ void TitlePreview::update()
             exit_.reset(); menu_->suspendInput();
             if (board_) { board_->setModalPaused(false); }
             if(tutorial_) { tutorial_->setModalPaused(false); }
+            if(timeTrial_) { timeTrial_->setModalPaused(false); }
         }
         return;
     }
@@ -428,6 +487,7 @@ void TitlePreview::update()
             std::cerr << "Could not open Options: " << e.what() << '\n';
             if (board_) { board_->setModalPaused(false); }
             if(tutorial_) { tutorial_->setModalPaused(false); }
+            if(timeTrial_) { timeTrial_->setModalPaused(false); }
         }
         optionsPending_ = false;
         return;
@@ -439,6 +499,7 @@ void TitlePreview::update()
                 options_.reset(); menu_->suspendInput();
                 if (board_) { board_->setModalPaused(false); }
                 if(tutorial_) { tutorial_->setModalPaused(false); }
+                if(timeTrial_) { timeTrial_->setModalPaused(false); }
                 return;
             }
             try {
@@ -447,6 +508,7 @@ void TitlePreview::update()
                 settings_ = options_->settings(); options_.reset(); menu_->suspendInput();
                 if (board_) { board_->setDangerLineShake(settings_.dangerLineShake); board_->setModalPaused(false); }
                 if(tutorial_) { tutorial_->setModalPaused(false); }
+                if(timeTrial_) { timeTrial_->setModalPaused(false); }
             } catch (const std::exception& e) { std::cerr << "Could not apply Options: " << e.what() << '\n'; options_->applyFailed(); }
         }
         return;
@@ -455,6 +517,20 @@ void TitlePreview::update()
         if(focused_) {
             tutorial_->update();
             if(tutorial_->completed()) { returnToMenu(); }
+        }
+        return;
+    }
+    if(timeTrial_) {
+        if(!focused_) { return; }
+        timeTrial_->update();
+        if(timeTrial_->takeResultsRequest()) {
+            const auto value=timeTrial_->results()->stats().score();
+            if(scores_.tables[3].qualifies(value,timeTrialScoreTag_)) {
+                try {
+                    scoreName_=std::make_unique<ScoreNameDialog>(renderer_,windowId_,resources_,properties_,lastScoreName_);
+                    timeTrial_->setModalPaused(true);menu_->suspendInput();
+                } catch(const std::exception& e) { std::cerr<<"Could not open score name dialog: "<<e.what()<<'\n'; }
+            }
         }
         return;
     }
@@ -499,6 +575,14 @@ void TitlePreview::update()
             catch(const std::exception& error) { menu_->suspendInput();std::cerr<<"Could not start Tutorial: "<<error.what()<<'\n';status_="Could not start Tutorial.";statusTicks_=200; }
             return;
         }
+        if(menu_->takeTimeTrialStart()) {
+            try { startTimeTrial(); }
+            catch(const std::exception& error) {
+                menu_->suspendInput();std::cerr<<"Could not start Time Trial: "<<error.what()<<'\n';
+                status_="Could not start Time Trial.";statusTicks_=200;
+            }
+            return;
+        }
         if (menu_->takeContinueRequest()) {
             try {
                 const int index = menu_->saveGame();
@@ -540,7 +624,8 @@ void TitlePreview::update()
 
 void TitlePreview::draw()
 {
-    if(tutorial_) { tutorial_->draw([&](SdlUiGraphics& screen) { menu_->drawSidebar(screen,*sidebarActor_); }); }
+    if(timeTrial_) { timeTrial_->draw([&](SdlUiGraphics& screen) { menu_->drawSidebar(screen,*sidebarActor_); }); }
+    else if(tutorial_) { tutorial_->draw([&](SdlUiGraphics& screen) { menu_->drawSidebar(screen,*sidebarActor_); }); }
     else if (board_) { board_->draw(); }
     else if (showingMenu_) { menu_->draw(introTicks_,introGreeting_); }
     else {
@@ -556,7 +641,7 @@ void TitlePreview::draw()
         host_.draw(renderer_);
     }
     if (endScreen_) { endScreen_->drawPanel(board_->fieldDrawOffset()); }
-    if (showingMenu_ && !tutorial_) {
+    if (showingMenu_ && !tutorial_ && !timeTrial_) {
         if (board_) { board_->drawSidebar(); }
         else { SdlUiGraphics screen(renderer_); menu_->drawSidebar(screen,*sidebarActor_); }
     }
@@ -593,7 +678,7 @@ void TitlePreview::ensureCursors()
 void TitlePreview::drawCursor()
 {
     if (!settings_.customCursors || !focused_ || !pointerInside_) { return; }
-    const int kind = saveNotice_ ? saveNotice_->cursorKind() : saveOverwrite_ ? saveOverwrite_->cursorKind() : saveDescription_ ? saveDescription_->cursorKind() : saveDialog_ ? saveDialog_->cursorKind() : scoreName_ ? scoreName_->cursorKind() : highScores_ ? highScores_->cursorKind() : newGame_ ? newGame_->cursorKind() : credits_ ? credits_->cursorKind() : exit_ ? exit_->cursorKind() : options_ ? options_->cursorKind() : endScreen_ && endScreen_->cursorKind() ? endScreen_->cursorKind() : tutorial_ ? tutorial_->cursorKind() : board_ ? board_->cursorKind() : showingMenu_ ? menu_->cursorKind() : host_.cursorKind();
+    const int kind = saveNotice_ ? saveNotice_->cursorKind() : saveOverwrite_ ? saveOverwrite_->cursorKind() : saveDescription_ ? saveDescription_->cursorKind() : saveDialog_ ? saveDialog_->cursorKind() : scoreName_ ? scoreName_->cursorKind() : highScores_ ? highScores_->cursorKind() : newGame_ ? newGame_->cursorKind() : credits_ ? credits_->cursorKind() : exit_ ? exit_->cursorKind() : options_ ? options_->cursorKind() : endScreen_ && endScreen_->cursorKind() ? endScreen_->cursorKind() : timeTrial_ ? timeTrial_->cursorKind() : tutorial_ ? tutorial_->cursorKind() : board_ ? board_->cursorKind() : showingMenu_ ? menu_->cursorKind() : host_.cursorKind();
     const auto& cursor = *cursors_[std::size_t(std::clamp(kind,0,2))];
     SdlUiGraphics g(renderer_);
     cursor.draw(g,pointer_.x-cursor.bounds().w/2,pointer_.y-cursor.bounds().h/2);
