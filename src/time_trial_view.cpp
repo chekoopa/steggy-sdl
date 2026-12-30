@@ -12,6 +12,7 @@ CommonFieldFrame frame(TimeTrialRuntime& r)
     f.width=r.field().width; f.center=r.field().center; f.aimAngle=r.aimAngle();
     f.dangerLineY=250;
     f.dangerTicks=r.dangerTicks(); f.flash=r.flash(); f.lost=r.won();
+    f.panicEnabled=false; // 0x412090: game+329 stays zero even below the line.
     f.paused=r.paused(); f.tutorial=r.isTutorial(); f.bonusTarget=r.bonusTarget();
     f.hideTutorialPause=true;
     // 0x412750 calls the common Draw without either recoil or MT shake.

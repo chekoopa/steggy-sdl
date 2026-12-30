@@ -28,6 +28,7 @@ struct CommonFieldFrame {
     int width=490, center=250, aimAngle=0, dangerLineY=352;
     unsigned dangerTicks=0, gameOverAlpha=0;
     bool flash=false, lost=false, paused=false, tutorial=false, chargeSwap=false;
+    bool panicEnabled=true; // Native game+329, separate from the grid's danger counter.
     std::pair<int,int> bonusTarget{};
     std::function<int()> drawRecoil{};
     std::function<std::pair<int,int>()> drawOffset{};

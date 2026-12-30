@@ -60,6 +60,7 @@ void CommonFieldView::draw(CommonFieldFrame& runtime, int pointerX, int pointerY
     const auto& grid = runtime.grid;
     const int width = runtime.width, left = 250-width/2;
     const bool lost = runtime.lost;
+    const bool panic = runtime.panicEnabled && runtime.dangerTicks != 0;
     const auto bonus = [&](SdlUiGraphics& g, unsigned type, int x, int y) {
         if (type >= 1 && type <= 10) { g.DrawImage(image("bonus(egg)sheet").texture(),{int(type-1)*26,0,26,29},x-13,y-14); }
     };
@@ -149,11 +150,11 @@ void CommonFieldView::draw(CommonFieldFrame& runtime, int pointerX, int pointerY
         SdlUiGraphics clipped(renderer_,150+dx,recoil); clipped.ClipRect(0,actorClip,490,480-actorClip);
         auto& feeder = shots.feederForDraw();
         for (auto* egg : {&feeder.held(),&feeder.thrown()}) { if (*egg) { auto& e = **egg; sprite(clipped,e.egg.type,e.egg.bonus,e.x,e.y,e.spark); } }
-        image(runtime.dangerTicks ? "steggyterror" : "steggy").draw(clipped,74,int(feeder.bodyOffset()+372));
+        image(panic ? "steggyterror" : "steggy").draw(clipped,74,int(feeder.bodyOffset()+372));
     }
-    if (runtime.dangerTicks && shots.feeder().alertVisible() && !lost) { image("alert").draw(field,151,int(shots.feeder().bodyOffset()+360)); }
+    if (panic && shots.feeder().alertVisible() && !lost) { image("alert").draw(field,151,int(shots.feeder().bodyOffset()+360)); }
     const int tankY = Tank::centerY(grid.originY);
-    if (runtime.dangerTicks) {
+    if (panic) {
         image("tankterror").draw(field,316,tankY-61);
         if (shots.feeder().alertVisible()) { image("tanksweat").draw(field,341,tankY-77); }
     } else {

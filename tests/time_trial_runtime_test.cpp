@@ -94,10 +94,23 @@ void deterministic()
         expect(a.started()&&a.gameTime()>0,"Time Trial real finite-field loop did not advance");
     }
 }
+void calmTankBelowLine()
+{
+    TimeTrialRuntime game(2,819,true);game.clearScriptedGrid();
+    auto& grid=game.editField().grid;grid.originY=300;grid.lastRow=0;
+    for(int col=4;col<=7;++col) { grid.cells[std::size_t(col*100)]=1; }
+    game.editMotion().setReady(true);game.setGates({});game.shots().reset(QueuedEgg{1,0},QueuedEgg{2,0});
+    game.update();expect(game.dangerTicks()>0,"Tank panic fixture did not cross the Time Trial line");
+    game.aim(250,0);expect(bool(game.click().flightId),"Tank panic fixture did not launch a genuine shot");
+    for(int tick=0;tick<150 && game.impacts().empty();++tick) { game.update(); }
+    expect(game.impacts().size()==1 && game.impacts()[0].resolution.matched.size()==5 && game.dangerTicks()>0,
+        "Tank panic fixture did not make a five-egg match below the line");
+    expect(game.tank().pose()==Tank::Pose::Speaking,"Time Trial danger incorrectly suppressed Tank's normal reaction");
+}
 }
 int main()
 {
-    try { initialization(); realClear(); gatesAndNoLoss(); deterministic();
+    try { initialization(); realClear(); gatesAndNoLoss(); deterministic(); calmTankBelowLine();
         std::cout<<"Time Trial finite field, selector RNG, real clear/win timer, gates and no-loss behavior passed\n"; return 0;
     } catch(const std::exception& e) { std::cerr<<e.what()<<'\n'; return 1; }
 }

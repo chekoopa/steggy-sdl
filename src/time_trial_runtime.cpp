@@ -57,7 +57,7 @@ void TimeTrialRuntime::sampleGrid()
     if(cachedBottom_>250&&dangerTicks_==0) { grid.serializedTail[21]=1; }
     dangerTicks_=cachedBottom_>250?dangerTicks_+1:0;
     tail(grid,0,std::uint32_t(cachedBottom_)); tail(grid,12,dangerTicks_);
-    grid.serializedTail[16]=0; // Time Trial game+329 disables flashing and loss.
+    grid.serializedTail[16]=0; // Flashing is disabled; the native danger counter still updates.
     ordinary_=0;
     for(int pass=0;pass<2;++pass) {
         const int first=std::max(0,int(double(grid.lastRow)-10.0));
@@ -119,7 +119,7 @@ void TimeTrialRuntime::resolveImpact(const EndlessImpact& impact)
     const auto next = [this] { return random_.fallback(); };
     const bool bomb = impact.type == 0 && impact.state == EggFlight::State::Detonated;
     if (bomb) {
-        tank_.react(100,dangerTicks_ != 0,next);
+        tank_.react(100,false,next); // Native game+329 disables panic in Time Trial.
         const auto explode = [&](EggCellPosition p, bool large) {
             const int x = 250-field_.width/2+p.column*33+(p.row%2 ? 16 : 0)+16;
             const int y = int(double(field_.grid.originY)+p.row*33)+16;
@@ -130,7 +130,7 @@ void TimeTrialRuntime::resolveImpact(const EndlessImpact& impact)
         for (const auto p : impact.resolution.bombTargets) { explode(p,false); }
     }
     for (const auto& egg : impact.resolution.matched) { destroyEgg(egg,true); }
-    if (!bomb && !impact.resolution.matched.empty()) { tank_.react(unsigned(impact.resolution.matched.size()),dangerTicks_ != 0,next); }
+    if (!bomb && !impact.resolution.matched.empty()) { tank_.react(unsigned(impact.resolution.matched.size()),false,next); }
     for (const auto& egg : impact.resolution.detached) {
         falling_.emplace_back(egg,field_.grid,field_.width); falling_.back().sceneOrder = nextSceneOrder_++;
         removeDynamite(egg.position,false);

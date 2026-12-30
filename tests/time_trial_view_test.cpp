@@ -37,6 +37,7 @@ int main(int argc,char** argv)
         const auto rope=resources.load("images/rope");
         const auto cleared=resources.load("images/cleared");
         const SDL_Rect incoming{7,9,626,463};
+        CommonFieldView actorReference(renderer.get(),resources);
         for(int run=1;run<=4;++run) {
             const int difficulty=run==4 ? 2 : run;
             const auto tag=run==4 ? std::string("tutorial") : std::to_string(difficulty);
@@ -95,11 +96,38 @@ int main(int argc,char** argv)
                 for(int y=310;y<365;++y) { for(int x=150;x<633;++x) { changed+=ready[std::size_t(y*640+x)]!=noPrompt[std::size_t(y*640+x)]; } }
                 expect(changed>100,"Time Trial native instruction prompt or its input-block suppression is missing"); game.setGates(previous);
             }
+            // Let the real finite field reach its own lower limit. This used
+            // to switch both actors into terror despite native game+329=0.
+            for(unsigned tick=0;tick<300;++tick) { game.update(); view.update(false); }
+            expect(game.dangerTicks()>0 && !game.won(),"Time Trial panic regression never crossed the native danger threshold");
+            const auto noPanic=capture("time-trial-no-panic-"+tag+".bmp");
+            const auto actors=[&](unsigned danger) {
+                SDL_RenderSetClipRect(renderer.get(),nullptr);SDL_SetRenderDrawColor(renderer.get(),24,28,32,255);SDL_RenderClear(renderer.get());
+                SDL_RenderSetClipRect(renderer.get(),&incoming);
+                CommonFieldFrame f{game.field().grid,game.field().dynamites,game.shots(),game.tank(),nullptr,game.bonuses(),game.debris(),
+                    game.fallingEggs(),game.explosions(),game.shells(),game.fallingDynamites()};
+                f.width=game.field().width;f.dangerLineY=250;f.dangerTicks=danger;f.tutorial=game.isTutorial();
+                f.drawOffset=[] { return std::pair<int,int>{0,0}; };
+                actorReference.draw(f,250,0);
+                Pixels pixels(640*480);
+                expect(SDL_RenderReadPixels(renderer.get(),nullptr,SDL_PIXELFORMAT_ARGB8888,pixels.data(),640*4)==0,SDL_GetError());
+                return pixels;
+            };
+            const auto calm=actors(0),panic=actors(1);
+            for(const auto bounds:{SDL_Rect{224,372,144,98},SDL_Rect{466,372,108,98}}) {
+                unsigned differs=0;
+                for(int y=bounds.y;y<bounds.y+bounds.h;++y) { for(int x=bounds.x;x<bounds.x+bounds.w;++x) {
+                    const auto i=std::size_t(y*640+x);
+                    expect(noPanic[i]==calm[i],"Time Trial inherited an actor panic pose, alert or sweat below its line");
+                    differs+=calm[i]!=panic[i];
+                } }
+                expect(differs>100,"Panic regression could not distinguish the normal and terror actor sprites");
+            }
             game.setPaused(true); const auto ticks=game.ticks(); game.update(); expect(game.ticks()==ticks,"Time Trial pause advanced simulation");
             const auto paused=capture("time-trial-paused-"+tag+".bmp");
-            expect(ready!=paused,"Time Trial omitted native pause control");
+            expect(noPanic!=paused,"Time Trial omitted native pause control");
             unsigned pauseField=0;
-            for(int y=385;y<440;++y) { for(int x=150;x<633;++x) { pauseField+=ready[std::size_t(y*640+x)]!=paused[std::size_t(y*640+x)]; } }
+            for(int y=385;y<440;++y) { for(int x=150;x<633;++x) { pauseField+=noPanic[std::size_t(y*640+x)]!=paused[std::size_t(y*640+x)]; } }
             expect(game.isTutorial() ? pauseField==0 : pauseField>100,"Native Tutorial pause-label suppression differs");
             game.setPaused(false); game.clearScriptedGrid(); game.editField().grid.lastRow=0;
             for(unsigned tick=0;tick<150;++tick) { game.update(); }
