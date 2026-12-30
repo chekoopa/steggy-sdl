@@ -13,7 +13,7 @@ struct TutorialStep {
     bool modeLinks = false, waitForGame = false;
 };
 
-// First verified section of Tutor: states 0..49 over its actual Endless game.
+// First verified section of Tutor: states 0..65 over its actual Endless game.
 // Unsupported scene entry is reported and freezes progression; it is never
 // replaced with a different mode or an invented teaching outcome.
 class TutorialSession {

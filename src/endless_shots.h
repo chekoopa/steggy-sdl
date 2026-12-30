@@ -30,6 +30,7 @@ struct EndlessImpact {
     EggCellPosition cell;
     EggResolution resolution;
     std::optional<int> recoilY; // Native blast tail sets -50, even with no hit.
+    int worldX = 0, worldY = 0;
 };
 
 // Common shot/feeder mechanics used by Endless. This owns no score, particles,
@@ -54,7 +55,7 @@ public:
     // full backend uses it for native SetCell dynamite/RNG behavior.
     // Resolved runs for each impact before updating the next projectile, so
     // destruction/Tank RNG remains interleaved with later SetCell callbacks.
-    std::vector<EndlessImpact> updateFlights(StompedGrid& grid, int width, const Attached& attached = {}, const Resolved& resolved = {});
+    std::vector<EndlessImpact> updateFlights(StompedGrid& grid, int width, const Attached& attached = {}, const Resolved& resolved = {}, const EggFlight::DynamicCollision& dynamic = {});
     const std::optional<EggFlight>& loaded() const { return loaded_; }
     float loadedSpark() const { return loadedSpark_; }
     float& loadedSparkForDraw() { return loadedSpark_; }

@@ -28,12 +28,14 @@ public:
     }
     void update()
     {
-        const auto ticks = session_.runtime().ticks(); session_.update();
-        if (session_.runtime().ticks() != ticks) { view_.update((session_.runtime().bonusMask()&1) != 0); ++viewUpdates_; }
+        const auto ticks = session_.runtime().ticks(), generation = session_.runtime().sectionResetCount(); session_.update();
+        if (session_.runtime().sectionResetCount() != generation) { view_.reset(); ++viewResets_; }
+        else if (session_.runtime().ticks() != ticks) { view_.update((session_.runtime().bonusMask()&1) != 0); ++viewUpdates_; }
         overlay_.sync(session_);
     }
     void waitStep(int state, unsigned limit = 1000)
     {
+        if (state == 50) { state = 51; }
         for (unsigned tick = 0; tick < limit && (!session_.step() || session_.step()->state != state); ++tick) {
             expect(!session_.unsupportedEntry(),"Unexpected unsupported Tutorial entry"); update();
         }
@@ -51,6 +53,19 @@ public:
         expect(request == 100 && overlay_.takeRequest() == -1,"Continue request was missing or delivered twice");
         expect(session_.button(request),"Session rejected the real Continue callback");
         overlay_.sync(session_); expect(!overlay_.visible(),"Continue did not immediately hide the old overlay");
+    }
+    void pressEndlessLink()
+    {
+        expect(session_.step() && session_.step()->state == 3 && session_.step()->modeLinks,"Endless link requested outside the mode-link explanation");
+        const auto& step = *session_.step(); const SDL_Rect bounds{step.x+10,step.y+120,140,18};
+        expect(overlay_.handleEvent(mouse(SDL_MOUSEBUTTONDOWN,bounds),true),"Endless link did not capture mouse down");
+        expect(overlay_.takeRequest() == -1,"Endless link submitted on mouse down");
+        expect(overlay_.handleEvent(mouse(SDL_MOUSEBUTTONUP,bounds),true),"Endless link did not consume captured mouse up");
+        const int request = overlay_.takeRequest();
+        expect(request == 1000 && overlay_.takeRequest() == -1 && session_.flow().state() == 3,
+            "Endless link lost its original callback id or changed session before event-batch commit");
+        expect(session_.button(request),"Session rejected the real Endless link callback");
+        overlay_.sync(session_); expect(!overlay_.visible(),"Endless link did not immediately hide the mode-link explanation");
     }
     void continueTo(int state)
     {
@@ -134,6 +149,7 @@ public:
     TutorialSession& session() { return session_; }
     TutorialOverlay& overlay() { return overlay_; }
     std::uint64_t viewUpdates() const { return viewUpdates_; }
+    std::uint64_t viewResets() const { return viewResets_; }
 private:
     std::vector<std::uint32_t> pixels()
     {
@@ -146,7 +162,7 @@ private:
     TutorialSession session_;
     EndlessView view_;
     TutorialOverlay overlay_;
-    std::uint64_t viewUpdates_ = 0;
+    std::uint64_t viewUpdates_ = 0, viewResets_ = 0;
 };
 }
 int main(int argc, char** argv)
@@ -162,6 +178,14 @@ int main(int argc, char** argv)
         expect(bool(renderer),SDL_GetError());
         ImageLoader resources(std::filesystem::u8path(argv[1]));
         const auto output = std::filesystem::u8path(argv[2]); std::filesystem::create_directories(output);
+        {
+            Preview linked(renderer.get(),resources,output); linked.waitStep(1); linked.continueTo(3); linked.capture("tutorial-03-link.bmp");
+            linked.pressEndlessLink(); linked.update();
+            expect(linked.session().flow().enteredState() == 50 && linked.session().flow().state() == 51 && linked.viewResets() == 1 &&
+                linked.session().runtime().sectionResetCount() == 1 && !linked.overlay().visible(),"SDL Endless link did not replace one actual game and reset presentation");
+            linked.capture("tutorial-50-link-hidden.bmp"); linked.waitStep(51); linked.capture("tutorial-51-link.bmp");
+            expect(linked.viewResets() == 1 && linked.session().runtime().sectionResetCount() == 1,"Endless link repeated its section replacement");
+        }
         Preview preview(renderer.get(),resources,output);
         expect(!preview.overlay().visible(),"Tutorial showed text before initial delay");
         preview.capture("tutorial-startup.bmp"); preview.waitStep(1); preview.capture("tutorial-01.bmp");
@@ -316,10 +340,67 @@ int main(int argc, char** argv)
         expect(game.ticks() == endedTick && game.gameTime() == endedTime && preview.viewUpdates() == endedView &&
             game.randomPreview() == endedRandom && game.motion().gameOverAlpha() == endedAlpha && game.field().grid.cells == endedCells,
             "Tutor46..49 failed to advance independently of the frozen game and view clocks");
+        preview.pressContinue(); preview.waitStep(51); preview.capture("tutorial-51.bmp");
+        expect(game.sectionResetCount() == 1 && preview.viewResets() == 1 && game.motion().phase() == EndlessMotion::Phase::Playing &&
+            game.dangerTicks() == 0 && game.shots().acceptedClicks() == 0 && game.bonusMask() == 0,
+            "Completed basics did not replace the lost game and reset its presentation exactly once");
+        preview.continueTo(52); preview.capture("tutorial-52.bmp"); preview.continueTo(53); preview.capture("tutorial-53.bmp");
+        preview.continueTo(54); preview.expectNoContinue(); preview.capture("tutorial-54.bmp");
+        for (int tick = 0; tick < 500 && preview.session().flow().state() == 54; ++tick) {
+            if (game.shots().loaded()) { game.aim(250,40); game.click(); }
+            preview.update();
+        }
+        expect(preview.session().flow().state() == 55 && game.shots().acceptedClicks() > 3,
+            "Endless practical lesson did not advance after four real clicks");
+        preview.waitStep(55); preview.capture("tutorial-55.bmp"); preview.continueTo(56); preview.capture("tutorial-56.bmp");
+        preview.continueTo(57); preview.expectNoContinue(); preview.capture("tutorial-57.bmp");
+        expect(game.kroney().duration() == 10.f && game.scriptGates().inputBlocked580 == 1 && game.scriptGates().countdown336 == 0,
+            "Whirley observation lesson did not accelerate Kroney while blocking shots");
+        for (int tick = 0; tick < 2000 && preview.session().flow().state() == 57; ++tick) { preview.update(); }
+        expect(preview.session().flow().state() == 58 && !game.whirleys().empty() && game.whirleys().front().y() < 380 &&
+            game.kroney().duration() == 100000.f,"Real Kroney elapsed event did not produce the observed Whirley");
+        preview.waitStep(58); preview.capture("tutorial-58.bmp");
+        const auto birdX = game.whirleys().front().x(), birdY = game.whirleys().front().y(), birdFrame = game.whirleys().front().frame();
+        const auto birdTick = game.ticks(), birdView = preview.viewUpdates(); const auto birdRandom = game.randomPreview();
+        expect(preview.session().step()->x == int(birdX) && preview.session().step()->y == int(double(birdY)-110) &&
+            preview.session().step()->target && preview.session().step()->target->x == int(double(birdX)+150),
+            "Whirley introduction confused its local panel X with its global arrow target");
+        preview.pressContinue();
+        expect(game.scriptGates().countdown336 == 1,"SDL Continue58 incorrectly unfreezes the game");
+        preview.waitStep(59); preview.capture("tutorial-59.bmp"); preview.continueTo(60); preview.capture("tutorial-60.bmp");
+        preview.continueTo(61); preview.capture("tutorial-61.bmp");
+        expect(game.ticks() == birdTick && preview.viewUpdates() == birdView && game.randomPreview() == birdRandom &&
+            game.whirleys().front().x() == birdX && game.whirleys().front().y() == birdY && game.whirleys().front().frame() == birdFrame,
+            "Whirley explanation scenes advanced their frozen carrier or game/view clocks");
+        preview.continueTo(62); preview.expectNoContinue(); preview.capture("tutorial-62.bmp");
+        expect(game.scriptGates().countdown336 == 0 && game.whirleys().front().vx() == 0 && game.whirleys().front().vy() == 0 &&
+            game.whirleys().front().maximumX() == 0 && game.whirleys().front().maximumY() == 0,
+            "Stopped-carrier lesson did not zero all four native motion fields and resume the game");
+        unsigned carrierShots = 0;
+        for (int tick = 0; tick < 1500 && !game.whirleysShot(); ++tick) {
+            if (game.shots().loaded() && game.shots().flights().empty()) {
+                const auto carry = game.whirleys().front().carryCenter(); game.aim(carry.x,carry.y);
+                if (game.click().flightId) { ++carrierShots; }
+            }
+            preview.update();
+        }
+        expect(carrierShots > 0 && game.whirleysShot() == 1 && !game.whirleys().empty() &&
+            game.whirleys().front().phase() == Whirley::Phase::Shot && preview.session().flow().state() == 62,
+            "Ordinary projectile did not hit the real carried-egg rectangle or lesson skipped departure");
+        preview.capture("tutorial-62-whirley-shot.bmp");
+        for (int tick = 0; tick < 200 && !game.whirleys().empty(); ++tick) {
+            expect(preview.session().flow().state() == 62,"Whirley lesson advanced before complete departure"); preview.update();
+        }
+        expect(game.whirleys().empty() && preview.session().flow().state() == 63,"Whirley lesson did not wait for complete off-screen departure");
+        preview.waitStep(63); preview.capture("tutorial-63.bmp"); const auto conclusionTick = game.ticks();
+        const auto conclusionView = preview.viewUpdates(); const auto conclusionRandom = game.randomPreview();
+        preview.continueTo(64); preview.capture("tutorial-64.bmp"); preview.continueTo(65); preview.capture("tutorial-65.bmp");
+        expect(game.ticks() == conclusionTick && preview.viewUpdates() == conclusionView && game.randomPreview() == conclusionRandom &&
+            game.sectionResetCount() == 1,"Endless conclusion repeated reset or advanced the frozen game/view clocks");
         preview.pressContinue();
         for (int tick = 0; tick < 30 && !preview.session().unsupportedEntry(); ++tick) { preview.update(); }
-        expect(preview.session().unsupportedEntry() == 50 && game.ticks() == endedTick,"Unsupported mode entry was faked after the completed basics");
-        std::cout << "Tutorial SDL real-assets lessons through49, game-only freeze, live Tutor, natural Game Over, events and Draw invariants passed\n";
+        expect(preview.session().unsupportedEntry() == 66 && game.ticks() == conclusionTick,"Unsupported Stomped entry was faked after Endless teaching");
+        std::cout << "Tutorial SDL real-assets lessons through65, Endless link/replacement, real Whirley shot/departure, events and Draw invariants passed\n";
         return 0;
     } catch (const std::exception& e) { std::cerr << e.what() << '\n'; return 1; }
 }

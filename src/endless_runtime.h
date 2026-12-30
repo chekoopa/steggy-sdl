@@ -7,10 +7,13 @@
 #include "round_arrival.h"
 #include "egg_effects.h"
 #include "timed_bonuses.h"
+#include "whirley.h"
 #include <utility>
 
+struct WhirleyScoreAward { int x, y; unsigned raw = 25; bool allowCombo = true; };
+
 // Diagnostic runtime for the verified Endless field/shot stages. This does
-// not yet implement scoring, Whirley,
+// not yet implement scoring,
 // charge-flash timers, results or native/DSV saves. Initialization
 // starts at field generation; whole-application constructor RNG equivalence is
 // not claimed. Draw must not call update(); takeDrawRecoil is the explicit
@@ -24,6 +27,13 @@ public:
     void setPaused(bool value) { paused_ = value; }
     bool paused() const { return paused_; }
     bool isTutorial() const { return tutorial_; }
+    void resetForTutorialSection(); // Replaces the game, retaining application RNG and width phase.
+    std::uint64_t sectionResetCount() const { return sectionResetCount_; }
+    const std::vector<Whirley>& whirleys() const { return whirleys_; }
+    void stopFirstTutorialWhirley() { if (!whirleys_.empty()) { whirleys_.front().stop(); } }
+    std::uint64_t whirleysShot() const { return whirleysShot_; }
+    const std::vector<WhirleyScoreAward>& whirleyAwards() const { return whirleyAwards_; }
+    int whirleySpeedRank() const { return whirleySpeedRank_; }
     void setGates(EndlessShotGates value) { gates_ = value; }
     EndlessShotGates gates() const;
     const EndlessShotGates& scriptGates() const { return gates_; } // Excludes derived swap/loss gates.
@@ -70,10 +80,12 @@ public:
     void aimScripted(int pointerX, int pointerY);
     bool activeChargeSwap() const { return chargeSwap_.active(); }
 private:
+    EndlessRuntime(int difficulty, EggRandom random, bool tutorial);
     std::optional<QueuedEgg> nextCharge();
     void sampleGrid();
     void removeDynamite(EggCellPosition cell, bool destroyed);
     void destroyEgg(const RemovedEgg& egg, bool destroyed);
+    void destroyAirborneEgg(int x, int y, unsigned type);
     void resolveImpact(const EndlessImpact& impact);
     void updateEffects();
     EggRandom random_;
@@ -84,6 +96,10 @@ private:
     Tank tank_;
     Kroney kroney_;
     Kroney::Events kroneyEvents_;
+    std::vector<Whirley> whirleys_;
+    std::vector<WhirleyScoreAward> whirleyAwards_;
+    int whirleySpeedRank_ = 0;
+    std::uint64_t whirleysShot_ = 0, sectionResetCount_ = 0;
     EndlessShotGates gates_;
     ChargeSwap chargeSwap_;
     std::optional<QueuedEgg> pendingSwap_;

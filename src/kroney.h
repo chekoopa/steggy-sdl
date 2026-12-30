@@ -29,6 +29,7 @@ public:
     bool faceAt5580() const { return remaining_ > 5.f; } // 0x42B9BA, other face at +5548.
     bool ringingPose() const { return remaining_ > 2.25f && remaining_ < 3.f; }
     void setAlternateAlarm43(bool value) { alternateAlarm43_ = value; }
+    bool alternateAlarm43() const { return alternateAlarm43_; }
 private:
     Phase phase_ = Phase::Normal;
     float frame_ = 0, bodyY_ = -100, sandFraction_ = 0;

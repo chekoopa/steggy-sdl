@@ -15,11 +15,13 @@ TutorialOverlay::TutorialOverlay(SDL_Renderer* renderer, Uint32 windowId, const 
     host_.add(continue_); continue_.mVisible = false;
     int id = 1000;
     for (const auto* key : {"ENDLESS_PUZZLE","STOMPED_PUZZLE","FOSSIL_CHALLENGE","TIME_TRIAL"}) {
-        auto link = std::make_unique<Sexy::HyperlinkWidget>(id++,static_cast<Sexy::ButtonListener&>(*this));
+        const int buttonId = id++;
+        auto link = std::make_unique<Sexy::HyperlinkWidget>(buttonId,static_cast<Sexy::ButtonListener&>(*this));
         link->mFont = &linkFont_; link->mLabel = properties_.string(key);
-        // Those engine-changing branches are not supported by this preview.
-        link->mColor = {100,128,100,255}; link->mOverColor = link->mColor;
-        link->mDisabled = true; link->mVisible = false;
+        const bool available = buttonId == 1000; // Endless branch starts at state50.
+        link->mColor = available ? SDL_Color{0,255,0,255} : SDL_Color{100,128,100,255};
+        link->mOverColor = link->mColor;
+        link->mDisabled = !available; link->mVisible = false;
         host_.add(*link); links_.push_back(std::move(link));
     }
 }
@@ -75,6 +77,7 @@ bool TutorialOverlay::handleEvent(const SDL_Event& event, bool focused)
     bool hit = false;
     if (event.type == SDL_MOUSEBUTTONDOWN && event.button.button == SDL_BUTTON_LEFT) {
         hit = continue_.mVisible && continue_.Contains(event.button.x,event.button.y);
+        for (const auto& link : links_) { hit = hit || (link->mVisible && !link->mDisabled && link->Contains(event.button.x,event.button.y)); }
         capturing_ = hit;
     }
     const bool held = capturing_;

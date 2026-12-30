@@ -3,6 +3,7 @@
 #include <variant>
 #include <type_traits>
 #include <stdexcept>
+#include "whirley.h"
 
 EndlessView::EndlessView(SDL_Renderer* renderer, const ImageLoader& resources)
     : renderer_(renderer), font_(BitmapFont::load(resources,"data/AnnounceFont.txt")), text_(renderer,font_)
@@ -12,7 +13,7 @@ EndlessView::EndlessView(SDL_Renderer* renderer, const ImageLoader& resources)
         "steggy","steggyterror","alert","tanksheet","tankeyesheet","tankmouthsheet","tankterror","tanksweat",
         "textballoons","textwords","eggpilesheet","menuoverlap","sidebarbuttons","pausebuttons","gameover","aimx",
         "kroneysheet","kroneyhourglasssheet","kroneysandtopsheet","kroneysandbottomsheet","kroneyfacesheet","kroneyflipsheet",
-        "boomsheet","yolksheet","eggwhite","wowstarsheet","babysheet"}) {
+        "boomsheet","yolksheet","eggwhite","wowstarsheet","babysheet","whirleysheet","whirleyalarm"}) {
         images_.emplace(name,UiImage(renderer,resources.load(std::string("images/")+name,std::string(name) != "pausebuttons")));
     }
     if (image("boomsheet").bounds().w != 704 || image("boomsheet").bounds().h != 246 ||
@@ -20,7 +21,9 @@ EndlessView::EndlessView(SDL_Renderer* renderer, const ImageLoader& resources)
         image("eggwhite").bounds().w != 10 || image("eggwhite").bounds().h != 10 ||
         image("wowstarsheet").bounds().w != 60 || image("wowstarsheet").bounds().h != 11 ||
         image("babysheet").bounds().w != 192 || image("babysheet").bounds().h != 64 ||
-        image("bonus(view)sheet").bounds().w != 330 || image("bonus(view)sheet").bounds().h != 34) {
+        image("bonus(view)sheet").bounds().w != 330 || image("bonus(view)sheet").bounds().h != 34 ||
+        image("whirleysheet").bounds().w != 360 || image("whirleysheet").bounds().h != 240 ||
+        image("whirleyalarm").bounds().w != 100 || image("whirleyalarm").bounds().h != 100) {
         throw std::runtime_error("Unsupported Endless effect atlas geometry");
     }
     const auto eggPixels = resources.load("images/eggsheet");
@@ -80,7 +83,9 @@ void EndlessView::draw(EndlessRuntime& runtime, int pointerX, int pointerY)
         std::optional<EggCellPosition> hint;
         const bool extended = aim_.extended(pointerY);
         if (extended) {
-            const auto trace = EggFlight::launch(250,runtime.aimAngle(),1).traceAim(grid,width,250,aim_.cutoff(pointerY));
+            const auto trace = EggFlight::launch(250,runtime.aimAngle(),1).traceAim(grid,width,250,aim_.cutoff(pointerY),[&](int x, int y, bool) {
+                for (const auto& bird : runtime.whirleys()) { const auto kind = bird.previewProbe(x,y); if (kind) { return int(kind); } } return 0;
+            });
             aim_.recordEnd(trace.endY,pointerY);
             polygon = AimGuide::reflectedStrip(trace); hint = trace.landing;
         }
@@ -176,6 +181,31 @@ void EndlessView::draw(EndlessRuntime& runtime, int pointerX, int pointerY)
         if (top < 31) { field.DrawImage(image("kroneysandtopsheet").texture(),{frame*42,top,42,31-top},rightEdge-10,int(double(clock.bodyY())-19.0+top)); }
         if (bottom < 36) { field.DrawImage(image("kroneysandbottomsheet").texture(),{frame*42,bottom,42,36-bottom},rightEdge-10,int(double(clock.bodyY())+11.0+bottom)); }
         field.DrawImage(image("kroneyfacesheet").texture(),{frame*29,clock.faceAt5580() ? 43 : 0,29,43},rightEdge-28-14,int(clock.bodyY()-15)-21);
+        const float warningY = float(double(clock.bodyY())-4.0-50.0);
+        if (clock.ringingPose()) { image("whirleyalarm").draw(field,rightEdge-59-50,int(warningY)-50); }
+        if (clock.alertVisible()) {
+            field.DrawImage(image("textballoons").texture(),{0,0,120,71},rightEdge-59-60,int(warningY)-35);
+            field.DrawImage(image("textwords").texture(),{(clock.alternateAlarm43() ? 5 : 0)*83,0,83,32},rightEdge-60-41,
+                int(float(double(clock.bodyY())-4.0-50.0-6.0))-16);
+        }
+    }
+    // 0x4045FD calls Endless's game+588 list after Kroney and before the
+    // generic particle lists. Draw's carried egg center intentionally differs
+    // from Whirley's collision center (+/-8,+38 versus +/-11,+48).
+    constexpr SDL_Point carryOffsets[] = {{0,0},{-1,1},{-2,2},{-3,2},{-4,2},{-3,2},
+        {-3,1},{-3,1},{-3,0},{-3,0},{-2,0},{-1,0}};
+    for (const auto& whirley : runtime.whirleys()) {
+        if (!whirley.alive()) { continue; }
+        const int frame = int(whirley.frame());
+        const bool left = whirley.vx() < 0;
+        if (whirley.phase() != Whirley::Phase::Shot) {
+            const auto offset = carryOffsets[frame];
+            const float x = float(left ? double(whirley.x())+offset.x+8.0 : double(whirley.x())-8.0-offset.x);
+            const float y = float(double(whirley.y())+offset.y+38.0);
+            field.DrawImage(image("eggsheet").texture(),{int(whirley.eggType()-1)*35,0,35,39},int(x)-17,int(y)-19);
+        }
+        const int index = frame+(left ? 0 : 12);
+        field.DrawImage(image("whirleysheet").texture(),{index%6*60,index/6*60,60,60},int(whirley.x())-30,int(whirley.y())-30);
     }
     // Generic game+208 list follows the entire game-specific foreground,
     // including Kroney and MenuOverlap; it precedes GameOver and pause text.
@@ -247,5 +277,7 @@ void EndlessView::drawSceneEffects(const EndlessRuntime& runtime, SdlUiGraphics&
 std::optional<EggCellPosition> EndlessView::aimHint(const EndlessRuntime& runtime, int pointerY) const
 {
     if (!aim_.extended(pointerY) || runtime.activeChargeSwap() || runtime.motion().phase() != EndlessMotion::Phase::Playing) { return {}; }
-    return EggFlight::launch(250,runtime.aimAngle(),1).traceAim(runtime.field().grid,runtime.field().width,250,aim_.cutoff(pointerY)).landing;
+    return EggFlight::launch(250,runtime.aimAngle(),1).traceAim(runtime.field().grid,runtime.field().width,250,aim_.cutoff(pointerY),[&](int x, int y, bool) {
+        for (const auto& bird : runtime.whirleys()) { const auto kind = bird.previewProbe(x,y); if (kind) { return int(kind); } } return 0;
+    }).landing;
 }

@@ -42,10 +42,12 @@ std::vector<double> gameClocks(const EndlessRuntime& r)
     for (const auto& shell : r.shells()) { result.insert(result.end(),{shell.x,shell.y,shell.vx,shell.vy}); }
     for (const auto& boom : r.explosions()) { result.push_back(boom.phase); }
     for (const auto& dynamite : r.fallingDynamites()) { result.insert(result.end(),{dynamite.x,dynamite.y,dynamite.vy}); }
+    for (const auto& bird : r.whirleys()) { result.insert(result.end(),{bird.x(),bird.y(),bird.vx(),bird.vy(),bird.maximumX(),bird.maximumY(),bird.frame(),double(bird.phase())}); }
     return result;
 }
 void waitStep(TutorialSession& s, int state, unsigned limit = 1000)
 {
+    if (state == 50) { state = 51; } // Replacement has no visible scene and advances in its entry tick.
     for (unsigned tick = 0; tick < limit && (!s.step() || s.step()->state != state); ++tick) {
         expect(!s.unsupportedEntry(),"Unexpected unsupported teaching scene"); s.update();
     }
@@ -82,11 +84,32 @@ void introAndPause()
     continueTo(s,3);
     expect(s.step()->modeLinks && s.step()->height == 300,"Mode-link explanation did not expose native metadata");
     expect(s.button(1000),"Native Endless link was not accepted by session adapter");
-    for (int tick = 0; tick < 3 && !s.unsupportedEntry(); ++tick) { s.update(); }
-    expect(s.unsupportedEntry() == 50,"Unsupported mode entry was silently replaced");
-    const auto stopped = s.runtime().ticks();
-    for (int tick = 0; tick < 100; ++tick) { s.update(); }
-    expect(s.runtime().ticks() == stopped && !s.button(100),"Unsupported mode continued advancing simulation");
+    auto reference = s.runtime(); reference.update(); reference.resetForTutorialSection();
+    s.update();
+    expect(s.flow().enteredState() == 50 && s.flow().state() == 51 && !s.step() && s.runtime().sectionResetCount() == 1,
+        "Endless link did not enter one real replacement and immediately queue scene51");
+    expect(s.runtime().field().grid.cells == reference.field().grid.cells && s.runtime().randomPreview() == reference.randomPreview(),
+        "Endless link restarted application RNG instead of continuing both streams through a new game");
+    const EndlessRuntime reseeded(1,12345,true);
+    expect(s.runtime().field().grid.cells != reseeded.field().grid.cells && s.runtime().randomPreview() != reseeded.randomPreview() &&
+        s.runtime().aimAngle() == 0 && s.runtime().ticks() == 0 && s.runtime().gameTime() == 0 && s.runtime().shots().acceptedClicks() == 0 &&
+        s.runtime().shots().loaded() && !s.runtime().shots().loaded()->bonus() && s.runtime().shots().feeder().held() &&
+        !s.runtime().shots().feeder().held()->egg.bonus,"Endless replacement reseeded app RNG or retained old aim, charges or game counters");
+    waitStep(s,51);
+    expect(s.runtime().sectionResetCount() == 1 && s.runtime().pendingBonus() == 0 && s.runtime().kroney().duration() == 100000.f &&
+        s.runtime().field().hatchPeriodTicks == 5000000 && s.runtime().shots().acceptedClicks() == 0,
+        "Endless replacement repeated or retained an old game-owned reward/clock/click count");
+    for (int link = 1001; link <= 1003; ++link) {
+        TutorialSession unsupported; waitStep(unsupported,1); continueTo(unsupported,3);
+        expect(unsupported.button(link),"Original mode link callback was rejected");
+        unsupported.update();
+        const int boundary = link == 1001 ? 66 : link == 1002 ? 79 : 99;
+        expect(unsupported.unsupportedEntry() == boundary && unsupported.runtime().sectionResetCount() == 0,
+            "Unsupported mode link fabricated a backend or reset the Endless game");
+        const auto stopped = unsupported.runtime().ticks();
+        for (int tick = 0; tick < 100; ++tick) { unsupported.update(); }
+        expect(unsupported.runtime().ticks() == stopped && !unsupported.button(100),"Unsupported mode continued advancing simulation");
+    }
 }
 void practicalLessons()
 {
@@ -293,9 +316,86 @@ void practicalLessons()
     for (int tick = 0; tick < 80; ++tick) { s.update(); }
     expect(gameClocks(s.runtime()) == ended && s.runtime().randomPreview() == endedRandom && s.runtime().field().grid.cells == endedCells &&
         s.runtime().scriptGates().countdown336 == 1,"Tutor46..49 failed to advance independently of the frozen game");
+    auto replacement = s.runtime(); replacement.resetForTutorialSection();
+    expect(s.button(100),"Could not continue to the real Endless section");
+    for (int tick = 0; tick < 3 && s.runtime().sectionResetCount() == 0; ++tick) { s.update(); }
+    expect(s.flow().enteredState() == 50 && s.flow().state() == 51 && s.runtime().sectionResetCount() == 1 && !s.step(),
+        "Completed basics did not replace the game exactly once in native scene50");
+    expect(s.runtime().field().grid.cells == replacement.field().grid.cells && s.runtime().randomPreview() == replacement.randomPreview() &&
+        s.runtime().motion().phase() == EndlessMotion::Phase::Playing && s.runtime().dangerTicks() == 0 && s.runtime().gameTime() == 0,
+        "Endless section did not preserve app RNG while clearing the previous lost game");
+    waitStep(s,51);
+    expect(s.step()->y == 200 && s.step()->height == 150 && s.runtime().scriptGates().inputBlocked580 == 1 &&
+        s.runtime().scriptGates().aimOnly128 == 1 && s.runtime().scriptGates().countdown336 == 0,"Section introduction gates or geometry changed");
+    continueTo(s,52); expect(s.step()->y == 180 && s.step()->height == 150,"Endless heading followed the wrong shared Resize label");
+    continueTo(s,53);
+    expect(s.step()->y == 200 && s.step()->height == 175 && s.step()->insetY == 25 && s.step()->target && s.step()->target->x == 395,
+        "Descending-wall explanation followed the wrong shared Resize label");
+    continueTo(s,54);
+    expect(s.step()->waitForGame && !s.button(100) && s.step()->y == 40 && s.runtime().scriptGates().inputBlocked580 == 0,
+        "Endless practical lesson did not expose actual firing");
+    for (int tick = 0; tick < 500 && s.flow().state() == 54; ++tick) {
+        if (s.runtime().shots().loaded()) { s.runtime().aim(250,40); s.runtime().click(); }
+        s.update();
+    }
+    expect(s.flow().state() == 55 && s.runtime().shots().acceptedClicks() > 3,"Endless practical lesson did not advance after four real clicks");
+    waitStep(s,55); continueTo(s,56);
+    expect(s.step()->x == 400 && s.step()->y == 170 && s.step()->insetY == 25 && s.step()->target && s.step()->target->x == 569,
+        "Hourglass explanation geometry changed");
+    continueTo(s,57);
+    expect(s.step()->waitForGame && !s.button(100) && s.runtime().kroney().duration() == 10.f &&
+        s.runtime().scriptGates().inputBlocked580 == 1 && s.runtime().scriptGates().countdown336 == 0,
+        "Whirley observation lesson did not accelerate Kroney while blocking shots");
+    for (int tick = 0; tick < 2000 && s.flow().state() == 57; ++tick) {
+        if (s.runtime().whirleys().empty() || s.runtime().whirleys().front().y() >= 380) {
+            expect(s.flow().state() == 57,"Whirley lesson advanced before a real carrier reached Y<380");
+        }
+        s.update();
+    }
+    expect(s.flow().state() == 58 && !s.runtime().whirleys().empty() && s.runtime().whirleys().front().y() < 380 &&
+        s.runtime().kroney().duration() == 100000.f,"Real Kroney elapsed event did not produce the observed Whirley");
+    waitStep(s,58);
+    const auto& carrier = s.runtime().whirleys().front();
+    expect(s.step()->x == int(carrier.x()) && s.step()->y == int(double(carrier.y())-110) && s.step()->width == 330 && s.step()->height == 130 &&
+        s.step()->target && s.step()->target->x == int(double(carrier.x())+150) && s.step()->target->y == int(carrier.y()),
+        "Whirley introduction confused its local panel X with its global arrow target");
+    const auto carrierClocks = gameClocks(s.runtime()); const auto carrierRandom = s.runtime().randomPreview();
+    expect(s.runtime().scriptGates().countdown336 == 1,"Whirley introduction did not freeze the actual game");
+    expect(s.button(100) && s.runtime().scriptGates().countdown336 == 1,"Continue58 incorrectly copied Continue44's immediate unfreeze");
+    waitStep(s,59); continueTo(s,60); continueTo(s,61);
+    expect(gameClocks(s.runtime()) == carrierClocks && s.runtime().randomPreview() == carrierRandom,"Whirley explanation scenes advanced their frozen carrier or game clocks");
+    continueTo(s,62);
+    expect(s.step()->waitForGame && !s.button(100) && s.runtime().scriptGates().countdown336 == 0 &&
+        s.runtime().scriptGates().inputBlocked580 == 0 && s.runtime().whirleys().front().vx() == 0 && s.runtime().whirleys().front().vy() == 0 &&
+        s.runtime().whirleys().front().maximumX() == 0 && s.runtime().whirleys().front().maximumY() == 0,
+        "Stopped-carrier lesson did not zero all four native motion fields and resume the game");
+    const auto stoppedX = s.runtime().whirleys().front().x(), stoppedY = s.runtime().whirleys().front().y();
+    for (int tick = 0; tick < 12; ++tick) { s.update(); }
+    expect(s.runtime().whirleys().front().x() == stoppedX && s.runtime().whirleys().front().y() == stoppedY,
+        "Stopped carrier moved before a real shot");
+    unsigned carrierShots = 0;
+    for (int tick = 0; tick < 1500 && !s.runtime().whirleysShot(); ++tick) {
+        if (s.runtime().shots().loaded() && s.runtime().shots().flights().empty()) {
+            const auto carry = s.runtime().whirleys().front().carryCenter();
+            s.runtime().aim(carry.x,carry.y); if (s.runtime().click().flightId) { ++carrierShots; }
+        }
+        s.update();
+    }
+    expect(carrierShots > 0 && s.runtime().whirleysShot() == 1 && !s.runtime().whirleys().empty() &&
+        s.runtime().whirleys().front().phase() == Whirley::Phase::Shot && s.flow().state() == 62,
+        "Ordinary projectile did not hit the real carried-egg rectangle or lesson skipped departure");
+    for (int tick = 0; tick < 200 && !s.runtime().whirleys().empty(); ++tick) {
+        expect(s.flow().state() == 62,"Whirley lesson advanced while the shot carrier was still in its native list"); s.update();
+    }
+    expect(s.runtime().whirleys().empty() && s.flow().state() == 63,"Whirley lesson did not wait for complete off-screen departure");
+    waitStep(s,63); const auto afterCarrier = gameClocks(s.runtime()); const auto afterCarrierRandom = s.runtime().randomPreview();
+    continueTo(s,64); continueTo(s,65);
+    expect(s.runtime().sectionResetCount() == 1 && s.step()->y == 180 && s.step()->height == 130 &&
+        gameClocks(s.runtime()) == afterCarrier && s.runtime().randomPreview() == afterCarrierRandom && s.runtime().scriptGates().countdown336 == 1,
+        "Endless conclusion repeated reset or advanced the frozen game");
     expect(s.button(100),"Could not reach supported-prefix boundary");
     for (int tick = 0; tick < 30 && !s.unsupportedEntry(); ++tick) { s.update(); }
-    expect(s.unsupportedEntry() == 50 && s.flow().enteredState() == 49,"Unsupported Endless-mode replacement was faked");
+    expect(s.unsupportedEntry() == 66 && s.flow().enteredState() == 65,"Unsupported Stomped-mode replacement was faked");
     const auto ticks = s.runtime().ticks(); const auto cells = s.runtime().field().grid.cells;
     for (int tick = 0; tick < 50; ++tick) { s.update(); }
     expect(s.runtime().ticks() == ticks && s.runtime().field().grid.cells == cells,"Boundary did not freeze the verified prefix");

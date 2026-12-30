@@ -70,18 +70,20 @@ EndlessShotRequest EndlessShots::click(const EndlessShotGates& gates, const Fire
     ++acceptedClicks_; started_ = true;
     return result;
 }
-std::vector<EndlessImpact> EndlessShots::updateFlights(StompedGrid& grid, int width, const Attached& attached, const Resolved& resolved)
+std::vector<EndlessImpact> EndlessShots::updateFlights(StompedGrid& grid, int width, const Attached& attached, const Resolved& resolved, const EggFlight::DynamicCollision& dynamic)
 {
     std::vector<EndlessImpact> outcomes;
     for (std::size_t i = 0; i < flights_.size();) {
         auto& flight = flights_[i];
         const int beforeX = int(flight.egg.x());
-        flight.egg.update(grid,width);
+        flight.egg.update(grid,width,dynamic);
         if ((beforeX > 250 && flight.egg.x() < 250) || (beforeX < 250 && flight.egg.x() > 250)) {
             flight.foreground = false;
         }
         if (flight.egg.state() == EggFlight::State::Flying) { ++i; continue; }
         EndlessImpact impact{flight.id,flight.egg.type(),flight.egg.bonus(),flight.egg.state(),flight.egg.landing(),{}, {}};
+        // 0x4152F0 subtracts 16 before truncation; 0x415A20 adds it back.
+        impact.worldX = int(flight.egg.x()-16.f)+16; impact.worldY = int(flight.egg.y()-16.f)+16;
         if (impact.state == EggFlight::State::Attached) {
             if (attached) { attached(grid,flight.egg); }
             impact.resolution = resolveEggMatch(grid,impact.cell,impact.type);

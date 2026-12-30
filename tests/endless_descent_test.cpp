@@ -54,6 +54,21 @@ void overrides()
     fraction.update(99,0);
     expect(fraction.rate() == float(double(input)*1.25),"Fractional native float update changed precision");
 }
+void whirleyBounds()
+{
+    EndlessDescent d; d.setRate(0.3f); d.update(99,0);
+    const float rate = d.rate(); const auto ticks = d.cooldown();
+    d.whirleyShot();
+    expect(d.minimum() == float(double(0.04f)*double(1.2f)) && d.upperThreshold() == 205 && d.rate() == rate && d.cooldown() == ticks,"Whirley shot changed current rate/cooldown instead of bounds");
+    for (int i = 0; i < 50; ++i) { d.whirleyShot(); }
+    expect(d.minimum() == 0.6f && d.upperThreshold() == 250,"Whirley bounds did not saturate");
+    cooldown(d);
+    expect(d.update(251,0) == Change::Slower && d.rate() == 0.6f,"Slow branch ignored Whirley minimum above ordinary maximum");
+    cooldown(d);
+    expect(d.update(99,0) == Change::Faster && d.rate() == 0.5f,"Fast branch incorrectly clamped to Whirley minimum");
+    d.whirleyEscaped();
+    expect(d.minimum() == 0.06f && d.upperThreshold() == 200 && d.rate() == 0.5f && d.cooldown() == 100,"Escape did not retain rate/cooldown or used initial 0.04 minimum");
+}
 void invalid()
 {
     EndlessDescent descent;
@@ -68,6 +83,6 @@ void invalid()
 }
 int main()
 {
-    try { thresholds(); overrides(); invalid(); std::cout << "Endless descent thresholds, cooldown, literal overrides and float arithmetic passed\n"; return 0; }
+    try { thresholds(); overrides(); whirleyBounds(); invalid(); std::cout << "Endless descent thresholds, cooldown, literal overrides and float arithmetic passed\n"; return 0; }
     catch (const std::exception& e) { std::cerr << e.what() << '\n'; return 1; }
 }

@@ -53,6 +53,22 @@ const char* const messages[] = {
     "BUT_ALL_IS_NOT_LOST__THERES_A_LITTLE_BUTTON_OVER_HERE_THAT_YOU_CAN_USE_TO_SAVE_YOUR_GAME_WHEN_THINGS_GET_HAIRY",
     "THAT_MEANS_YOU_CAN_SAVE_YOUR_GAME_AND_CONTINUE_IT_FROM_THE_MAIN_MENU_AT_ANY_TIME",
     "AND_THATS_HOW_TO_PLAY_DYNOMITE__YOU_CAN_QUIT_THE_TUTORIAL_NOW_BY_CLICKING_THE_NEW_GAME_BUTTON_OR_STICK_AROUND_AND_ILL_TELL_YOU_ABOUT_EACH_OF_THE_GAME_TYPES",
+    "", // 50 replaces the game and immediately advances without a presentation.
+    "OKAY__GLAD_YOU_COULD_STICK_AROUND__WHEN_YOU_START_A_NEW_GAME_YOU_GET_A_CHOICE_OF_FOUR_GAMES_TO_PLAY__ENDLESS_PUZZLE__STOMPED_PUZZLE__FOSSIL_CHALLENGE__AND_TIME_TRIAL",
+    "SO_LETS_TALK_ABOUT_ENDLESS_PUZZLES",
+    "IN_THE_ENDLESS_PUZZLE_YOU_ARE_FACED_WITH_AN_EVER_DESCENDING_WALL_OF_EGGS__YOUR_GOAL_IS_TO_KEEP_THEM_ABOVE_THE_WARNING_LINE",
+    "LETS_TRY_IT_FOR_A_FEW_SECONDS__FIRE_AWAY",
+    "ITS_EASY_ENOUGH__BUT_THERES_A_CATCH__AS_YOU_CLEAR_AWAY_MORE_EGGS_THE_PUZZLE_WILL_START_FALLING_FASTER_BUT_IF_THE_EGGS_GET_TOO_LOW_ITLL_SLOW_DOWN_AGAIN",
+    "AND_YOU_NEED_TO_KEEP_AN_EYE_ON_KRONEYS_HOURGLASS",
+    "LET_ME_SPEED_UP_KRONEY_A_BIT__AND_WATCH_WHAT_HE_DOES_AS_THE_SAND_RUNS_OUT",
+    "THIS_IS_WHIRLEY",
+    "WHIRLEY_APPEARS_IN_ENDLESS_PUZZLES_CARRYING_AN_EGG_COLOR_THATS_NOT_ON_THE_SCREEN",
+    "IF_WHIRLEY_GETS_TO_THE_TOP_OF_THE_SCREEN_HELL_ADD_THAT_EGG_TO_THE_PUZZLE__THE_MORE_COLORS_IN_THE_PUZZLE_THE_HARDER_IT_IS_TO_GET_GROUPS_OF_THREE_OR_MORE",
+    "SO_WHEN_YOU_SEE_WHIRLEY_YOU_CAN_SHOOT_AT_HIS_EGG__THIS_PREVENTS_A_NEW_EGG_FROM_GETTING_ADDED_TO_THE_PUZZLE",
+    "GO_AHEAD__IVE_STOPPED_WHIRLEY_IN_HIS_TRACKS__LET_HIM_HAVE_IT",
+    "NICE__BUT_WHEN_YOU_SHOOT_WHIRLEY_THE_PUZZLE_SPEEDS_UP_VERY_SLIGHTLY__IT_WONT_SLOW_DOWN_AGAIN_UNTIL_WHIRLEY_MANAGES_TO_GET_TO_THE_TOP",
+    "SO_ITS_YOUR_CHOICE__DO_YOU_WANT_A_FASTER_PUZZLE_OR_DO_YOU_WANT_MORE_EGGS",
+    "THATS_THE_ENDLESS_PUZZLE__IT_CAN_BE_VERY_EASY_OR_VERY_HARD_DEPENDING_ON_HOW_YOU_CHOOSE_TO_PLAY",
 };
 TutorialStep presentation(int state)
 {
@@ -97,6 +113,18 @@ TutorialStep presentation(int state)
     case 46: step.x=300; step.y=160; step.width=300; step.height=150; break;
     case 47: step.x=30; step.y=280; step.width=470; step.height=150; step.insetX=50; step.target=TutorialPoint{45,296}; break;
     case 48: case 49: step.y=180; step.height=150; break;
+    case 51: case 55: step.y=200; step.height=150; break;
+    case 52: step.y=180; step.height=150; break;
+    case 53: step.y=200; step.height=175; step.insetY=25; step.target=TutorialPoint{395,40}; break;
+    case 54: step.y=40; step.height=150; step.waitForGame=true; break;
+    case 56: step.x=400; step.y=170; step.width=330; step.height=125; step.insetY=25; step.target=TutorialPoint{569,103}; break;
+    case 57: step.x=350; step.y=200; step.width=330; step.waitForGame=true; break;
+    case 58: step.width=330; step.height=130; break; // Coordinates are sampled from the actual carrier on entry.
+    case 59: step.y=200; step.height=130; break;
+    case 60: step.y=150; step.height=130; break;
+    case 61: case 62: step.y=160; step.height=130; step.waitForGame=state==62; break;
+    case 63: case 64: step.y=170; step.height=130; break;
+    case 65: step.y=180; step.height=130; break;
     default: break;
     }
     return step;
@@ -120,20 +148,31 @@ TutorialObservations TutorialSession::observe() const
     observations.game180 = int(runtime_.shots().acceptedClicks());
     observations.gameOver305 = runtime_.motion().phase() == EndlessMotion::Phase::GameOver ? 1 : 0;
     observations.gameOverAlpha = int(runtime_.motion().gameOverAlpha());
+    observations.whirleyCount = int(runtime_.whirleys().size());
+    if (!runtime_.whirleys().empty()) { observations.firstWhirleyY = runtime_.whirleys().front().y(); }
     return observations;
 }
 std::optional<TutorialFlow::Entry> TutorialSession::enter(int state, TutorialObservations& observations)
 {
-    if (state < 0 || state > 49) { return {}; }
+    if (state < 0 || state > 65) { return {}; }
     if (state == 0) { step_.reset(); observations=observe(); return TutorialFlow::Entry{}; }
+    if (state == 50) {
+        runtime_.resetForTutorialSection();
+        auto gates = runtime_.scriptGates(); gates.inputBlocked580=1; gates.aimOnly128=1; gates.countdown336=0;
+        runtime_.setGates(gates); step_.reset(); observations=observe(); return TutorialFlow::Entry{};
+    }
+    if ((state == 58 || state == 62) && runtime_.whirleys().empty()) { return {}; }
     auto gates = runtime_.scriptGates();
     if (state == 11 || state == 23 || state == 36 || state == 38) {
         runtime_.editMotion().setReady(true); runtime_.editMotion().setEntryTarget(-35);
     }
     if (state == 12) { gates.inputBlocked580=0; gates.aimOnly128=1; runtime_.clearScriptedGrid(); }
-    else if (state == 13 || state == 16 || state == 21 || state == 27 || state == 28 || state == 39 || state >= 43) { gates.inputBlocked580=0; gates.aimOnly128=0; }
-    else if (state >= 14) { gates.inputBlocked580=1; gates.aimOnly128=1; }
-    if (state == 44 || state >= 46) { gates.countdown336=1; }
+    else if (state == 13 || state == 16 || state == 21 || state == 27 || state == 28 || state == 39 || (state >= 43 && state <= 49)) { gates.inputBlocked580=0; gates.aimOnly128=0; }
+    else if (state >= 14 && state <= 49) { gates.inputBlocked580=1; gates.aimOnly128=1; }
+    if (state == 44 || (state >= 46 && state <= 49)) { gates.countdown336=1; }
+    if ((state >= 51 && state <= 53) || state == 55) { gates.inputBlocked580=1; gates.aimOnly128=1; gates.countdown336=0; }
+    if (state == 54 || state == 62) { gates.inputBlocked580=0; gates.aimOnly128=0; gates.countdown336=0; }
+    if ((state >= 58 && state <= 61) || (state >= 63 && state <= 65)) { gates.countdown336=1; }
     runtime_.setGates(gates);
     if (const auto recipe = tutorialStaticScene(unsigned(state))) {
         runtime_.clearScriptedGrid();
@@ -162,7 +201,14 @@ std::optional<TutorialFlow::Entry> TutorialSession::enter(int state, TutorialObs
         if (state == 41) { grid.setEggTypeLimit(4); }
     }
     if (state == 38) { runtime_.beginScriptedCharge(2,1); }
+    if (state == 57) { runtime_.editKroney().setDuration(10.f); }
+    if (state == 62) { runtime_.stopFirstTutorialWhirley(); }
     step_ = presentation(state);
+    if (state == 58) {
+        const auto& bird = runtime_.whirleys().front();
+        step_->x=int(bird.x()); step_->y=int(double(bird.y())-110.0);
+        step_->target=TutorialPoint{int(double(bird.x())+150.0),int(bird.y())};
+    }
     observations = observe();
     return TutorialFlow::Entry{step_->waitForGame};
 }

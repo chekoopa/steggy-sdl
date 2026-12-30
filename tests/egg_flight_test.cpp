@@ -104,6 +104,25 @@ void testWallsAndGuards()
     finish(egg,grid);
     expect(egg.landing().row == 0,"Negative grid origin mapped incorrectly");
 }
+void testDynamicCollision()
+{
+    auto grid = emptyGrid(); const auto cells = grid.cells;
+    int live = 0, preview = 0;
+    const auto collision = [&](int, int, bool predicted) { if (predicted) { ++preview; } else { ++live; } return 8; };
+    auto egg = EggFlight::launch(250,0,2,7);
+    const auto landing = egg.predictLanding(grid,306,collision);
+    const auto trace = egg.traceAim(grid,306,250,-1000,collision);
+    expect(landing && trace.landing && preview > 0 && live == 0 && grid.cells == cells && egg.y() == 457,"Preview hit Whirley, stopped trajectory or changed live grid");
+    egg.update(grid,306,collision);
+    expect(egg.state() == EggFlight::State::Intercepted && egg.y() == 447 && live == 80 && grid.cells == cells,"Kind8 did not finish ten substeps or placed an egg");
+    auto bomb = EggFlight::launch(250,0,0);
+    bomb.update(grid,306,collision);
+    expect(bomb.state() == EggFlight::State::Flying && bomb.y() == 447,"Whirley collision destroyed a bomb");
+    grid.originY = 435;
+    egg = EggFlight::launch(250,0,2);
+    egg.update(grid,306,collision);
+    expect(egg.state() == EggFlight::State::Attached,"Kind8 overrode ceiling collision priority");
+}
 void testBombImpactAndPrediction()
 {
     for (const int angle : {0,60,300}) {
@@ -127,7 +146,7 @@ void testBombImpactAndPrediction()
 } // namespace
 int main()
 {
-    try { testAimAndSpeed(); testCeilingAndGrid(); testWallsAndGuards(); testBombImpactAndPrediction(); }
+    try { testAimAndSpeed(); testCeilingAndGrid(); testWallsAndGuards(); testDynamicCollision(); testBombImpactAndPrediction(); }
     catch (const std::exception& error) { std::cerr << error.what() << '\n'; return 1; }
     std::cout << "Aim, flight, wall reflection and grid insertion checks passed\n";
 }

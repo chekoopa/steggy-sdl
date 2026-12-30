@@ -15,7 +15,9 @@ void validate(const StompedGrid& grid)
 }
 }
 EndlessRuntime::EndlessRuntime(int difficulty, std::uint32_t seed, bool tutorial)
-    : random_(seed>>1,seed), field_(makeEndlessField(difficulty,[this] { return random_.fallback(); },tutorial)),
+    : EndlessRuntime(difficulty,EggRandom(seed>>1,seed),tutorial) {}
+EndlessRuntime::EndlessRuntime(int difficulty, EggRandom random, bool tutorial)
+    : random_(std::move(random)), field_(makeEndlessField(difficulty,[this] { return random_.fallback(); },tutorial)),
       queue_(field_.pendingBonus), shots_(field_.center), kroney_(field_.kroneySeconds)
 {
     cachedBottom_ = int(int(double(field_.grid.lastRow)*33.0-16.0)+double(field_.grid.originY));
@@ -26,6 +28,13 @@ EndlessRuntime::EndlessRuntime(int difficulty, std::uint32_t seed, bool tutorial
     shots_.reset(loaded,held);
     tutorial_ = tutorial;
     if (tutorial) { gates_.inputBlocked580 = 1; }
+}
+void EndlessRuntime::resetForTutorialSection()
+{
+    const auto phase = widthPhase_;
+    const auto generation = sectionResetCount_+1;
+    *this = EndlessRuntime(1,random_,true);
+    widthPhase_ = phase; sectionResetCount_ = generation;
 }
 std::optional<QueuedEgg> EndlessRuntime::nextCharge()
 {
@@ -130,6 +139,10 @@ void EndlessRuntime::destroyEgg(const RemovedEgg& egg, bool destroyed)
 }
 void EndlessRuntime::resolveImpact(const EndlessImpact& impact)
 {
+    if (impact.state == EggFlight::State::Intercepted) {
+        destroyAirborneEgg(impact.worldX,impact.worldY,impact.type);
+        return;
+    }
     const auto next = [this] { return random_.fallback(); };
     const bool bomb = impact.type == 0 && impact.state == EggFlight::State::Detonated;
     if (bomb) {
@@ -150,6 +163,14 @@ void EndlessRuntime::resolveImpact(const EndlessImpact& impact)
         removeDynamite(egg.position,false);
     }
     if (impact.recoilY) { recoilY_ = *impact.recoilY; }
+}
+void EndlessRuntime::destroyAirborneEgg(int x, int y, unsigned type)
+{
+    debris_.destroy(x,y,type,bonusMask_,[this] { return random_.fallback(); },[this] { return nextSceneOrder_++; });
+    for (unsigned piece = 0; piece < 4; ++piece) {
+        shells_.emplace_back(x,y,type,piece); shells_.back().drawOrder = nextSceneOrder_++;
+        if (!shells_.back().update()) { shells_.pop_back(); }
+    }
 }
 void EndlessRuntime::updateEffects()
 {
@@ -217,7 +238,7 @@ void EndlessRuntime::update()
 {
     if (paused_ || gates_.countdown336 > 0 || gates_.dialog340) { return; }
     validate(field_.grid);
-    ++ticks_; impacts_.clear(); crushed_.clear();
+    ++ticks_; impacts_.clear(); crushed_.clear(); whirleyAwards_.clear();
     const auto next = [this] { return random_.fallback(); };
     pointAwards_ = bonuses_.updateActive(65); bonusMask_ = bonuses_.mask();
     for (const auto& award : pointAwards_) {
@@ -241,7 +262,11 @@ void EndlessRuntime::update()
     if (shots_.started() && motion_.phase() != EndlessMotion::Phase::GameOver) { ++gameTime_; }
     impacts_ = shots_.updateFlights(field_.grid,field_.width,[&](StompedGrid& grid, const EggFlight& egg) {
         placeGeneratedEgg(grid,field_.dynamites,egg.landing(),egg.type(),egg.bonus(),next);
-    },[this](const EndlessImpact& impact) { resolveImpact(impact); });
+    },[this](const EndlessImpact& impact) { resolveImpact(impact); },[this](int x, int y, bool preview) {
+        for (auto& bird : whirleys_) { const int kind = int(bird.probe(x,y,!preview)); if (kind) { return kind; } }
+        return 0;
+    });
+    whirleySpeedRank_ = std::max(1,whirleySpeedRank_);
     field_.descent.update(field_.grid.originY,cachedBottom_);
     // Native 0x40D7B0 alternates this geometry stage even before the first shot.
     // Widen and Narrow are independent tests, in that order, with /2 truncation
@@ -252,8 +277,28 @@ void EndlessRuntime::update()
     }
     widthPhase_ = !widthPhase_;
     motion_.applyRaise(field_,cachedBottom_,bonusMask_);
+    for (auto& bird : whirleys_) {
+        const auto events = bird.update(field_.center,field_.width/2);
+        if (events.shot) {
+            destroyAirborneEgg(events.shotEggCenter.x,events.shotEggCenter.y,bird.eggType());
+            whirleyAwards_.push_back({events.shotEggCenter.x,events.shotEggCenter.y-50,25,true});
+            ++whirleysShot_; field_.descent.whirleyShot();
+        }
+        if (events.escaped) {
+            field_.grid.setEggTypeLimit(std::max(field_.grid.eggTypeLimit(),bird.eggType()));
+            field_.descent.whirleyEscaped(); whirleySpeedRank_ = 0;
+            const auto palette = field_.grid.eggTypeLimit();
+            const double factor = palette == 3 ? 10 : palette == 4 ? 5 : palette == 5 ? 2.5 : palette == 6 ? 1 : palette == 7 ? 0.5 : 0.25;
+            field_.hatchPeriodTicks = unsigned(200.0*factor);
+        }
+        if (events.removedShot) { ++whirleySpeedRank_; }
+    }
+    whirleys_.erase(std::remove_if(whirleys_.begin(),whirleys_.end(),[](const auto& bird) { return !bird.alive(); }),whirleys_.end());
     kroneyEvents_ = kroney_.update(shots_.started(),motion_.phase() == EndlessMotion::Phase::Playing ? 0 : 1);
-    if (kroneyEvents_.elapsed) { ++kroneyElapsedEvents_; } // Whirley creation is not implemented by this diagnostic.
+    if (kroneyEvents_.elapsed) {
+        ++kroneyElapsedEvents_;
+        whirleys_.push_back(Whirley::spawn(field_.center,field_.width/2,whirleySpeedRank_,field_.grid.eggTypeLimit()+1,next));
+    }
     const auto move = motion_.finishTick(field_,shots_.started(),dangerTicks_,next);
     if (move.beganGameOver) { recoilY_ = 60; }
     // Collection icons live in game+208, after projectile-created effects.

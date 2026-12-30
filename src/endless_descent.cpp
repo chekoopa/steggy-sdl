@@ -2,6 +2,17 @@
 #include <cmath>
 #include <limits>
 #include <stdexcept>
+#include <algorithm>
+
+void EndlessDescent::whirleyShot()
+{
+    minimum_ = std::min(float(double(minimum_)*double(1.2f)),0.6f);
+    upperThreshold_ = std::min(upperThreshold_+5,250);
+}
+void EndlessDescent::whirleyEscaped()
+{
+    minimum_ = 0.06f; upperThreshold_ = 200;
+}
 
 void EndlessDescent::setRate(float rate)
 {
@@ -19,9 +30,9 @@ EndlessDescent::Change EndlessDescent::update(float gridY, int cachedBottom)
     }
     if (cooldown_ > 0) { --cooldown_; return Change::None; }
     const int bottom = int(position);
-    if (bottom > 200) {
+    if (bottom > upperThreshold_) {
         const double next = double(rate_)*0.5;
-        rate_ = next < double(0.04f) ? 0.04f : float(next);
+        rate_ = next < double(minimum_) ? minimum_ : float(next);
         cooldown_ = 100;
         return Change::Slower;
     }
