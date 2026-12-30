@@ -38,6 +38,7 @@ class EndlessShots {
 public:
     using Fired = std::function<void(unsigned)>;
     using Attached = std::function<void(StompedGrid&, const EggFlight&)>;
+    using Resolved = std::function<void(const EndlessImpact&)>;
     explicit EndlessShots(int centerX = 250);
     void reset(std::optional<QueuedEgg> loaded, std::optional<QueuedEgg> held);
     void load(QueuedEgg egg);
@@ -51,7 +52,9 @@ public:
     EndlessShotRequest click(const EndlessShotGates& gates, const Fired& fired = {});
     // Attached runs after EggFlight writes the cell and BEFORE matching. The
     // full backend uses it for native SetCell dynamite/RNG behavior.
-    std::vector<EndlessImpact> updateFlights(StompedGrid& grid, int width, const Attached& attached = {});
+    // Resolved runs for each impact before updating the next projectile, so
+    // destruction/Tank RNG remains interleaved with later SetCell callbacks.
+    std::vector<EndlessImpact> updateFlights(StompedGrid& grid, int width, const Attached& attached = {}, const Resolved& resolved = {});
     const std::optional<EggFlight>& loaded() const { return loaded_; }
     float loadedSpark() const { return loadedSpark_; }
     float& loadedSparkForDraw() { return loadedSpark_; }

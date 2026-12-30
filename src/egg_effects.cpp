@@ -110,7 +110,7 @@ unsigned EggDebris::update()
     updateList(whites); updateList(yolks); updateList(stars); updateList(hatchlings);
     return unsigned(babies-hatchlings.size());
 }
-void EggDebris::pointBonus(int centerX, int centerY, const NextRandom& next, const NextOrder& order)
+void EggDebris::pointBonus(int centerX, int centerY, const NextRandom& next, const NextOrder& order, bool updateImmediately)
 {
     for (unsigned i = 0; i < 40; ++i) {
         // Keep separate calls: C++ does not specify the evaluation order of function arguments.
@@ -120,7 +120,7 @@ void EggDebris::pointBonus(int centerX, int centerY, const NextRandom& next, con
         stars.emplace_back(centerX,centerY,frame,angle,radius);
         stars.back().drawOrder = order ? order() : 0;
         // New scene objects run on the projectile/active-effect tick, including removal.
-        if (!stars.back().update()) { stars.pop_back(); }
+        if (updateImmediately && !stars.back().update()) { stars.pop_back(); }
     }
 }
 void EggDebris::destroy(int centerX, int centerY, std::uint32_t cell, unsigned multiplierMask, const NextRandom& next,

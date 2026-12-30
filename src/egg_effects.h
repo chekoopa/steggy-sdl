@@ -68,7 +68,7 @@ public:
     unsigned update(); // Number of hatchlings removed at the off-screen boundary.
     void destroy(int centerX, int centerY, std::uint32_t cell, unsigned multiplierMask, const NextRandom& next,
         const NextOrder& order = {}, const std::function<void()>& collectBonus = {});
-    void pointBonus(int centerX, int centerY, const NextRandom& next, const NextOrder& order = {});
+    void pointBonus(int centerX, int centerY, const NextRandom& next, const NextOrder& order = {}, bool updateImmediately = true);
     std::vector<EggWhiteDrop> whites;
     std::vector<EggYolk> yolks;
     std::vector<EggWowStar> stars;

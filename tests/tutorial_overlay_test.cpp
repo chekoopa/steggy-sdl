@@ -28,7 +28,7 @@ public:
     }
     void update()
     {
-        session_.update(); view_.update(false); overlay_.sync(session_);
+        session_.update(); view_.update((session_.runtime().bonusMask()&1) != 0); overlay_.sync(session_);
     }
     void waitStep(int state, unsigned limit = 1000)
     {
@@ -69,7 +69,15 @@ public:
         expect(overlay_.takeRequest() == -1 && session_.step() && session_.step()->state == 1,
             "Mouse release after focus loss submitted a stale Continue");
     }
-    void capture(const char* name)
+    void expectNoContinue()
+    {
+        expect(session_.step() && session_.step()->waitForGame,"No-Continue check requires a practical lesson");
+        const auto bounds = overlay_.continueBounds();
+        expect(!overlay_.handleEvent(mouse(SDL_MOUSEBUTTONDOWN,bounds),true),"Practical lesson exposed Continue");
+        overlay_.handleEvent(mouse(SDL_MOUSEBUTTONUP,bounds),true);
+        expect(overlay_.takeRequest() == -1,"Practical lesson emitted a Continue request");
+    }
+    std::vector<std::uint32_t> capture(const char* name)
     {
         SDL_RenderSetClipRect(renderer_,nullptr);
         SDL_SetRenderDrawColor(renderer_,24,28,32,255); SDL_RenderClear(renderer_);
@@ -94,6 +102,27 @@ public:
         expect(image != nullptr,SDL_GetError());
         const int saved = SDL_SaveBMP(image,(output_/name).u8string().c_str()); SDL_FreeSurface(image);
         expect(saved == 0,SDL_GetError()); SDL_RenderSetClipRect(renderer_,nullptr);
+        return result;
+    }
+    void expectMarkedEggShake()
+    {
+        const auto& grid = session_.runtime().field().grid;
+        expect((grid.cell(4,3)&0x1ff) == 0x103,"Green demonstration did not mark its actual egg");
+        const auto original = capture("tutorial-25-ready.bmp");
+        // Native grid coordinates: field translation 150, left 250-width/2,
+        // odd-row stagger 16, egg center +16, and row pitch 33.
+        const int centerX = 150+250-session_.runtime().field().width/2+16+4*33+16;
+        const int centerY = int(grid.originY)+3*33;
+        unsigned changed = 0;
+        for (int attempt = 0; attempt < 4 && changed <= 20; ++attempt) {
+            const auto shaken = capture("tutorial-25-shake.bmp"); changed = 0;
+            for (int y = centerY-24; y <= centerY+24; ++y) { for (int x = centerX-24; x <= centerX+24; ++x) {
+                expect(x >= 0 && x < 640 && y >= 0 && y < 480,"Marked egg shake check is outside the visible field");
+                const auto index = std::size_t(y*640+x);
+                if (original[index] != shaken[index]) { ++changed; }
+            } }
+        }
+        expect(changed > 20,"Marked green egg did not visibly shake between Draw calls");
     }
     TutorialSession& session() { return session_; }
     TutorialOverlay& overlay() { return overlay_; }
@@ -141,10 +170,7 @@ int main(int argc, char** argv)
         expect(preview.session().step() && preview.session().step()->state == 16 && game.shots().loaded() && game.shots().loaded()->type() == 1,
             "Red lesson advanced without a match or did not load red");
         preview.capture("tutorial-16.bmp");
-        const auto oldBounds = preview.overlay().continueBounds();
-        expect(!preview.overlay().handleEvent(mouse(SDL_MOUSEBUTTONDOWN,oldBounds),true),"Practical lesson exposed Continue");
-        preview.overlay().handleEvent(mouse(SDL_MOUSEBUTTONUP,oldBounds),true);
-        expect(preview.overlay().takeRequest() == -1,"Practical lesson emitted a Continue request");
+        preview.expectNoContinue();
         game.aim(250,40); expect(bool(game.click().flightId),"Red demonstration could not launch an actual shot");
         preview.update(); preview.capture("tutorial-red-shot.bmp"); preview.waitStep(17);
         expect((game.field().grid.cell(4,3)&255) == 0 && (game.field().grid.cell(4,0)&255) == 2,
@@ -161,7 +187,72 @@ int main(int argc, char** argv)
             "Blue match did not clear its target and detach the red pair");
         preview.continueTo(23); preview.capture("tutorial-23.bmp");
         expect(game.field().grid.cell(4,4) == 18 && game.field().grid.cell(4,5) == 19,"Rock explanation did not install its actual grid");
-        std::cout << "Tutorial SDL real-assets frames, event-batch Continue, delay, focus cancellation, Draw invariants and real red/blue matches passed\n";
+        preview.continueTo(25); preview.capture("tutorial-25-entry.bmp");
+        expect(game.activeChargeSwap(),"Green recipe did not issue a real charge swap");
+        for (int tick = 0; tick < 300 && (game.activeChargeSwap() || game.field().grid.originY < -11); ++tick) { preview.update(); }
+        expect(game.shots().loaded() && game.shots().loaded()->type() == 3 && !game.shots().loaded()->bonus(),
+            "Green practical lesson did not load the expected ordinary green egg");
+        preview.expectMarkedEggShake(); preview.continueTo(27); preview.expectNoContinue(); preview.capture("tutorial-27.bmp");
+        game.aim(250,40); expect(bool(game.click().flightId),"Green baby demonstration could not launch an actual shot");
+        preview.update(); preview.capture("tutorial-green-shot.bmp"); preview.waitStep(28); preview.expectNoContinue();
+        expect(!game.debris().hatchlings.empty() && game.babiesHatched() == 1 && game.rewardsIssued() == 0,
+            "Green match did not create its real bonus baby before the natural reward");
+        preview.capture("tutorial-28-baby.bmp");
+        for (int tick = 0; tick < 70; ++tick) { preview.update(); }
+        expect(!game.debris().hatchlings.empty() && !game.rewardsIssued(),"Baby did not remain visible during its natural fall");
+        preview.capture("tutorial-28-fall.bmp");
+        for (int tick = 0; tick < 1000 && !game.rewardsIssued(); ++tick) { preview.update(); }
+        expect(game.rewardsIssued() == 1 && game.debris().hatchlings.empty() && game.pendingBonus() == 20 &&
+            preview.session().flow().state() == 28,"Baby did not reach its natural off-screen reward boundary");
+        preview.expectNoContinue(); preview.capture("tutorial-28-reward.bmp");
+        unsigned fired = 0;
+        for (int tick = 0; tick < 1500 && preview.session().flow().state() == 28; ++tick) {
+            if (game.shots().loaded()) { game.aim(250,40); if (game.click().flightId) { ++fired; } }
+            preview.update();
+        }
+        expect(fired >= 1 && preview.session().flow().state() == 29 && game.shots().loaded() && game.shots().loaded()->bonus() != 0,
+            "Reward lesson did not observe a bonus egg loaded through the real feeder");
+        const auto bonus = game.shots().loaded()->bonus(); preview.waitStep(29);
+        expect(game.shots().loaded()->bonus() == bonus && !game.activeChargeSwap() && !game.click().accepted,
+            "Bonus explanation changed the natural loaded bonus or failed to block firing");
+        preview.capture("tutorial-29-bonus.bmp");
+        for (int tick = 0; tick < 120; ++tick) { preview.update(); }
+        expect(game.shots().loaded() && game.shots().loaded()->bonus() == bonus && preview.session().flow().state() == 29,
+            "Settling the scene changed the explained bonus egg");
+        preview.capture("tutorial-29-settled.bmp"); preview.continueTo(30);
+        expect(game.shots().loaded()->bonus() == bonus && !game.click().accepted,"Bonus instructions changed the natural loaded bonus or enabled firing");
+        preview.capture("tutorial-30.bmp");
+        preview.continueTo(31); preview.capture("tutorial-31-entry.bmp");
+        expect(game.field().grid.lastRow == 9 && game.field().grid.eggTypeLimit() == 3 && game.field().dynamites.count() == 0,
+            "Bonus catalogue did not retain the native generated field without dynamite attachments");
+        for (int tick = 0; tick < 300 && game.field().grid.originY < -11; ++tick) { preview.update(); }
+        preview.capture("tutorial-31.bmp"); preview.continueTo(32); preview.capture("tutorial-32.bmp");
+        preview.continueTo(34); preview.capture("tutorial-34.bmp");
+        preview.continueTo(38); preview.capture("tutorial-38-entry.bmp");
+        expect(game.activeChargeSwap(),"Duration explanation did not request its Lightbulb charge through NextEgg");
+        for (int tick = 0; tick < 150 && game.activeChargeSwap(); ++tick) { preview.update(); }
+        expect(game.shots().loaded() && game.shots().loaded()->type() == 2 && game.shots().loaded()->bonus() == 1 && game.bonusMask() == 0,
+            "Duration explanation did not prepare a real blue Lightbulb egg before activation");
+        preview.capture("tutorial-38.bmp"); preview.continueTo(39); preview.expectNoContinue();
+        for (int tick = 0; tick < 300 && game.field().grid.originY < -11; ++tick) { preview.update(); }
+        expect(game.shots().loaded() && game.shots().loaded()->type() == 2 && game.shots().loaded()->bonus() == 1 && !game.activeChargeSwap(),
+            "Lightbulb practical lesson changed its already prepared charge");
+        preview.capture("tutorial-39.bmp"); game.aim(250,40);
+        expect(bool(game.click().flightId),"Lightbulb practical lesson could not fire its actual bonus egg");
+        preview.update(); preview.capture("tutorial-lightbulb-shot.bmp");
+        for (int tick = 0; tick < 200 && game.bonuses().collections().empty(); ++tick) { preview.update(); }
+        expect(game.bonuses().collections().size() == 1 && game.bonuses().collections().front().type == 1 &&
+            game.bonuses().collections().front().ticks == 19 && game.bonusMask() == 0 && preview.session().flow().state() == 39,
+            "Lightbulb shot did not create its native in-transit collection before activating");
+        preview.capture("tutorial-39-collection.bmp");
+        for (int tick = 0; tick < 9; ++tick) { preview.update(); }
+        expect(game.bonusMask() == 0 && preview.session().flow().state() == 39,"Lightbulb lesson advanced before collection arrival");
+        preview.capture("tutorial-39-collection-moving.bmp");
+        preview.waitStep(40);
+        expect((game.bonusMask()&1) && game.bonuses().active(1) && game.bonuses().collections().empty() && !game.click().accepted,
+            "Kroney orbit explanation did not follow actual Lightbulb activation");
+        preview.capture("tutorial-40.bmp");
+        std::cout << "Tutorial SDL real-assets frames, event-batch Continue, delay, focus cancellation, Draw invariants, egg shake and real red/blue/baby/reward/Lightbulb lessons passed\n";
         return 0;
     } catch (const std::exception& e) { std::cerr << e.what() << '\n'; return 1; }
 }

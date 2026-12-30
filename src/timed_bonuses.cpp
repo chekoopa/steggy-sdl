@@ -6,6 +6,10 @@
 
 void TimedBonuses::collect(const RemovedEgg& egg, const StompedGrid& grid, int width, std::uint64_t drawOrder)
 {
+    collectTo(egg,grid,width,250+width/2,190,drawOrder);
+}
+void TimedBonuses::collectTo(const RemovedEgg& egg, const StompedGrid& grid, int width, int targetX, int targetY, std::uint64_t drawOrder)
+{
     const auto type = (egg.cell >> 9) & 15;
     if (type == 0 || !supports(type)) { return; }
     const auto p = egg.position;
@@ -15,17 +19,17 @@ void TimedBonuses::collect(const RemovedEgg& egg, const StompedGrid& grid, int w
     }
     const int x = 250-width/2 + p.column*33 + (p.row%2 ? 16 : 0) + 16;
     const int y = int(double(grid.originY)+p.row*33) + 6;
-    const int targetX = 250+width/2;
     collections_.push_back({float(x),float(y),float(double(targetX-x)*double(0.05f)),
-        float(double(190-y)*double(0.05f)),20,type,drawOrder});
+        float(double(targetY-y)*double(0.05f)),20,type,drawOrder});
 }
-std::vector<BonusScoreAward> TimedBonuses::updateActive()
+std::vector<BonusScoreAward> TimedBonuses::updateActive(unsigned radiusLimit)
 {
+    if (radiusLimit != 45 && radiusLimit != 65) { throw std::invalid_argument("Unsupported native bonus orbit radius"); }
     std::vector<BonusScoreAward> awards;
     mask_ = 0;
     for (auto& effect : effects_) {
-        // Stomped mode is zero: 0x4038D0 clamps its orbit radius to 45, not 65.
-        effect.radius = std::min(45u,effect.radius+1);
+        // 0x4038D0 caps at 65; mode zero (Stomped) further caps at 45.
+        effect.radius = std::min(radiusLimit,effect.radius+1);
         --effect.remaining;
         if (effect.remaining < 0) { continue; }
         // 0x4038D0 invokes scoring and returns false immediately for IDs 8..10.
@@ -66,10 +70,10 @@ void TimedBonuses::clearEffects()
     effects_.clear();
     mask_ = 0;
 }
-std::pair<int,int> TimedBonuses::orbitPosition(const TimedBonusEffect& effect, int centerX) const
+std::pair<int,int> TimedBonuses::orbitPosition(const TimedBonusEffect& effect, int centerX, int centerY) const
 {
     const double radians = double(3.1415925f) * ((angle_+effect.offset)%360) / 180.0;
     const float s = float(std::sin(radians)), c = float(-std::cos(radians));
     // 0x403BA0 passes these as image top-left coordinates, without subtracting half-size.
-    return {int(centerX+double(s)*effect.radius),int(190+double(c)*effect.radius)};
+    return {int(centerX+double(s)*effect.radius),int(centerY+double(c)*effect.radius)};
 }

@@ -6,7 +6,8 @@
 // existing app MT at the point where row generation begins; this does not
 // simulate random draws made by the rest of the application constructor.
 struct EndlessField {
-    static constexpr int width = 306, halfWidth = 153, center = 250;
+    static constexpr int center = 250;
+    int width = 306; // Native game+104; Widen/Narrow leave center fixed.
     StompedGrid grid; // Shared grid storage; this is not a Stomped round.
     GridDynamites dynamites;
     GridHatchMarks hatchMarks;

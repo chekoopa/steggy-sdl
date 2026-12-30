@@ -78,9 +78,122 @@ void practicalLessons()
     continueTo(s,23);
     expect(s.runtime().field().grid.cell(4,4) == 18 && s.runtime().field().grid.cell(4,5) == 19 && s.runtime().gates().inputBlocked580 == 1,
         "Rock explanation or its game-input block differs");
-    continueTo(s,24); expect(s.button(100),"Could not reach supported-prefix boundary");
+    continueTo(s,25);
+    expect(s.step()->x == 330 && s.step()->y == 130 && s.step()->width == 380 && s.step()->height == 135 &&
+        s.step()->insetY == 35 && s.step()->target && s.step()->target->x == 415 && s.step()->target->y == 85,
+        "Shaking-egg explanation geometry changed");
+    expect((s.runtime().field().grid.cell(4,3)&0x1ff) == 0x103 && s.runtime().activeChargeSwap(),
+        "Green lesson did not retain the actual baby flag or issue its charge swap");
+    const auto& marks = s.runtime().field().hatchMarks.objects();
+    expect(!marks.empty() && marks.back().cell.column == 4 && marks.back().cell.row == 3 && marks.back().remaining == 100000000,
+        "Scripted baby marker did not retain its native lifetime");
+    continueTo(s,26);
+    expect(s.step()->insetY == 0 && !s.step()->target && !s.step()->waitForGame,"New scene retained the previous arrow/inset/wait flag");
+    continueTo(s,27);
+    expect(s.step()->waitForGame && !s.button(100) && s.runtime().field().grid.eggTypeLimit() == 2,
+        "Green practical lesson did not apply native wait or future palette");
+    for (int tick = 0; tick < 300 && (s.runtime().activeChargeSwap() || s.runtime().field().grid.originY < -11); ++tick) { s.update(); }
+    expect(s.runtime().shots().loaded() && s.runtime().shots().loaded()->type() == 3 && !s.runtime().shots().loaded()->bonus(),
+        "Green charge did not finish loading with its original bonus");
+    s.runtime().aim(250,40); expect(bool(s.runtime().click().flightId),"Green baby demonstration could not launch");
+    waitStep(s,28);
+    expect(s.step()->waitForGame && !s.button(100) && s.step()->target && s.step()->target->x == 275 &&
+        !s.runtime().debris().hatchlings.empty() && s.runtime().rewardsIssued() == 0,
+        "Baby match did not enter the real reward lesson before its off-screen reward");
+    for (int row = 0; row <= 2; ++row) { for (int column = 0; column < 15; ++column) {
+        const auto color = s.runtime().field().grid.cell(column,row)&255;
+        const bool present = (row%2 ? 16 : 0)+(column+1)*33 <= s.runtime().field().width;
+        expect(present ? color == 1 || color == 2 : color == 0,"Reward lesson did not generate three native two-color rows");
+    } }
+    for (int tick = 0; tick < 1000 && !s.runtime().rewardsIssued(); ++tick) { s.update(); }
+    expect(s.runtime().rewardsIssued() == 1 && s.runtime().debris().hatchlings.empty() &&
+        s.flow().state() == 28 && s.runtime().pendingBonus() == 20,
+        "Baby did not award a pending random bonus at its natural off-screen boundary");
+    unsigned fired = 0;
+    for (int tick = 0; tick < 1500 && s.flow().state() == 28; ++tick) {
+        if (s.runtime().shots().loaded()) {
+            s.runtime().aim(250,40);
+            if (s.runtime().click().flightId) { ++fired; }
+        }
+        s.update();
+    }
+    expect(fired >= 1 && s.flow().state() == 29 && s.runtime().shots().loaded() && s.runtime().shots().loaded()->bonus() != 0,
+        "Reward lesson did not wait for an actual bonus egg in the slingshot");
+    const auto bonus = s.runtime().shots().loaded()->bonus();
+    waitStep(s,29);
+    expect(s.runtime().shots().loaded()->bonus() == bonus && s.runtime().gates().inputBlocked580 == 1 &&
+        s.runtime().gates().aimOnly128 == 1 && !s.runtime().activeChargeSwap() && s.step()->x == 255 && s.step()->y == 305,
+        "Bonus explanation changed the naturally loaded egg or left input enabled");
+    continueTo(s,30);
+    expect(s.runtime().shots().loaded()->bonus() == bonus && !s.runtime().click().accepted && !s.step()->waitForGame,
+        "Bonus instructions replaced the loaded bonus or allowed firing");
+    continueTo(s,31);
+    expect(s.step()->x == 200 && s.step()->y == 150 && s.runtime().field().grid.eggTypeLimit() == 3 &&
+        s.runtime().field().grid.lastRow == 9 && s.runtime().field().dynamites.count() == 0,
+        "Bonus catalogue did not generate ten native rows and then clear their attachments");
+    unsigned illustrated = 0;
+    for (int row = 0; row < 100; ++row) { for (int column = 0; column < 15; ++column) {
+        const auto word = s.runtime().field().grid.cell(column,row); const auto color = word&255;
+        const bool present = row <= 9 && (row%2 ? 16 : 0)+(column+1)*33 <= s.runtime().field().width;
+        expect(present ? color >= 1 && color <= 3 : color == 0,"Bonus catalogue generated cells outside native row geometry");
+        unsigned expected = 0;
+        if (column == 3 && row == 7) { expected = 1; }
+        if (column == 1 && row == 5) { expected = 2; }
+        if (column == 7 && row == 6) { expected = 5; }
+        if (column == 5 && row == 4) { expected = 6; }
+        if (column == 3 && row == 4) { expected = 7; }
+        if (column == 6 && row == 2) { expected = 9; }
+        expect(((word>>9)&15) == expected,"Bonus catalogue assigned an item to the wrong original cell");
+        if (expected) { ++illustrated; }
+    } }
+    expect(illustrated == 6 && !s.runtime().click().accepted,"Bonus catalogue did not show all six items with blocked input");
+    continueTo(s,32);
+    expect(s.runtime().field().grid.eggTypeLimit() == 2 && s.step()->target && s.step()->target->x == 379 && s.step()->target->y == 227,
+        "Lightbulb explanation did not restore the future palette or native arrow");
+    continueTo(s,34);
+    expect(s.step()->width == 320 && s.step()->height == 135 && s.step()->insetY == 35,"Raise explanation geometry changed");
+    continueTo(s,36);
+    expect(s.runtime().motion().ready() && s.runtime().motion().entryTarget() == -35,"Narrow explanation skipped native readiness commands");
+    continueTo(s,38);
+    expect(s.step()->width == 520 && s.step()->height == 110 && !s.step()->target && s.runtime().activeChargeSwap() &&
+        s.runtime().motion().ready() && s.runtime().motion().entryTarget() == -35,
+        "Duration explanation did not start its new forced Lightbulb charge through NextEgg");
+    for (int tick = 0; tick < 150 && s.runtime().activeChargeSwap(); ++tick) { s.update(); }
+    expect(s.runtime().shots().loaded() && s.runtime().shots().loaded()->type() == 2 && s.runtime().shots().loaded()->bonus() == 1 &&
+        !s.runtime().click().accepted && s.runtime().bonusMask() == 0,
+        "Duration explanation failed to load blue with Lightbulb or activated it before a real match");
+    continueTo(s,39);
+    expect(s.step()->waitForGame && !s.button(100) && s.runtime().shots().loaded()->type() == 2 &&
+        s.runtime().shots().loaded()->bonus() == 1 && !s.runtime().activeChargeSwap(),
+        "Lightbulb practical lesson changed its already prepared charge");
+    for (int tick = 0; tick < 300 && s.runtime().field().grid.originY < -11; ++tick) { s.update(); }
+    s.runtime().aim(250,40); expect(bool(s.runtime().click().flightId),"Lightbulb practical lesson could not fire its actual bonus egg");
+    for (int tick = 0; tick < 200 && s.runtime().bonuses().collections().empty(); ++tick) { s.update(); }
+    expect(s.runtime().bonuses().collections().size() == 1 && s.runtime().bonuses().collections().front().type == 1 &&
+        s.runtime().bonuses().effects().empty() && s.runtime().bonusMask() == 0 && s.flow().state() == 39,
+        "Real Lightbulb match did not create an in-transit collection before activation");
+    const unsigned remaining = s.runtime().bonuses().collections().front().ticks;
+    expect(remaining == 19,"Newly collected Lightbulb skipped its native immediate first update");
+    const auto pausedTick = s.runtime().ticks(); s.setPaused(true);
+    for (int tick = 0; tick < 30; ++tick) { s.update(); }
+    expect(s.runtime().ticks() == pausedTick && s.runtime().bonuses().collections().front().ticks == remaining,
+        "Modal pause advanced the collection clock");
+    s.setPaused(false);
+    for (unsigned tick = 0; tick < remaining; ++tick) {
+        expect(s.flow().state() == 39 && s.runtime().bonusMask() == 0,"Lesson advanced while Lightbulb was still in transit"); s.update();
+    }
+    expect(s.runtime().bonuses().collections().empty() && s.runtime().bonuses().effects().size() == 1 &&
+        s.runtime().bonusMask() == 0 && s.flow().state() == 39,"Collection arrival skipped the next active-update flag delay");
+    s.update();
+    expect(s.flow().state() == 40 && (s.runtime().bonusMask()&1) && s.runtime().bonuses().active(1),
+        "Practical lesson did not advance on the actual active Lightbulb flag");
+    waitStep(s,40);
+    expect(s.step()->x == 400 && s.step()->y == 155 && s.step()->width == 320 && s.step()->height == 140 &&
+        s.step()->insetY == 30 && s.step()->target && s.step()->target->x == 563 && !s.runtime().click().accepted,
+        "Kroney orbit explanation geometry or input block changed");
+    expect(s.button(100),"Could not reach supported-prefix boundary");
     for (int tick = 0; tick < 30 && !s.unsupportedEntry(); ++tick) { s.update(); }
-    expect(s.unsupportedEntry() == 25 && s.flow().enteredState() == 24,"Unsupported baby scene was faked");
+    expect(s.unsupportedEntry() == 41 && s.flow().enteredState() == 40,"Unsupported losing-game scene was faked");
     const auto ticks = s.runtime().ticks(); const auto cells = s.runtime().field().grid.cells;
     for (int tick = 0; tick < 50; ++tick) { s.update(); }
     expect(s.runtime().ticks() == ticks && s.runtime().field().grid.cells == cells,"Boundary did not freeze the verified prefix");
@@ -88,6 +201,6 @@ void practicalLessons()
 }
 int main()
 {
-    try { introAndPause(); practicalLessons(); std::cout << "Tutorial session original intro/aim, charge swaps, real red/blue lessons, rocks, pause and support boundary passed\n"; return 0; }
+    try { introAndPause(); practicalLessons(); std::cout << "Tutorial session intro/aim, real red/blue/baby/reward/Lightbulb lessons, catalogue, collection order, pause and support boundary passed\n"; return 0; }
     catch (const std::exception& e) { std::cerr << e.what() << '\n'; return 1; }
 }

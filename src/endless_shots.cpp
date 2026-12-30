@@ -70,7 +70,7 @@ EndlessShotRequest EndlessShots::click(const EndlessShotGates& gates, const Fire
     ++acceptedClicks_; started_ = true;
     return result;
 }
-std::vector<EndlessImpact> EndlessShots::updateFlights(StompedGrid& grid, int width, const Attached& attached)
+std::vector<EndlessImpact> EndlessShots::updateFlights(StompedGrid& grid, int width, const Attached& attached, const Resolved& resolved)
 {
     std::vector<EndlessImpact> outcomes;
     for (std::size_t i = 0; i < flights_.size();) {
@@ -89,6 +89,7 @@ std::vector<EndlessImpact> EndlessShots::updateFlights(StompedGrid& grid, int wi
             impact.resolution = resolveBombBlast(grid,impact.cell);
             impact.recoilY = -50;
         }
+        if (resolved) { resolved(impact); }
         outcomes.push_back(std::move(impact));
         if (bandFlight_ == flight.id) { bandFlight_.reset(); launcher_.endFlight(); }
         flights_.erase(flights_.begin()+std::ptrdiff_t(i));

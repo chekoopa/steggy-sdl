@@ -22,7 +22,7 @@ int run(int argc, char** argv)
         }
         else if (argument == "--help") {
             std::cout << "dynomite-endless-preview [--data-dir PATH] [--tutorial] [--smoke-test]\n"
-                "Diagnostic Endless scene; --tutorial previews verified steps 0-24.\n"
+                "Diagnostic Endless scene; --tutorial previews verified steps 0-40.\n"
                 "Mouse aims/fires; Space/P pauses, R restarts, Escape exits.\n";
             return 0;
         } else { throw std::invalid_argument("Expected --data-dir PATH, --tutorial, --smoke-test or --help"); }
@@ -49,7 +49,7 @@ int run(int argc, char** argv)
     std::unique_ptr<TutorialOverlay> overlay;
     if (tutorial) {
         overlay = std::make_unique<TutorialOverlay>(renderer.get(),id,resources);
-        SDL_SetWindowTitle(window.get(),"Dynomite SDL - Tutorial preview (steps 0-24)");
+        SDL_SetWindowTitle(window.get(),"Dynomite SDL - Tutorial preview (steps 0-40)");
     }
     const auto game = [&]() -> EndlessRuntime& { return session ? session->runtime() : *standalone; };
     PlatformState platform(id,SDL_GetWindowFlags(window.get())&SDL_WINDOW_INPUT_FOCUS);
@@ -59,10 +59,11 @@ int run(int argc, char** argv)
     const SDL_Rect buttons[] = {{24,148,104,54},{26,414,97,31},{98,285,26,25}};
     const auto hit = [&](int x, int y) { const SDL_Point p{x,y}; for (int i = 0; i < 3; ++i) { if (SDL_PointInRect(&p,&buttons[i])) { return i; } } return -1; };
     const auto reset = [&] {
+        view.reset();
         if (tutorial) { session = std::make_unique<TutorialSession>(); overlay->takeRequest(); overlay->sync(*session); }
         else { standalone = std::make_unique<EndlessRuntime>(); }
         boundaryReported = false;
-        if (tutorial) { SDL_SetWindowTitle(window.get(),"Dynomite SDL - Tutorial preview (steps 0-24)"); }
+        if (tutorial) { SDL_SetWindowTitle(window.get(),"Dynomite SDL - Tutorial preview (steps 0-40)"); }
         clock.beginFrame(SDL_GetTicks64(),true); captured = -1;
     };
     const auto pause = [&] { game().setPaused(!game().paused()); clock.beginFrame(SDL_GetTicks64(),true); captured = -1; };

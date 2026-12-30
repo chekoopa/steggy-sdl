@@ -26,15 +26,16 @@ class TimedBonuses {
 public:
     static constexpr bool supports(unsigned type) { return type <= 10; } // Includes ordinary eggs (0).
     void collect(const RemovedEgg& egg, const StompedGrid& grid, int width, std::uint64_t drawOrder = 0);
+    void collectTo(const RemovedEgg& egg, const StompedGrid& grid, int width, int targetX, int targetY, std::uint64_t drawOrder = 0);
     // Point bonuses use the flags accumulated BEFORE their position in the active list.
-    std::vector<BonusScoreAward> updateActive(); // Before projectile updates.
+    std::vector<BonusScoreAward> updateActive(unsigned radiusLimit = 45); // Before projectile updates. Endless uses 65.
     void updateScene(); // Moving collection icons and the shared rotation clock.
     void clearEffects(); // Winning branch clears active effects, not in-transit icons.
     bool active(unsigned type = 1) const { return type >= 1 && type <= 7 && (mask_ & (1u << (type-1))); }
     unsigned mask() const { return mask_; }
     const std::vector<TimedBonusCollection>& collections() const { return collections_; }
     const std::vector<TimedBonusEffect>& effects() const { return effects_; }
-    std::pair<int,int> orbitPosition(const TimedBonusEffect& effect, int centerX) const;
+    std::pair<int,int> orbitPosition(const TimedBonusEffect& effect, int centerX, int centerY = 190) const;
 private:
     std::vector<TimedBonusCollection> collections_;
     std::vector<TimedBonusEffect> effects_;

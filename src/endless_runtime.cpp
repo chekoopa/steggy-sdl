@@ -62,21 +62,104 @@ void EndlessRuntime::placeScriptedEgg(EggCellPosition cell, unsigned type, unsig
 {
     placeGeneratedEgg(field_.grid,field_.dynamites,cell,type,bonus,[this] { return random_.fallback(); });
 }
-void EndlessRuntime::beginScriptedCharge(unsigned type)
+void EndlessRuntime::setScriptedBonus(EggCellPosition cell, unsigned bonus)
 {
-    if (type > 19) { throw std::invalid_argument("Unsupported Tutorial charge"); }
+    if (cell.column < 0 || cell.column >= StompedGrid::columns || cell.row < 0 || cell.row >= StompedGrid::rows || bonus > 10) {
+        throw std::invalid_argument("Unsupported Tutorial cell bonus");
+    }
+    auto& word = field_.grid.cells[std::size_t(cell.column*100+cell.row)];
+    word = (word&~0x1e00u)|(bonus<<9);
+}
+void EndlessRuntime::setScriptedHatch(EggCellPosition cell, int remaining)
+{
+    field_.hatchMarks.mark(field_.grid,cell,remaining);
+}
+void EndlessRuntime::generateScriptedRow(int row)
+{
+    generateEggRow(field_.grid,field_.dynamites,row,field_.width,[this] { return random_.fallback(); });
+}
+void EndlessRuntime::beginScriptedCharge(unsigned type, std::optional<unsigned> bonus)
+{
+    if (type > 19 || (bonus && *bonus > 10)) { throw std::invalid_argument("Unsupported Tutorial charge"); }
     auto egg = nextCharge();
     if (!egg) { throw std::runtime_error("Missing Tutorial charge"); }
-    egg->type = type; pendingSwap_ = egg; chargeSwap_.begin();
+    egg->type = type; if (bonus) { egg->bonus = *bonus; }
+    pendingSwap_ = egg; chargeSwap_.begin();
 }
 EndlessShotRequest EndlessRuntime::click()
 {
     if (paused_) { return {}; }
     return shots_.click(gates(),[this](unsigned type) { queue_.fired(type); });
 }
-void EndlessRuntime::removeAttachments(const std::vector<RemovedEgg>& eggs)
+void EndlessRuntime::removeDynamite(EggCellPosition cell, bool destroyed)
 {
-    for (const auto& egg : eggs) { field_.dynamites.take(egg.position); }
+    const auto dynamite = field_.dynamites.take(cell);
+    if (!dynamite) { return; }
+    const auto xy = GridDynamites::world(*dynamite,field_.grid,field_.width);
+    if (destroyed) {
+        constexpr float speeds[] = {0.15f,0.25f,0.3f,0.35f,0.5f};
+        explosions_.emplace_back(xy.first,xy.second,false,speeds[random_.fallback()%5]);
+        explosions_.back().drawOrder = nextSceneOrder_++; explosions_.back().update();
+    } else {
+        fallingDynamites_.emplace_back(xy.first,xy.second,dynamite->frame);
+        fallingDynamites_.back().drawOrder = nextSceneOrder_++;
+        if (!fallingDynamites_.back().update()) { fallingDynamites_.pop_back(); }
+    }
+}
+void EndlessRuntime::destroyEgg(const RemovedEgg& egg, bool destroyed)
+{
+    const auto p = egg.position;
+    const int x = 250-field_.width/2+p.column*33+(p.row%2 ? 16 : 0)+16;
+    const int y = int(double(field_.grid.originY)+p.row*33)+16;
+    if (egg.cell&0x100u) { ++babiesHatched_; }
+    // Shared 0x415A20 path: baby/yolk, whites, four shells, then dynamite.
+    // Collect at this point in the shared list, before baby/yolk and shells.
+    debris_.destroy(x,y,egg.cell,bonusMask_,[this] { return random_.fallback(); },[this] { return nextSceneOrder_++; },[&] {
+        const auto target = bonusTarget();
+        bonuses_.collectTo(egg,field_.grid,field_.width,target.first,target.second,nextSceneOrder_++);
+    });
+    const auto type = egg.cell&255;
+    if (type >= 1 && type <= 20) {
+        for (unsigned piece = 0; piece < 4; ++piece) {
+            shells_.emplace_back(x,y,type,piece); shells_.back().drawOrder = nextSceneOrder_++;
+            if (!shells_.back().update()) { shells_.pop_back(); }
+        }
+    }
+    removeDynamite(p,destroyed);
+}
+void EndlessRuntime::resolveImpact(const EndlessImpact& impact)
+{
+    const auto next = [this] { return random_.fallback(); };
+    const bool bomb = impact.type == 0 && impact.state == EggFlight::State::Detonated;
+    if (bomb) {
+        tank_.react(100,dangerTicks_ != 0,next);
+        const auto explode = [&](EggCellPosition p, bool large) {
+            const int x = 250-field_.width/2+p.column*33+(p.row%2 ? 16 : 0)+16;
+            const int y = int(double(field_.grid.originY)+p.row*33)+16;
+            explosions_.emplace_back(x,y,large); explosions_.back().drawOrder = nextSceneOrder_++;
+            explosions_.back().update();
+        };
+        explode(impact.cell,true);
+        for (const auto p : impact.resolution.bombTargets) { explode(p,false); }
+    }
+    for (const auto& egg : impact.resolution.matched) { destroyEgg(egg,true); }
+    if (!bomb && !impact.resolution.matched.empty()) { tank_.react(unsigned(impact.resolution.matched.size()),dangerTicks_ != 0,next); }
+    for (const auto& egg : impact.resolution.detached) {
+        falling_.emplace_back(egg,field_.grid,field_.width); falling_.back().sceneOrder = nextSceneOrder_++;
+        removeDynamite(egg.position,false);
+    }
+    if (impact.recoilY) { recoilY_ = *impact.recoilY; }
+}
+void EndlessRuntime::updateEffects()
+{
+    // The carrier requests its next egg before expired hatchlings grant a
+    // coalesced game+264=20 reward. It becomes eligible on a later request.
+    const auto rewards = debris_.update();
+    if (rewards) { queue_.reward(); field_.pendingBonus = queue_.pendingBonus(); rewardsIssued_ += rewards; }
+    const auto update = [](auto& list) {
+        list.erase(std::remove_if(list.begin(),list.end(),[](auto& item) { return !item.update(); }),list.end());
+    };
+    update(explosions_); update(shells_); update(fallingDynamites_); update(falling_);
 }
 void EndlessRuntime::sampleGrid()
 {
@@ -102,7 +185,8 @@ void EndlessRuntime::sampleGrid()
                 }
             }
         }
-        removeAttachments(crushed_);
+        // 0x416F16 masks the baby/bonus bits before crushing effects.
+        for (const auto& egg : crushed_) { destroyEgg({egg.position,egg.cell&255},false); }
         return;
     }
     // 0x4174C0 counts ordinary cells in the last eleven rows, trims the
@@ -134,36 +218,46 @@ void EndlessRuntime::update()
     validate(field_.grid);
     ++ticks_; impacts_.clear(); crushed_.clear();
     const auto next = [this] { return random_.fallback(); };
+    pointAwards_ = bonuses_.updateActive(65); bonusMask_ = bonuses_.mask();
+    for (const auto& award : pointAwards_) {
+        (void)award;
+        const auto target = bonusTarget();
+        // Born before the common effect stage: that stage supplies their
+        // first update. Projectile-created stars instead update immediately.
+        debris_.pointBonus(target.first,target.second,next,[this] { return nextSceneOrder_++; },false);
+    }
     if (chargeSwap_.update() && pendingSwap_) { shots_.load(*pendingSwap_); pendingSwap_.reset(); }
     shots_.setChargeOffset(chargeSwap_.offset());
     shots_.beginTick();
     shots_.updateFeeder([this] { return nextCharge(); },motion_.phase() == EndlessMotion::Phase::GameOver,
         motion_.phase() != EndlessMotion::Phase::Playing,shots_.started());
     tank_.update(next);
+    updateEffects();
     field_.hatchMarks.updateWithPeriod(field_.grid,field_.width,field_.hatchPeriodTicks,next);
     field_.dynamites.update();
     sampleGrid();
-    // Common scene updates occur before entrance and new projectile impacts.
-    falling_.erase(std::remove_if(falling_.begin(),falling_.end(),[](FallingEgg& egg) { return !egg.update(); }),falling_.end());
     motion_.updateEntrance(field_.grid);
     if (shots_.started() && motion_.phase() != EndlessMotion::Phase::GameOver) { ++gameTime_; }
     impacts_ = shots_.updateFlights(field_.grid,field_.width,[&](StompedGrid& grid, const EggFlight& egg) {
         placeGeneratedEgg(grid,field_.dynamites,egg.landing(),egg.type(),egg.bonus(),next);
-    });
-    for (const auto& impact : impacts_) {
-        removeAttachments(impact.resolution.matched);
-        removeAttachments(impact.resolution.detached);
-        for (const auto& egg : impact.resolution.detached) { falling_.emplace_back(egg,field_.grid,field_.width); }
-        if (impact.recoilY) { recoilY_ = *impact.recoilY; }
-        if (impact.type == 0 && impact.state == EggFlight::State::Detonated) { tank_.react(100,dangerTicks_ != 0,next); }
-        else if (!impact.resolution.matched.empty()) { tank_.react(unsigned(impact.resolution.matched.size()),dangerTicks_ != 0,next); }
-    }
+    },[this](const EndlessImpact& impact) { resolveImpact(impact); });
     field_.descent.update(field_.grid.originY,cachedBottom_);
+    // Native 0x40D7B0 alternates this geometry stage even before the first shot.
+    // Widen and Narrow are independent tests, in that order, with /2 truncation
+    // coming from the current width rather than a separate moved center.
+    if (!widthPhase_) {
+        if (bonusMask_&32) { field_.width = std::min(437,field_.width+1); }
+        if (bonusMask_&64) { field_.width = std::max(202,field_.width-1); }
+    }
+    widthPhase_ = !widthPhase_;
     motion_.applyRaise(field_,cachedBottom_,bonusMask_);
     kroneyEvents_ = kroney_.update(shots_.started(),motion_.phase() == EndlessMotion::Phase::Playing ? 0 : 1);
     if (kroneyEvents_.elapsed) { ++kroneyElapsedEvents_; } // Whirley creation is not implemented by this diagnostic.
     const auto move = motion_.finishTick(field_,shots_.started(),dangerTicks_,next);
     if (move.beganGameOver) { recoilY_ = 60; }
+    // Collection icons live in game+208, after projectile-created effects.
+    // A just-created icon consumes its first of 20 updates on this same tick.
+    bonuses_.updateScene();
 }
 int EndlessRuntime::takeDrawRecoil()
 {

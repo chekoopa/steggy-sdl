@@ -5,11 +5,13 @@
 #include "tank.h"
 #include "kroney.h"
 #include "round_arrival.h"
+#include "egg_effects.h"
+#include "timed_bonuses.h"
 #include <utility>
 
 // Diagnostic runtime for the verified Endless field/shot stages. This does
-// not yet implement scoring, earned bonus activation, Whirley, particle
-// callbacks, charge-flash timers, results or native/DSV saves. Initialization
+// not yet implement scoring, Whirley,
+// charge-flash timers, results or native/DSV saves. Initialization
 // starts at field generation; whole-application constructor RNG equivalence is
 // not claimed. Draw must not call update(); takeDrawRecoil is the explicit
 // native per-draw clock and legacy sling drawing may retain its hand state.
@@ -24,8 +26,10 @@ public:
     void setGates(EndlessShotGates value) { gates_ = value; }
     EndlessShotGates gates() const;
     const EndlessShotGates& scriptGates() const { return gates_; } // Excludes derived swap/loss gates.
-    void setBonusMask(unsigned value) { bonusMask_ = value; } // Literal diagnostic/Tutor command.
     unsigned bonusMask() const { return bonusMask_; }
+    const TimedBonuses& bonuses() const { return bonuses_; }
+    std::pair<int,int> bonusTarget() const { return {field_.center+field_.width/2-12,int(double(kroney_.bodyY())-4.0)}; }
+    const std::vector<BonusScoreAward>& pointAwards() const { return pointAwards_; } // Scoring owner remains separate.
     const EndlessField& field() const { return field_; }
     EndlessField& editField() { return field_; } // Explicit script setup, not an ordinary player command.
     const EndlessMotion& motion() const { return motion_; }
@@ -40,6 +44,13 @@ public:
     const std::vector<FallingEgg>& fallingEggs() const { return falling_; }
     const std::vector<EndlessImpact>& impacts() const { return impacts_; }
     const std::vector<RemovedEgg>& crushedEggs() const { return crushed_; }
+    const EggDebris& debris() const { return debris_; }
+    const std::vector<EggExplosion>& explosions() const { return explosions_; }
+    const std::vector<EggShellFragment>& shells() const { return shells_; }
+    const std::vector<FallingDynamite>& fallingDynamites() const { return fallingDynamites_; }
+    unsigned pendingBonus() const { return queue_.pendingBonus(); }
+    std::uint64_t rewardsIssued() const { return rewardsIssued_; }
+    std::uint64_t babiesHatched() const { return babiesHatched_; }
     std::uint64_t ticks() const { return ticks_; }
     std::uint64_t gameTime() const { return gameTime_; }
     int cachedBottom() const { return cachedBottom_; }
@@ -51,13 +62,19 @@ public:
     std::pair<unsigned,std::uint32_t> randomPreview() const; // Passive test/diagnostic probe.
     void clearScriptedGrid();
     void placeScriptedEgg(EggCellPosition cell, unsigned type, unsigned bonus = 0);
-    void beginScriptedCharge(unsigned type);
+    void setScriptedBonus(EggCellPosition cell, unsigned bonus);
+    void setScriptedHatch(EggCellPosition cell, int remaining);
+    void generateScriptedRow(int row);
+    void beginScriptedCharge(unsigned type, std::optional<unsigned> bonus = {});
     void aimScripted(int pointerX, int pointerY);
     bool activeChargeSwap() const { return chargeSwap_.active(); }
 private:
     std::optional<QueuedEgg> nextCharge();
     void sampleGrid();
-    void removeAttachments(const std::vector<RemovedEgg>& eggs);
+    void removeDynamite(EggCellPosition cell, bool destroyed);
+    void destroyEgg(const RemovedEgg& egg, bool destroyed);
+    void resolveImpact(const EndlessImpact& impact);
+    void updateEffects();
     EggRandom random_;
     EndlessField field_;
     EndlessEggQueue queue_;
@@ -74,7 +91,15 @@ private:
     bool paused_ = false, flash_ = false;
     std::uint64_t ticks_ = 0, gameTime_ = 0;
     std::uint64_t kroneyElapsedEvents_ = 0;
+    std::uint64_t nextSceneOrder_ = 0, rewardsIssued_ = 0, babiesHatched_ = 0;
     std::vector<FallingEgg> falling_;
+    EggDebris debris_;
+    TimedBonuses bonuses_;
+    std::vector<BonusScoreAward> pointAwards_;
+    bool widthPhase_ = false; // Standalone diagnostic clock; the native app shares this phase between Endless games.
+    std::vector<EggExplosion> explosions_;
+    std::vector<EggShellFragment> shells_;
+    std::vector<FallingDynamite> fallingDynamites_;
     std::vector<EndlessImpact> impacts_;
     std::vector<RemovedEgg> crushed_;
 };

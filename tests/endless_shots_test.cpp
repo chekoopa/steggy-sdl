@@ -87,9 +87,23 @@ void impacts()
     expect(results.size() == 1 && results[0].state == EggFlight::State::Detonated && results[0].recoilY == -50 &&
         results[0].resolution.bombHits > 0,"Bomb did not use shared blast/recoil semantics");
 }
+void perFlightCallbacks()
+{
+    StompedGrid grid; grid.originY = 400; grid.lastRow = 0;
+    EndlessShots shots; shots.reset(QueuedEgg{1,0},{}); shots.click({}); shots.load({1,0}); shots.click({});
+    unsigned placed = 0, resolved = 0;
+    for (int tick = 0; tick < 100 && resolved < 2; ++tick) {
+        shots.updateFlights(grid,306,[&](StompedGrid&, const EggFlight&) {
+            expect(placed == resolved,"Next SetCell ran before the previous flight's destruction callback"); ++placed;
+        },[&](const EndlessImpact& impact) {
+            expect(impact.id == resolved && placed == resolved+1,"Resolved callback ran before placement or lost flight order"); ++resolved;
+        });
+    }
+    expect(placed == 2 && resolved == 2 && shots.flights().empty(),"Simultaneous projectiles did not complete their callbacks");
+}
 }
 int main()
 {
-    try { inputGates(); feederAndFlightIdentity(); impacts(); std::cout << "Endless common shots: raw gates, accepted clicks, feeder handoff, flights, matches and bombs passed\n"; return 0; }
+    try { inputGates(); feederAndFlightIdentity(); impacts(); perFlightCallbacks(); std::cout << "Endless common shots: raw gates, accepted clicks, feeder handoff, flights, matches, bombs and callback order passed\n"; return 0; }
     catch (const std::exception& e) { std::cerr << e.what() << '\n'; return 1; }
 }

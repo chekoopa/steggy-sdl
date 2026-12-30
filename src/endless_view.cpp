@@ -1,15 +1,31 @@
 #include "endless_view.h"
 #include <algorithm>
+#include <variant>
+#include <type_traits>
+#include <stdexcept>
 
 EndlessView::EndlessView(SDL_Renderer* renderer, const ImageLoader& resources)
     : renderer_(renderer), font_(BitmapFont::load(resources,"data/AnnounceFont.txt")), text_(renderer,font_)
 {
     for (const auto* name : {"sidebar","scorefont","jungleback","eggsheet","bomb","sparksheet","dynamitesheet",
-        "bonus(egg)sheet","leftwall","rightwall","rope","foot","ceiling","slingshot","rubberband","handsheet",
+        "bonus(egg)sheet","bonus(view)sheet","leftwall","rightwall","rope","foot","ceiling","slingshot","rubberband","handsheet",
         "steggy","steggyterror","alert","tanksheet","tankeyesheet","tankmouthsheet","tankterror","tanksweat",
         "textballoons","textwords","eggpilesheet","menuoverlap","sidebarbuttons","pausebuttons","gameover","aimx",
-        "kroneysheet","kroneyhourglasssheet","kroneysandtopsheet","kroneysandbottomsheet","kroneyfacesheet","kroneyflipsheet"}) {
+        "kroneysheet","kroneyhourglasssheet","kroneysandtopsheet","kroneysandbottomsheet","kroneyfacesheet","kroneyflipsheet",
+        "boomsheet","yolksheet","eggwhite","wowstarsheet","babysheet"}) {
         images_.emplace(name,UiImage(renderer,resources.load(std::string("images/")+name)));
+    }
+    if (image("boomsheet").bounds().w != 704 || image("boomsheet").bounds().h != 246 ||
+        image("yolksheet").bounds().w != 74 || image("yolksheet").bounds().h != 60 ||
+        image("eggwhite").bounds().w != 10 || image("eggwhite").bounds().h != 10 ||
+        image("wowstarsheet").bounds().w != 60 || image("wowstarsheet").bounds().h != 11 ||
+        image("babysheet").bounds().w != 192 || image("babysheet").bounds().h != 64 ||
+        image("bonus(view)sheet").bounds().w != 330 || image("bonus(view)sheet").bounds().h != 34) {
+        throw std::runtime_error("Unsupported Endless effect atlas geometry");
+    }
+    const auto eggPixels = resources.load("images/eggsheet");
+    for (unsigned piece = 0; piece < 4; ++piece) {
+        shellAtlases_.emplace_back(renderer,makeEggShellAtlas(eggPixels,resources.load("images/crackmask"+std::to_string(piece+1),false)));
     }
 }
 void EndlessView::draw(EndlessRuntime& runtime, int pointerX, int pointerY)
@@ -56,10 +72,27 @@ void EndlessView::draw(EndlessRuntime& runtime, int pointerX, int pointerY)
         if (grid.serializedTail[28]) { for (int x = left; x < left+width; x += 49) { image("ceiling").draw(field,x,edge-22); } }
     }
     for (int x = left; x < left+width; x += 26) { image("rope").draw(field,x,385); }
-    if (!lost) {
-        const auto polygon = AimGuide::shortArrow(250,runtime.aimAngle(),pointerX,pointerY);
-        std::vector<SDL_Point> points; for (const auto p : polygon) { points.push_back({p.x,p.y}); }
-        field.fillPolygon(points,{Uint8(aim_.red()),Uint8(aim_.cyan()),Uint8(aim_.cyan()),120});
+    if (!lost && !runtime.activeChargeSwap()) {
+        auto polygon = AimGuide::shortArrow(250,runtime.aimAngle(),pointerX,pointerY);
+        std::optional<EggCellPosition> hint;
+        const bool extended = aim_.extended(pointerY);
+        if (extended) {
+            const auto trace = EggFlight::launch(250,runtime.aimAngle(),1).traceAim(grid,width,250,aim_.cutoff(pointerY));
+            aim_.recordEnd(trace.endY,pointerY);
+            polygon = AimGuide::reflectedStrip(trace); hint = trace.landing;
+        }
+        const auto paint = [&](SdlUiGraphics& g) {
+            std::vector<SDL_Point> points; for (const auto p : polygon) { points.push_back({p.x,p.y}); }
+            g.fillPolygon(points,{Uint8(aim_.red()),Uint8(aim_.cyan()),Uint8(aim_.cyan()),120});
+            if (hint) {
+                const int x = left+hint->column*33+(hint->row%2 ? 16 : 0)+16;
+                const int y = int(double(grid.originY)+hint->row*33);
+                auto& cross = image("aimx"); cross.draw(g,x-cross.bounds().w/2,y-cross.bounds().h/2);
+            }
+        };
+        if (extended) {
+            SdlUiGraphics clipped(renderer_,150,recoil); clipped.ClipRect(left,0,width,480); paint(clipped);
+        } else { paint(field); }
     }
     const auto sprite = [&](SdlUiGraphics& g, unsigned type, unsigned item, float x, float y, float& spark) {
         if (!type) { image("bomb").draw(g,int(x)-39,int(y)-50); }
@@ -71,7 +104,7 @@ void EndlessView::draw(EndlessRuntime& runtime, int pointerX, int pointerY)
         }
     };
     for (const auto& egg : runtime.fallingEggs()) {
-        float unused = 0; sprite(field,egg.type(),egg.bonus(),egg.x(),egg.y(),unused);
+        if (!egg.sceneOrder) { float unused = 0; sprite(field,egg.type(),egg.bonus(),egg.x(),egg.y(),unused); }
     }
     auto& shots = runtime.shots();
     for (auto& f : shots.flightsForDraw()) { if (!f.foreground) { sprite(field,f.egg.type(),f.egg.bonus(),f.egg.x(),f.egg.y(),f.spark); } }
@@ -118,19 +151,32 @@ void EndlessView::draw(EndlessRuntime& runtime, int pointerX, int pointerY)
     }
     for (int x : {-22,-172}) { field.DrawImage(image("eggpilesheet").texture(),{217,0,217,95},x,389); }
     for (int x : {330,480}) { field.DrawImage(image("eggpilesheet").texture(),{0,0,217,95},x,400); }
+    // Common Draw 0x404660: active icons precede the fixed MenuOverlap and
+    // Endless's Kroney. Collections remain in the later mixed scene list.
+    const auto target = runtime.bonusTarget();
+    for (const auto& effect : runtime.bonuses().effects()) {
+        if (effect.visible) {
+            const auto point = runtime.bonuses().orbitPosition(effect,target.first,target.second);
+            field.DrawImage(image("bonus(view)sheet").texture(),{int(effect.type-1)*33,0,33,34},point.first,point.second);
+        }
+    }
     image("menuoverlap").draw(screen,150,0);
     // Endless::Draw 0x40D0A0 draws Kroney after the common field foreground.
     const auto& clock = runtime.kroney(); const int frame = int(clock.frame());
+    const int rightEdge = runtime.field().center+width/2;
     if (clock.phase() == Kroney::Phase::Flip) {
-        field.DrawImage(image("kroneyflipsheet").texture(),{frame%5*154,frame/5*196,154,196},405-77,int(clock.bodyY()+12)-98);
+        field.DrawImage(image("kroneyflipsheet").texture(),{frame%5*154,frame/5*196,154,196},rightEdge+2-77,int(clock.bodyY()+12)-98);
     } else {
-        field.DrawImage(image("kroneysheet").texture(),{frame*82,0,82,130},414-41,int(clock.bodyY()-4)-65);
-        field.DrawImage(image("kroneyhourglasssheet").texture(),{frame*42,0,42,66},414-21,int(clock.bodyY()+14)-33);
+        field.DrawImage(image("kroneysheet").texture(),{frame*82,0,82,130},rightEdge+11-41,int(clock.bodyY()-4)-65);
+        field.DrawImage(image("kroneyhourglasssheet").texture(),{frame*42,0,42,66},rightEdge+11-21,int(clock.bodyY()+14)-33);
         const int top = int(31.0*clock.sandFraction()), bottom = int(36.0*(1.0-clock.sandFraction()));
-        if (top < 31) { field.DrawImage(image("kroneysandtopsheet").texture(),{frame*42,top,42,31-top},393,int(double(clock.bodyY())-19.0+top)); }
-        if (bottom < 36) { field.DrawImage(image("kroneysandbottomsheet").texture(),{frame*42,bottom,42,36-bottom},393,int(double(clock.bodyY())+11.0+bottom)); }
-        field.DrawImage(image("kroneyfacesheet").texture(),{frame*29,clock.faceAt5580() ? 43 : 0,29,43},375-14,int(clock.bodyY()-15)-21);
+        if (top < 31) { field.DrawImage(image("kroneysandtopsheet").texture(),{frame*42,top,42,31-top},rightEdge-10,int(double(clock.bodyY())-19.0+top)); }
+        if (bottom < 36) { field.DrawImage(image("kroneysandbottomsheet").texture(),{frame*42,bottom,42,36-bottom},rightEdge-10,int(double(clock.bodyY())+11.0+bottom)); }
+        field.DrawImage(image("kroneyfacesheet").texture(),{frame*29,clock.faceAt5580() ? 43 : 0,29,43},rightEdge-28-14,int(clock.bodyY()-15)-21);
     }
+    // Generic game+208 list follows the entire game-specific foreground,
+    // including Kroney and MenuOverlap; it precedes GameOver and pause text.
+    drawSceneEffects(runtime,field);
     if (runtime.motion().gameOverAlpha()) {
         auto& over = image("gameover"); const int x = 250-over.bounds().w/2, y = 240-over.bounds().h/2;
         const auto alpha = Uint8(runtime.motion().gameOverAlpha());
@@ -140,4 +186,61 @@ void EndlessView::draw(EndlessRuntime& runtime, int pointerX, int pointerY)
         const auto layout = font_.layout("Paused"); const int x = 250-layout.width/2+150;
         text_.draw(layout,x+4,404+recoil,{0,0,0,255}); text_.draw(layout,x,400+recoil,{255,255,0,255});
     }
+}
+
+void EndlessView::drawSceneEffects(const EndlessRuntime& runtime, SdlUiGraphics& field)
+{
+    using Particle = std::variant<const EggExplosion*,const EggWowStar*,const EggYolk*,const EggHatchling*,
+        const EggWhiteDrop*,const EggShellFragment*,const FallingDynamite*,const FallingEgg*,const TimedBonusCollection*>;
+    const auto& debris = runtime.debris();
+    std::vector<std::pair<std::uint64_t,Particle>> ordered;
+    const auto append = [&](const auto& particles) {
+        for (const auto& p : particles) { ordered.emplace_back(p.drawOrder,&p); }
+    };
+    append(runtime.explosions()); append(debris.stars); append(debris.yolks); append(debris.hatchlings);
+    append(debris.whites); append(runtime.shells()); append(runtime.fallingDynamites());
+    append(runtime.bonuses().collections());
+    for (const auto& egg : runtime.fallingEggs()) { if (egg.sceneOrder) { ordered.emplace_back(*egg.sceneOrder,&egg); } }
+    std::sort(ordered.begin(),ordered.end(),[](const auto& a, const auto& b) { return a.first < b.first; });
+    for (const auto& entry : ordered) {
+        std::visit([&](const auto* p) {
+            using T = std::remove_cv_t<std::remove_pointer_t<decltype(p)>>;
+            if constexpr (std::is_same_v<T,EggExplosion>) {
+                const int frame = int(p->frame());
+                const SDL_Rect source{frame%8*88,frame/8*123,88,123};
+                if (p->large) {
+                    const int x = int(p->x-75.f), y = int(p->y-100.f);
+                    field.drawImageStretched(image("boomsheet").texture(),source,x,y,int(p->x+75.f)-x,int(p->y+100.f)-y);
+                } else { field.DrawImage(image("boomsheet").texture(),source,int(p->x)-44,int(p->y)-61); }
+            } else if constexpr (std::is_same_v<T,EggWowStar>) {
+                const SDL_Rect source{int(p->frame)*12,0,12,11};
+                field.DrawImage(image("wowstarsheet").texture(),source,int(double(p->x)-p->vx)-6,int(double(p->y)-p->vy)-5);
+                field.DrawImage(image("wowstarsheet").texture(),source,int(p->x)-6,int(p->y)-5);
+            } else if constexpr (std::is_same_v<T,EggYolk>) {
+                field.DrawImage(image("yolksheet").texture(),{int(p->frame)*37,0,37,60},int(p->x)-18,int(p->y)-30);
+            } else if constexpr (std::is_same_v<T,EggHatchling>) {
+                field.DrawImage(image("babysheet").texture(),{int(p->frame)*64,0,64,64},int(p->x)-32,int(p->y)-32);
+            } else if constexpr (std::is_same_v<T,EggWhiteDrop>) { image("eggwhite").draw(field,int(p->x)-5,int(p->y)-5); }
+            else if constexpr (std::is_same_v<T,EggShellFragment>) {
+                field.DrawImage(shellAtlases_.at(p->quadrant).texture(),{int(p->type-1)*35,0,35,39},int(p->x)-17,int(p->y)-19);
+            } else if constexpr (std::is_same_v<T,FallingDynamite>) {
+                field.DrawImage(image("dynamitesheet").texture(),{int(p->frame)*48,0,48,48},int(p->x)-24,int(p->y)-24);
+            } else if constexpr (std::is_same_v<T,FallingEgg>) {
+                if (p->type() >= 1 && p->type() <= 19) {
+                    field.DrawImage(image("eggsheet").texture(),{int(p->type()-1)*35,0,35,39},int(p->x())-17,int(p->y())-19);
+                    if (p->bonus() >= 1 && p->bonus() <= 10) {
+                        field.DrawImage(image("bonus(egg)sheet").texture(),{int(p->bonus()-1)*26,0,26,29},int(p->x())-13,int(p->y())-14);
+                    }
+                }
+            } else if constexpr (std::is_same_v<T,TimedBonusCollection>) {
+                field.DrawImage(image("bonus(view)sheet").texture(),{int(p->type-1)*33,0,33,34},int(p->x)-16,int(p->y)-17);
+            }
+        },entry.second);
+    }
+}
+
+std::optional<EggCellPosition> EndlessView::aimHint(const EndlessRuntime& runtime, int pointerY) const
+{
+    if (!aim_.extended(pointerY) || runtime.activeChargeSwap() || runtime.motion().phase() != EndlessMotion::Phase::Playing) { return {}; }
+    return EggFlight::launch(250,runtime.aimAngle(),1).traceAim(runtime.field().grid,runtime.field().width,250,aim_.cutoff(pointerY)).landing;
 }

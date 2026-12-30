@@ -148,6 +148,15 @@ void GridHatchMarks::loaded(const StompedGrid& grid)
     for (unsigned i = 0; i < 4; ++i) { value |= std::uint32_t(grid.serializedTail[i])<<(8*i); }
     cachedBottom_ = int(value <= 0x7fffffffu ? std::int64_t(value) : std::int64_t(value)-0x100000000ll);
 }
+bool GridHatchMarks::mark(StompedGrid& grid, EggCellPosition cell, int remaining)
+{
+    auto& word = grid.cells[index(cell)];
+    if (!(word&255) || remaining <= 0) {
+        // The rejected fixed constructor is destroyed by its caller.
+        word &= ~0x100u; return false;
+    }
+    word |= 0x100u; objects_.push_back({cell,remaining}); return true;
+}
 void GridHatchMarks::spawn(StompedGrid& grid, int width, const NextRandom& next)
 {
     EggCellPosition cell{0,0};
