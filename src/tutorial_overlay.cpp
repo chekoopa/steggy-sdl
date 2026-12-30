@@ -65,6 +65,10 @@ void TutorialOverlay::sync(const TutorialSession& session)
     continue_.Resize(s.x+s.width+s.insetX-200,s.y+s.insetY-layout_.height/2+layout_.height+53,77,17);
     continue_.mVisible = !s.waitForGame && !session.unsupportedEntry();
     for (unsigned i = 0; i < links_.size(); ++i) {
+        const bool available = i == 0 || (i == 1 && session.supportsStomped());
+        links_[i]->mDisabled = !available;
+        links_[i]->mColor = available ? SDL_Color{0,255,0,255} : SDL_Color{100,128,100,255};
+        links_[i]->mOverColor = links_[i]->mColor;
         links_[i]->mVisible = s.modeLinks;
         links_[i]->Resize(s.x+10,s.y+120+19*int(i),140,18);
     }

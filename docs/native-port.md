@@ -1922,3 +1922,25 @@ EndlessRuntime объединяет существующие модели с и�
 
 
 Проверки этого этапа: сборка Windows x64, все47 CTest, полный tutorial-session и real-assets tutorial-overlay до65/границы66 прошли. Новые whirley/endless-whirley проверяют2/3 MT draw, kind8, обычный снаряд/бомбу, разрушение, полный уход, палитру, hatchPeriod на Easy/Hard и регулятор. whirley-view-test проверяет оба банка, carried/shot, точную композицию, предупреждение Kroney, clip и отсутствие игровых изменений при Draw. Регрессии bonus/effects/loss и SDL smoke Endless/Tutorial также прошли. Кадры tutorial-overlay-check/whirley-check просмотрены. Свидетельства и хэши — build/native-tutorial/tutorial-whirley-evidence.json. Оригинальный EXE не запускался.
+
+
+## Tutorial: настоящий Stomped 66…78
+
+В TutorialSession введена фабрика ресурсного StompedBoardPreview. SDL-владелец передаёт renderer/ресурсы и создаёт настоящий игровой объект на default.egg, difficulty2, Start::Arrival при входе66. Два EggRandom-потока копируются с текущего состояния Endless до подготовки сетки/зарядов, reseed не выполняется; старый Endless после замены не обновляется и не рисуется. Поколение и часы активной игры доступны отдельно от сохранённой диагностической ссылки на Endless. Без фабрики headless-session по-прежнему честно останавливается перед66.
+
+Первое чтение40FC30 полностью подготавливает EGG и выбирает первые заряды без trim. Только при arrival body reload40EEF0 для Tutorial удаляются клетки cols0…9/rows4…9 через416800(...,0): сохраняются старшие флаги и lastRow, удаляются dynamite attachments.4159F0 задаёт offscreenY из прежнего lastRow. Подготовка полного EGG с расходом RNG предшествует этой обрезке; однократное416500 из66 дополнительно убирает оставшийся динамит, не яйца. Период меток5000000 сохраняется через initial reload; следующая загрузка раунда обновляет период по параметру EGG.
+
+Команда72 записывает только два поля pressure916/920=5/5, не вызывая reset: сохраняются meter/meterTarget, descent target, impulse, cachedBottom и warning clocks. Настоящее завершение выстрелов по40F030 уменьшает remaining, запускает спуск и обновляет цель Mama Meter. Tutor72 ждёт signed<4,74 — signed>4 после wrap. В73 нет записи remaining. Все67…78 сохраняют countdown336=0;580/128 запрещают только новый ввод, а полёты, подача и спуск продолжаются в пояснениях и25-тиковых задержках.
+
+Тексты, панели и стрелки перенесены по43B2C0/4408B0/439FC0. В исходном property для68 сохранена строчная d в STOMPEd. Номер/название раунда подавлены отдельным Tutorial-гейтом; основной Stomped и его SAV/DSV сохраняют прежний режим работы. Options/Save в диагностическом Tutorial не открывают сохранение; ручная пауза остаётся доступной. Следующая граница —79, Fossil Challenge. Основной пункт Tutorial и переносимый ZIP пока не менялись.
+
+Статический objdump сохранён в build/native-tutorial/tutorial-stomped-static.txt. IDA MCP вернул Transport closed, поэтому новая проверка не выдаётся за свежую IDA-декомпиляцию или runtime-трассу. Оригинальный EXE не запускался. Полное побитовое совпадение конструкторов/всех app-level декоративных часов не заявляется.
+
+
+Граница переноса score: при Tutorial наружный score равен0, цифры и popups следуют раннему возврату native40F0DE; внутренний StompedScore пока продолжает скрытый total и combo bookkeeping. Сама combo-ветвь native404F40 выполняется отдельно, поэтому её отключение было бы ошибкой. Для поддержанных66…78 скрытый total не используется для результата игры. Графический GameOver Stomped не получил искусственного Tutorial-исключения: его исходный40FA80 отличается от Endless40D2A0. Неподтверждённое отключение всех sidebar-часов также не добавлялось.
+
+
+Проверки раздела Stomped: сборка Windows x64, все47 CTest и новый tutorial-stomped-test с пользовательскими ресурсами прошли. Проверены SDL-ссылка1001, однократное создание настоящего backend, продолжение RNG, initial read/reload trim с сохранением lastRow, настоящие полёты, signed pressure5→4→3 и3→2→1→5, пауза, неактивный прежний Endless, clip/часы/RNG при Draw и граница79. Полный real-assets tutorial-overlay-test дополнительно прошёл базовые уроки и Endless0…65 с переходом в Stomped67. SDL smoke обоих режимов и компиляция изменённых моделей с -Wall/-Wextra/-Wpedantic также успешны. Ключевые кадры70/75 просмотрены. Основной пункт Tutorial и ZIP пока не подключались; оригинальный EXE не запускался.
+
+
+Расширенный real-assets UI-прогон обычного Stomped (--skip-phase-traces) также прошёл: menu start, общий MT/персонажи, SAV/DSV, подача/поздние полёты, бонусы, переходы раундов, GameOver/Replay и отказоустойчивость сохранений. Сообщения об ожидаемых отказах записи/целостности относятся к негативным тестам; итоговый exitcode0. Новые свидетельства и хэши — build/native-tutorial/tutorial-stomped-evidence.json.

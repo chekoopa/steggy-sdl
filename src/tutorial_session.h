@@ -2,6 +2,9 @@
 #include "endless_runtime.h"
 #include "tutorial_flow.h"
 #include <optional>
+#include <memory>
+
+class StompedBoardPreview;
 
 struct TutorialPoint { int x, y; };
 struct TutorialStep {
@@ -13,16 +16,27 @@ struct TutorialStep {
     bool modeLinks = false, waitForGame = false;
 };
 
-// First verified section of Tutor: states 0..65 over its actual Endless game.
+// Tutor uses its actual game class. A host-supplied Stomped factory extends
+// the headless Endless section (0..65) through the Stomped lessons (66..78).
 // Unsupported scene entry is reported and freezes progression; it is never
 // replaced with a different mode or an invented teaching outcome.
 class TutorialSession {
 public:
-    explicit TutorialSession(std::uint32_t seed = 12345);
+    using StompedFactory = std::function<std::unique_ptr<StompedBoardPreview>(EggRandom)>;
+    explicit TutorialSession(std::uint32_t seed = 12345, StompedFactory stompedFactory = {});
+    ~TutorialSession();
     void update();
     bool button(int id); // Call after finishing the current event batch.
-    void setPaused(bool value) { runtime_.setPaused(value); }
-    bool paused() const { return runtime_.paused(); }
+    void setPaused(bool value);
+    bool paused() const;
+    void aim(int pointerX, int pointerY);
+    bool click(); // True when a projectile was launched by the active game.
+    std::uint64_t activeTicks() const;
+    std::uint64_t gameGeneration() const { return runtime_.sectionResetCount()+(stomped_ ? 1u : 0u); }
+    bool supportsStomped() const { return bool(stompedFactory_); }
+    StompedBoardPreview* stomped() { return stomped_.get(); }
+    const StompedBoardPreview* stomped() const { return stomped_.get(); }
+    const EndlessShotGates& stompedGates() const { return stompedGates_; }
     EndlessRuntime& runtime() { return runtime_; }
     const EndlessRuntime& runtime() const { return runtime_; }
     const TutorialFlow& flow() const { return flow_; }
@@ -32,6 +46,9 @@ private:
     TutorialObservations observe() const;
     std::optional<TutorialFlow::Entry> enter(int state, TutorialObservations& observations);
     EndlessRuntime runtime_;
+    StompedFactory stompedFactory_;
+    std::unique_ptr<StompedBoardPreview> stomped_;
+    EndlessShotGates stompedGates_;
     TutorialFlow flow_;
     std::optional<TutorialStep> step_;
     std::optional<int> unsupported_;

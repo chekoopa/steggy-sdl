@@ -10,14 +10,45 @@
 #include "properties.h"
 #include "field_shake.h"
 
+namespace {
+EggRandom boardRandom(std::uint32_t seed, std::shared_ptr<Sexy::LegacyMTRand> visual,
+    const std::optional<EggRandom>& continued)
+{
+    if (continued) { return *continued; } // Copy both application streams before the first EGG read.
+    // C++17 elides this prvalue into random_, retaining the supplied shared MT identity.
+    return EggRandom(seed>>1,seed,std::move(visual));
+}
+PreparedStompedGrid prepareBoardGrid(const StompedGrid& source, EggRandomSource& random, bool tutorial)
+{
+    auto prepared = prepareStompedGrid(source,random);
+    if (!tutorial) { return prepared; }
+    // 0x40EF4F..0x40EFE7 runs AFTER the complete 0x4171C0 read, including its
+    // attachment/type20 RNG. 0x416800 clears type/baby bits, retaining bonuses.
+    for (int row = 4; row < 10; ++row) {
+        for (int col = 0; col < 10; ++col) {
+            prepared.dynamites.take({col,row});
+            prepared.grid.cells[std::size_t(col*StompedGrid::rows+row)] &= 0xfffffe00u;
+        }
+    }
+    auto& attachments = prepared.grid.attachments;
+    attachments.erase(std::remove_if(attachments.begin(),attachments.end(),[](EggCellPosition p) {
+        return p.column < 10 && p.row >= 4 && p.row < 10;
+    }),attachments.end());
+    // 0x416800 retains lastRow. The following 0x4159F0 only positions the
+    // existing rows offscreen; it does not trim the grid a second time.
+    return prepared;
+}
+}
+
 StompedBoardPreview::StompedBoardPreview(SDL_Renderer* renderer, Uint32 windowId,
     const ImageLoader& resources, StompedLevels levels, int difficulty, std::uint32_t randomSeed, Start start,
-    std::shared_ptr<ComboAnnouncements> announcer, std::shared_ptr<Sexy::LegacyMTRand> visual)
+    std::shared_ptr<ComboAnnouncements> announcer, std::shared_ptr<Sexy::LegacyMTRand> visual,
+    std::optional<EggRandom> continuedRandom, bool tutorial)
     : renderer_(renderer), windowId_(windowId), scoreTag_(randomSeed), levels_(std::move(levels)),
       progress_(levels_,difficulty), scoring_(difficulty), grid_(round().grid), eggShake_(randomSeed),
       pressure_(progress_.interval(round().intervalParameter),grid_),
       arrival_(round().targetWidth,round().horizontalOffset),
-      queue_(round()), random_(randomSeed >> 1,randomSeed,std::move(visual)),
+      queue_(round()), random_(boardRandom(randomSeed,std::move(visual),continuedRandom)),
       sidebar_(renderer, resources.load("images/sidebar")), background_(renderer, resources.load("images/jungleback")),
       eggs_(renderer, resources.load("images/eggsheet")), bomb_(renderer, resources.load("images/bomb")),
       sparks_(renderer, resources.load("images/sparksheet")), buttons_(renderer, resources.load("images/sidebarbuttons")),
@@ -51,7 +82,7 @@ StompedBoardPreview::StompedBoardPreview(SDL_Renderer* renderer, Uint32 windowId
       exitButton_(2, *this, buttons_, {0,53,97,29}, {98,53,97,29}),
       pauseButton_(3, *this, pauseButtons_, {0,0,25,24}, {25,0,25,24}),
       saveButton_(4, *this, pauseButtons_, {100,0,25,24}, {125,0,25,24}),
-      host_(windowId)
+      host_(windowId), tutorial_(tutorial)
 {
     if (eggs_.bounds().w != 700 || eggs_.bounds().h != 39 || background_.bounds().w != 490 ||
         background_.bounds().h != 480 || bonusEggs_.bounds().w != 260 || bonusEggs_.bounds().h != 29 ||
@@ -83,12 +114,12 @@ StompedBoardPreview::StompedBoardPreview(SDL_Renderer* renderer, Uint32 windowId
     }
     newGame_.Resize(24, 148, 104, 54);
     host_.add(newGame_);
-    optionsButton_.Resize(31,243,91,34); host_.add(optionsButton_);
+    optionsButton_.Resize(31,243,91,34); optionsButton_.mDisabled = tutorial_; host_.add(optionsButton_);
     exitButton_.Resize(26,414,97,31); host_.add(exitButton_);
     pauseButton_.Resize(98,285,26,25); // Sidebar Resize, 0x4351B2.
     host_.add(pauseButton_);
     saveButton_.Resize(32,285,26,25); host_.add(saveButton_);
-    auto prepared = prepareStompedGrid(round().grid,random_);
+    auto prepared = prepareStompedGrid(round().grid,random_); // 0x40FF67: first read precedes Tutorial trimming.
     grid_ = std::move(prepared.grid);
     gridDynamites_ = std::move(prepared.dynamites);
     hatchMarks_.loaded(grid_);
@@ -118,29 +149,71 @@ void StompedBoardPreview::handleEvent(const SDL_Event& event, bool focused)
     if (!focused || newGameRequested_ || paused() || pressure_.lost()) { return; }
     if (event.type == SDL_MOUSEMOTION && event.motion.windowID == windowId_ &&
         event.motion.x >= 150 && event.motion.x < 640 && event.motion.y >= 0 && event.motion.y < 480) {
-        mouseX_ = event.motion.x-150;
-        mouseY_ = event.motion.y;
-        aimAtPointer();
+        tutorialAim(event.motion.x-150,event.motion.y);
     }
     if (progress_.clearing() || chargeSwap_.active() || chargeFlash_ || arrival_.inputBlocked()) { return; }
     if (event.type == SDL_MOUSEBUTTONDOWN && event.button.windowID == windowId_ &&
         event.button.button == SDL_BUTTON_LEFT && event.button.x >= 150 && event.button.x < 640 &&
         event.button.y >= 0 && event.button.y < 480 && loaded_) {
-        const auto id = nextFlightId_++;
-        flights_.push_back({*loaded_,0,id});
-        if (audioStartOnShot_) {
-            audioStartOnShot_ = false;
-            if (audio_) { audio_->music(MusicCue::Stomped); }
-        }
-        playSound("rubbershot");
-        bandFlight_ = id;
-        feeder_.shoot();
-        launcher_.hand(SlingshotMotion::EggPosition{loaded_->x(),loaded_->y()});
-        launcher_.fire(loaded_->velocityX(),loaded_->velocityY());
-        queue_.fired(loaded_->type());
-        progress_.fired();
-        loaded_.reset();
+        launchLoadedEgg();
     }
+}
+void StompedBoardPreview::setTutorialGates(std::uint8_t input580, std::uint8_t aim128, int countdown336)
+{
+    tutorialInput580_ = input580; tutorialAim128_ = aim128; tutorialCountdown336_ = countdown336;
+}
+void StompedBoardPreview::tutorialAim(int localX, int y)
+{
+    if (newGameRequested_ || paused() || pressure_.lost() || endScreen_ ||
+        (tutorial_ && (tutorialInput580_ != 0 || tutorialCountdown336_ != 0))) { return; }
+    // 0x404A30 does not test +128: it permits aim while shooting is disabled.
+    mouseX_ = localX; mouseY_ = y; aimAtPointer();
+}
+bool StompedBoardPreview::tutorialClick() { return launchLoadedEgg(); }
+bool StompedBoardPreview::launchLoadedEgg()
+{
+    if (newGameRequested_ || paused() || endScreen_ || pressure_.lost() || progress_.clearing() ||
+        arrival_.inputBlocked() ||
+        (tutorial_ && (tutorialInput580_ == 1 || tutorialAim128_ == 1 || tutorialCountdown336_ > 0))) { return false; }
+    if (tutorial_) {
+        // 0x404980 records an accepted click even when 0x4012A0 cannot launch.
+        ++acceptedTutorialClicks_; progress_.fired();
+    }
+    if (chargeSwap_.active() || chargeFlash_ || !loaded_) { return false; }
+    const auto id = nextFlightId_++;
+    flights_.push_back({*loaded_,0,id});
+    if (audioStartOnShot_) {
+        audioStartOnShot_ = false;
+        if (audio_) { audio_->music(MusicCue::Stomped); }
+    }
+    playSound("rubbershot");
+    bandFlight_ = id;
+    feeder_.shoot();
+    launcher_.hand(SlingshotMotion::EggPosition{loaded_->x(),loaded_->y()});
+    launcher_.fire(loaded_->velocityX(),loaded_->velocityY());
+    queue_.fired(loaded_->type());
+    progress_.fired();
+    loaded_.reset();
+    return true;
+}
+void StompedBoardPreview::clearTutorialDynamites()
+{
+    if (!tutorial_) { throw std::logic_error("Dynamite override requires Tutorial Stomped"); }
+    gridDynamites_ = GridDynamites{}; grid_.attachments.clear();
+}
+void StompedBoardPreview::setTutorialPressure(int interval, int remaining)
+{
+    if (!tutorial_) { throw std::logic_error("Pressure override requires Tutorial Stomped"); }
+    pressure_.setTutorialCounters(interval,remaining);
+}
+std::pair<unsigned,std::uint32_t> StompedBoardPreview::randomPreview() const
+{
+    auto copy = random_; return {copy.range(20),copy.fallback()};
+}
+void StompedBoardPreview::updateHatchMarks()
+{
+    if (tutorial_) { hatchMarks_.updateWithPeriod(grid_,boardWidth(),tutorialHatchPeriod_,[&] { return random_.nextVisual(); }); }
+    else { hatchMarks_.update(grid_,boardWidth(),round().parameter,[&] { return random_.nextVisual(); }); }
 }
 void StompedBoardPreview::setPaused(bool paused)
 {
@@ -159,10 +232,10 @@ void StompedBoardPreview::setModalPaused(bool value)
 void StompedBoardPreview::ButtonDepress(int id)
 {
     if (id == 0) { newGameRequested_ = true; }
-    else if (id == 1) { optionsRequested_ = true; }
+    else if (id == 1 && !tutorial_) { optionsRequested_ = true; }
     else if (id == 2) { exitRequested_ = true; }
     else if (id == 3) { setPaused(!paused_); }
-    else if (id == 4) { saveRequested_ = true; }
+    else if (id == 4 && !tutorial_) { saveRequested_ = true; }
 }
 
 void StompedBoardPreview::validateRound(const StompedRound& round)
@@ -181,7 +254,7 @@ void StompedBoardPreview::advanceRound()
     const auto& next = levels_.rounds.at(progress_.nextIndex());
     validateRound(next);
     auto nextRandom = random_;
-    auto prepared = prepareStompedGrid(next.grid,nextRandom);
+    auto prepared = prepareStompedGrid(next.grid,nextRandom); // 0x40FC30 first read; trim belongs to its later reload.
     auto nextGrid = std::move(prepared.grid);
     auto nextProgress = progress_;
     nextProgress.advance();
@@ -205,6 +278,7 @@ void StompedBoardPreview::advanceRound()
     hatchMarks_.loaded(grid_);
     queue_ = std::move(nextQueue);
     random_ = std::move(nextRandom);
+    if (tutorial_) { tutorialHatchPeriod_ = GridHatchMarks::period(next.parameter); }
     chargeSwap_ = ChargeSwap{};
     pendingSwap_.reset();
     if (!incoming) { loaded_.reset(); }
@@ -324,8 +398,10 @@ std::optional<EggCellPosition> StompedBoardPreview::aimHint() const
 
 void StompedBoardPreview::update()
 {
+    if (tutorial_ && tutorialCountdown336_ > 0) { return; }
     host_.update();
     if (newGameRequested_ || paused() || endScreen_) { return; }
+    if (tutorial_) { ++tutorialTicks_; }
     if (!appSidebar_) { announcements_->update([&](unsigned rank) { playSound(ComboAnnouncements::sound(rank)); },[&] { return random_.nextVisual(); }); }
     for (auto i = pendingSounds_.begin(); i != pendingSounds_.end();) {
         if (--i->ticks == 0) { if (audio_) { audio_->sound(i->name); } i = pendingSounds_.erase(i); }
@@ -385,7 +461,7 @@ void StompedBoardPreview::update()
         updateFeeder();
         updateTank();
         updateDebris();
-        hatchMarks_.update(grid_,boardWidth(),round().parameter,[&] { return random_.nextVisual(); });
+        updateHatchMarks();
         gridDynamites_.update();
         pressure_.beginArrivalTick(grid_,boardWidth());
         // 0x411740 calls the scene/projectile update before geometry/reload
@@ -393,7 +469,7 @@ void StompedBoardPreview::update()
         updateFlights();
         const int previousOffset = horizontalOffset();
         if (arrival_.update(grid_,round().grid)) {
-            auto prepared = prepareStompedGrid(round().grid,random_);
+            auto prepared = prepareBoardGrid(round().grid,random_,tutorial_);
             grid_ = std::move(prepared.grid);
             gridDynamites_ = std::move(prepared.dynamites);
             hatchMarks_.loaded(grid_);
@@ -421,7 +497,7 @@ void StompedBoardPreview::update()
     updateFeeder();
     updateTank();
     updateDebris();
-    hatchMarks_.update(grid_,boardWidth(),round().parameter,[&] { return random_.nextVisual(); });
+    updateHatchMarks();
     gridDynamites_.update();
     const bool previouslyLost = pressure_.lost();
     pressure_.beginTick(grid_,boardWidth(),bonuses_.mask(),[&](EggCellPosition cell, std::uint32_t word) {
@@ -519,6 +595,7 @@ void StompedBoardPreview::updateFlights()
 
 void StompedBoardPreview::addScorePopups(bool updateImmediately)
 {
+    if (tutorial_) { return; } // 0x40F0DE returns before native score/popup creation.
     const auto world = [&](EggCellPosition p) {
         return std::pair<int,int>{250-boardWidth()/2+p.column*33+(p.row%2 ? 16 : 0),
             int(double(grid_.originY)+p.row*33)};
@@ -625,7 +702,7 @@ void StompedBoardPreview::draw()
     SdlUiGraphics screen(renderer_);
     sidebar_.draw(screen, 0, 0);
     // 0x434F00: glyph width 17, advance width-2, total advance right-aligned at 124.
-    const auto digits = std::to_string(scoring_.total());
+    const auto digits = std::to_string(score());
     int digitX = 124-int(digits.size())*15;
     for (const char digit : digits) {
         screen.DrawImage(score_.texture(), {(digit-'0')*17,0,17,39},digitX,62);
@@ -827,7 +904,7 @@ void StompedBoardPreview::draw()
             cleared_.drawRegion(field,cleared_.bounds(),x+3,y+3,{0,0,0,alpha});
             cleared_.drawRegion(field,cleared_.bounds(),x,y,{255,255,255,alpha});
         }
-        if (arrival_.titleAlpha()) {
+        if (arrival_.titleAlpha() && !tutorial_) {
             auto caption = roundCaptionTemplate_;
             const auto placeholder = caption.find("%d");
             if (placeholder != std::string::npos) { caption.replace(placeholder,2,std::to_string(roundNumber())); }

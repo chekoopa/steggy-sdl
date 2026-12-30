@@ -71,6 +71,7 @@ public:
     int recoilY() const { return recoilY_; }
     int takeDrawRecoil(); // Game Over only: applies current Y then halves toward zero.
     std::pair<unsigned,std::uint32_t> randomPreview() const; // Passive test/diagnostic probe.
+    EggRandom randomState() const { return random_; } // Continued application streams when replacing the game.
     void clearScriptedGrid();
     void placeScriptedEgg(EggCellPosition cell, unsigned type, unsigned bonus = 0);
     void setScriptedBonus(EggCellPosition cell, unsigned bonus);

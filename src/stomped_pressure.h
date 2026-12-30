@@ -25,6 +25,7 @@ public:
     void clearRound() { meterTarget_ = 0; remaining_ = 100; descending_ = false; }
     void descendTo(float targetY) { targetY_ = targetY; descending_ = true; }
     void setImpulse(float speed);
+    void setTutorialCounters(int interval, int remaining); // Literal game+916/+920, retaining motion/meter.
     Phase phase() const { return phase_; }
     bool lost() const { return phase_ != Phase::Playing; }
     int remaining() const { return remaining_; }

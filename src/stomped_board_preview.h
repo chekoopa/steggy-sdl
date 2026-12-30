@@ -30,11 +30,23 @@ public:
     enum class Start { Arrival, SettledSnapshot };
     StompedBoardPreview(SDL_Renderer* renderer, Uint32 windowId, const ImageLoader& resources,
         StompedLevels levels, int difficulty, std::uint32_t randomSeed = SDL_GetTicks(), Start start = Start::Arrival,
-        std::shared_ptr<ComboAnnouncements> announcer = {}, std::shared_ptr<Sexy::LegacyMTRand> visual = {});
+        std::shared_ptr<ComboAnnouncements> announcer = {}, std::shared_ptr<Sexy::LegacyMTRand> visual = {},
+        std::optional<EggRandom> continuedRandom = {}, bool tutorial = false);
     StompedBoardPreview(StompedBoardPreview&&) = delete;
     StompedBoardPreview& operator=(StompedBoardPreview&&) = delete;
     void handleEvent(const SDL_Event& event, bool focused);
     void update();
+    bool isTutorial() const { return tutorial_; }
+    void setTutorialGates(std::uint8_t input580, std::uint8_t aim128, int countdown336);
+    void tutorialAim(int localX, int y);
+    bool tutorialClick();
+    void clearTutorialDynamites(); // 0x416500, after the scene66 game initialization.
+    void setTutorialPressure(int interval, int remaining);
+    void setTutorialPaused(bool value) { setPaused(value); }
+    std::uint64_t tutorialTicks() const { return tutorialTicks_; }
+    std::uint64_t acceptedTutorialClicks() const { return acceptedTutorialClicks_; }
+    EggRandom randomState() const { return random_; }
+    std::pair<unsigned,std::uint32_t> randomPreview() const;
     void draw();
     void drawGameOver() const;
     SDL_Point fieldDrawOffset() const { return drawOffset_; }
@@ -97,7 +109,7 @@ public:
     const SlingshotMotion& slingshotMotion() const { return launcher_; }
     const AimGuide& aimGuide() const { return aimGuide_; }
     std::int32_t scoreTag() const { return std::int32_t(scoreTag_ <= 0x7fffffffu ? std::int64_t(scoreTag_) : std::int64_t(scoreTag_)-0x100000000ll); }
-    std::uint64_t score() const { return scoring_.total(); }
+    std::uint64_t score() const { return tutorial_ ? 0 : scoring_.total(); }
     const StompedPressure& pressure() const { return pressure_; }
     const MamaWarning& mamaWarning() const { return mamaWarning_; }
 private:
@@ -112,6 +124,8 @@ private:
     void updateFlights();
     void positionLoaded();
     void aimAtPointer();
+    bool launchLoadedEgg();
+    void updateHatchMarks();
     void updateChargeFlash();
     void advanceRound();
     void removeDynamite(EggCellPosition cell, bool destroyed);
@@ -194,4 +208,9 @@ private:
     SDL_Point drawOffset_{}; // Current frame only; MT already belongs to the snapshot.
     int recoilX_ = 0, recoilY_ = 0; // Native +312/+316: applied then halved by Game Over Draw.
     bool dangerLineShake_ = false; // App preference, outside SAV/DSV state.
+    bool tutorial_ = false; // Tutorial state is neither a SAV nor a DSV projection.
+    std::uint8_t tutorialInput580_ = 0, tutorialAim128_ = 0;
+    int tutorialCountdown336_ = 0;
+    unsigned tutorialHatchPeriod_ = 5000000; // 0x439FC0; a later round header replaces it.
+    std::uint64_t tutorialTicks_ = 0, acceptedTutorialClicks_ = 0;
 };

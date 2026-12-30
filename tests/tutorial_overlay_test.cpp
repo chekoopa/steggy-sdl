@@ -1,5 +1,6 @@
 #include "tutorial_overlay.h"
 #include "endless_view.h"
+#include "stomped_board_preview.h"
 #include <iostream>
 #include <memory>
 #include <stdexcept>
@@ -22,15 +23,19 @@ SDL_Event mouse(Uint32 type, SDL_Rect bounds)
 class Preview {
 public:
     Preview(SDL_Renderer* renderer, const ImageLoader& resources, std::filesystem::path output)
-        : renderer_(renderer), output_(std::move(output)), view_(renderer,resources), overlay_(renderer,1,resources)
+        : renderer_(renderer), output_(std::move(output)), session_(12345,[renderer,&resources](EggRandom random) {
+              return std::make_unique<StompedBoardPreview>(renderer,1,resources,StompedLevels::load(resources,"default.egg"),2,
+                  12345,StompedBoardPreview::Start::Arrival,std::shared_ptr<ComboAnnouncements>{},std::shared_ptr<Sexy::LegacyMTRand>{},
+                  std::optional<EggRandom>(random),true);
+          }), view_(renderer,resources), overlay_(renderer,1,resources)
     {
         overlay_.sync(session_);
     }
     void update()
     {
-        const auto ticks = session_.runtime().ticks(), generation = session_.runtime().sectionResetCount(); session_.update();
-        if (session_.runtime().sectionResetCount() != generation) { view_.reset(); ++viewResets_; }
-        else if (session_.runtime().ticks() != ticks) { view_.update((session_.runtime().bonusMask()&1) != 0); ++viewUpdates_; }
+        const auto ticks = session_.activeTicks(), generation = session_.gameGeneration(); session_.update();
+        if (session_.gameGeneration() != generation) { view_.reset(); ++viewResets_; }
+        else if (!session_.stomped() && session_.activeTicks() != ticks) { view_.update((session_.runtime().bonusMask()&1) != 0); ++viewUpdates_; }
         overlay_.sync(session_);
     }
     void waitStep(int state, unsigned limit = 1000)
@@ -102,7 +107,7 @@ public:
         const auto random = session_.runtime().randomPreview(); const auto ticks = session_.runtime().ticks();
         const auto gameTime = session_.runtime().gameTime(); const auto state = session_.flow().state();
         const auto delay = session_.flow().entryDelay(); const auto cells = session_.runtime().field().grid.cells;
-        view_.draw(session_.runtime(),250,40);
+        if (session_.stomped()) { session_.stomped()->draw(); } else { view_.draw(session_.runtime(),250,40); }
         const auto base = pixels();
         overlay_.draw();
         expect(session_.runtime().randomPreview() == random && session_.runtime().ticks() == ticks &&
@@ -398,9 +403,11 @@ int main(int argc, char** argv)
         expect(game.ticks() == conclusionTick && preview.viewUpdates() == conclusionView && game.randomPreview() == conclusionRandom &&
             game.sectionResetCount() == 1,"Endless conclusion repeated reset or advanced the frozen game/view clocks");
         preview.pressContinue();
-        for (int tick = 0; tick < 30 && !preview.session().unsupportedEntry(); ++tick) { preview.update(); }
-        expect(preview.session().unsupportedEntry() == 66 && game.ticks() == conclusionTick,"Unsupported Stomped entry was faked after Endless teaching");
-        std::cout << "Tutorial SDL real-assets lessons through65, Endless link/replacement, real Whirley shot/departure, events and Draw invariants passed\n";
+        preview.waitStep(67); preview.capture("tutorial-67-from-basics.bmp");
+        expect(preview.session().stomped() && !preview.session().unsupportedEntry() && game.ticks() == conclusionTick &&
+            preview.session().gameGeneration() == 2 && preview.viewResets() == 2 && preview.session().stomped()->roundIndex() == 9,
+            "Full basics/Endless route did not replace its frozen game with actual Normal Stomped exactly once");
+        std::cout << "Tutorial SDL real-assets basics/Endless through65, real Stomped transition67, events and Draw invariants passed\n";
         return 0;
     } catch (const std::exception& e) { std::cerr << e.what() << '\n'; return 1; }
 }

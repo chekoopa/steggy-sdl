@@ -2,6 +2,7 @@
 #include "endless_view.h"
 #include "platform_loop.h"
 #include "tutorial_overlay.h"
+#include "stomped_board_preview.h"
 #include <iostream>
 #include <memory>
 #include <string>
@@ -22,7 +23,7 @@ int run(int argc, char** argv)
         }
         else if (argument == "--help") {
             std::cout << "dynomite-endless-preview [--data-dir PATH] [--tutorial] [--smoke-test]\n"
-                "Diagnostic Endless scene; --tutorial previews verified steps 0-65.\n"
+                "Diagnostic Endless scene; --tutorial previews verified steps 0-78.\n"
                 "Mouse aims/fires; Space/P pauses, R restarts, Escape exits.\n";
             return 0;
         } else { throw std::invalid_argument("Expected --data-dir PATH, --tutorial, --smoke-test or --help"); }
@@ -41,17 +42,27 @@ int run(int argc, char** argv)
     if (!renderer) { renderer.reset(SDL_CreateRenderer(window.get(),-1,SDL_RENDERER_SOFTWARE)); }
     if (!renderer || SDL_RenderSetLogicalSize(renderer.get(),640,480) != 0) { throw std::runtime_error(SDL_GetError()); }
     ImageLoader resources(directory); EndlessView view(renderer.get(),resources);
+    const auto id = SDL_GetWindowID(window.get());
+    const auto makeTutorial = [&] {
+        return std::make_unique<TutorialSession>(12345,[&](EggRandom random) {
+            return std::make_unique<StompedBoardPreview>(renderer.get(),id,resources,StompedLevels::load(resources,"default.egg"),2,
+                12345,StompedBoardPreview::Start::Arrival,std::shared_ptr<ComboAnnouncements>{},
+                std::shared_ptr<Sexy::LegacyMTRand>{},std::optional<EggRandom>{std::move(random)},true);
+        });
+    };
     std::unique_ptr<EndlessRuntime> standalone;
     std::unique_ptr<TutorialSession> session;
-    if (tutorial) { session = std::make_unique<TutorialSession>(); }
+    if (tutorial) { session = makeTutorial(); }
     else { standalone = std::make_unique<EndlessRuntime>(); }
-    const auto id = SDL_GetWindowID(window.get());
     std::unique_ptr<TutorialOverlay> overlay;
     if (tutorial) {
         overlay = std::make_unique<TutorialOverlay>(renderer.get(),id,resources);
-        SDL_SetWindowTitle(window.get(),"Dynomite SDL - Tutorial preview (steps 0-65)");
+        SDL_SetWindowTitle(window.get(),"Dynomite SDL - Tutorial preview (steps 0-78)");
     }
     const auto game = [&]() -> EndlessRuntime& { return session ? session->runtime() : *standalone; };
+    const auto activePaused = [&] { return session ? session->paused() : standalone->paused(); };
+    const auto aim = [&](int x, int y) { if (session) { session->aim(x,y); } else { standalone->aim(x,y); } };
+    const auto click = [&] { return session ? session->click() : bool(standalone->click().flightId); };
     PlatformState platform(id,SDL_GetWindowFlags(window.get())&SDL_WINDOW_INPUT_FOCUS);
     UpdateClock clock(SDL_GetTicks64());
     int captured = -1, pointerX = 250, pointerY = 0;
@@ -60,13 +71,16 @@ int run(int argc, char** argv)
     const auto hit = [&](int x, int y) { const SDL_Point p{x,y}; for (int i = 0; i < 3; ++i) { if (SDL_PointInRect(&p,&buttons[i])) { return i; } } return -1; };
     const auto reset = [&] {
         view.reset();
-        if (tutorial) { session = std::make_unique<TutorialSession>(); overlay->takeRequest(); overlay->sync(*session); }
+        if (tutorial) { session = makeTutorial(); overlay->takeRequest(); overlay->sync(*session); }
         else { standalone = std::make_unique<EndlessRuntime>(); }
         boundaryReported = false;
-        if (tutorial) { SDL_SetWindowTitle(window.get(),"Dynomite SDL - Tutorial preview (steps 0-65)"); }
+        if (tutorial) { SDL_SetWindowTitle(window.get(),"Dynomite SDL - Tutorial preview (steps 0-78)"); }
         clock.beginFrame(SDL_GetTicks64(),true); captured = -1;
     };
-    const auto pause = [&] { game().setPaused(!game().paused()); clock.beginFrame(SDL_GetTicks64(),true); captured = -1; };
+    const auto pause = [&] {
+        if (session) { session->setPaused(!session->paused()); } else { standalone->setPaused(!standalone->paused()); }
+        clock.beginFrame(SDL_GetTicks64(),true); captured = -1;
+    };
     const auto applyRequest = [&] {
         if (!overlay) { return; }
         const int request = overlay->takeRequest();
@@ -88,7 +102,7 @@ int run(int argc, char** argv)
         if (e.type == SDL_APP_WILLENTERBACKGROUND || e.type == SDL_APP_DIDENTERBACKGROUND || e.type == SDL_APP_DIDENTERFOREGROUND) {
             clock.beginFrame(SDL_GetTicks64(),true); captured = -1;
         }
-        if (overlay && overlay->handleEvent(e,platform.focused() && !game().paused())) { return; }
+        if (overlay && overlay->handleEvent(e,platform.focused() && !activePaused())) { return; }
         if (!platform.focused()) { return; }
         if (e.type == SDL_KEYDOWN && e.key.windowID == id && !e.key.repeat) {
             if (e.key.keysym.sym == SDLK_ESCAPE) { platform.requestQuit(); }
@@ -96,12 +110,12 @@ int run(int argc, char** argv)
             else if (e.key.keysym.sym == SDLK_r) { reset(); }
         }
         if (e.type == SDL_MOUSEMOTION && e.motion.windowID == id && e.motion.x >= 150) {
-            pointerX = e.motion.x-150; pointerY = e.motion.y; game().aim(pointerX,pointerY);
+            pointerX = e.motion.x-150; pointerY = e.motion.y; aim(pointerX,pointerY);
         }
         if (e.type == SDL_MOUSEBUTTONDOWN && e.button.windowID == id && e.button.button == SDL_BUTTON_LEFT) {
             captured = hit(e.button.x,e.button.y);
             if (captured < 0 && e.button.x >= 150 && e.button.x < 640 && e.button.y >= 0 && e.button.y < 480) {
-                pointerX = e.button.x-150; pointerY = e.button.y; game().aim(pointerX,pointerY); game().click();
+                pointerX = e.button.x-150; pointerY = e.button.y; aim(pointerX,pointerY); click();
             }
         }
         if (e.type == SDL_MOUSEBUTTONUP && e.button.windowID == id && e.button.button == SDL_BUTTON_LEFT) {
@@ -125,13 +139,16 @@ int run(int argc, char** argv)
         // inactive time instead of replaying it when focus returns.
         clock.beginFrame(SDL_GetTicks64(),!smoke && !platform.focused());
         while (clock.takeUpdate()) {
-            const auto beforeTicks = game().ticks();
-            const auto beforeSection = game().sectionResetCount();
+            const auto beforeTicks = session ? session->activeTicks() : game().ticks();
+            const auto beforeSection = session ? session->gameGeneration() : game().sectionResetCount();
+            const bool beforeStomped = session && session->stomped();
             if (session) { session->update(); overlay->sync(*session); }
             else { game().update(); }
-            if (game().sectionResetCount() != beforeSection) { view.reset(); }
-            else if (game().ticks() != beforeTicks) { view.update((game().bonusMask()&1) != 0); }
-            if (!game().impacts().empty()) { impact = true; }
+            if (!session || !session->stomped()) {
+                if ((session ? session->gameGeneration() : game().sectionResetCount()) != beforeSection) { view.reset(); }
+                else if (!beforeStomped && game().ticks() != beforeTicks) { view.update((game().bonusMask()&1) != 0); }
+                if (!game().impacts().empty()) { impact = true; }
+            }
             if (session && session->unsupportedEntry() && !boundaryReported) {
                 boundaryReported = true;
                 SDL_SetWindowTitle(window.get(),"Dynomite SDL - Tutorial preview complete; R restarts, Escape exits");
@@ -143,13 +160,15 @@ int run(int argc, char** argv)
                     // Continue goes through the same SDL event queue as a player's click.
                     if (session->step() && session->step()->state < 13) { queueContinue(); }
                     if (session->step() && session->step()->state == 13 && !fired) {
-                        game().aim(250,0); fired = bool(game().click().flightId);
+                        aim(250,0); fired = click();
                     }
-                } else if (game().ticks() >= 180 && !fired) { game().aim(250,0); fired = bool(game().click().flightId); }
+                } else if (game().ticks() >= 180 && !fired) { aim(250,0); fired = click(); }
             }
         }
         SDL_SetRenderDrawColor(renderer.get(),24,28,32,255); SDL_RenderClear(renderer.get());
-        view.draw(game(),pointerX,pointerY); if (overlay) { overlay->draw(); } SDL_RenderPresent(renderer.get()); ++frames;
+        if (session && session->stomped()) { session->stomped()->draw(); }
+        else { view.draw(game(),pointerX,pointerY); }
+        if (overlay) { overlay->draw(); } SDL_RenderPresent(renderer.get()); ++frames;
         if (smoke && ((!tutorial && game().ticks() >= 320) || (tutorial && fired && impact) || smokeTicks >= 1000)) { break; }
         SDL_Delay(smoke ? 10 : 1);
     }

@@ -1,5 +1,7 @@
 #include "tutorial_session.h"
 #include "tutorial_scenes.h"
+#include "stomped_board_preview.h"
+#include <stdexcept>
 
 namespace {
 const char* const messages[] = {
@@ -69,6 +71,19 @@ const char* const messages[] = {
     "NICE__BUT_WHEN_YOU_SHOOT_WHIRLEY_THE_PUZZLE_SPEEDS_UP_VERY_SLIGHTLY__IT_WONT_SLOW_DOWN_AGAIN_UNTIL_WHIRLEY_MANAGES_TO_GET_TO_THE_TOP",
     "SO_ITS_YOUR_CHOICE__DO_YOU_WANT_A_FASTER_PUZZLE_OR_DO_YOU_WANT_MORE_EGGS",
     "THATS_THE_ENDLESS_PUZZLE__IT_CAN_BE_VERY_EASY_OR_VERY_HARD_DEPENDING_ON_HOW_YOU_CHOOSE_TO_PLAY",
+    "", // 66 replaces Endless with the actual Stomped game.
+    "THE_SECOND_TYPE_OF_PUZZLE_IS_THE_STOMPED_PUZZLE",
+    "IN_THE_STOMPEd_PUZZLE_YOUR_GOAL_IS_TO_CLEAR_LEVELS_OF_CREATIVELY_ARRANGED_EGGS",
+    "YOU_CAN_USE_THE_EDITOR_AVAILABLE_IN_THE_OPTIONS_SCREEN_TO_SET_UP_YOUR_OWN_LEVELS_TO_TRADE_WITH_FRIENDS_TOO",
+    "NOW_KRONEY_DOESNT_APPEAR_IN_THE_STOMPED_PUZZLE__INSTEAD_WE_HAVE_THE_MAMA_METER",
+    "MAMA_BRONTOSAURUS_DOESNT_CARE_MUCH_FOR_FOLKS_FIRING_HER_EGGS_AROUND__YOULL_NOTICE_THAT_EVERY_TIME_YOU_FIRE_AN_EGG_MAMAS_TEMPER_RISES",
+    "FIRE_A_FEW_EGGS_NOW_AND_WATCH_THE_MAMA_METER",
+    "MAMAS_GETTING_MAD_NOW",
+    "GO_AHEAD_AND_FIRE_A_FEW_MORE_EGGS",
+    "WHEN_THE_MAMA_METER_GETS_TO_THE_TOP_MAMA_COOLS_OFF_BY_PUTTING_HER_FOOT_DOWN",
+    "SO_IF_YOU_FIRE_ENOUGH_EGGS_MAMA_WILL_SQUASH_YOU_FLAT",
+    "STOMPED_PUZZLES_CAN_BE_SLOW_PACED_GAMES_THAT_GIVE_YOU_TIME_TO_THINK_ABOUT_WHERE_AND_WHY_YOURE_GOING_TO_SHOOT_EACH_EGG",
+    "BUT_BEWARE__SOME_OF_THE_HARDER_PUZZLES_CAN_TWIST_YOUR_MIND",
 };
 TutorialStep presentation(int state)
 {
@@ -125,19 +140,56 @@ TutorialStep presentation(int state)
     case 61: case 62: step.y=160; step.height=130; step.waitForGame=state==62; break;
     case 63: case 64: step.y=170; step.height=130; break;
     case 65: step.y=180; step.height=130; break;
+    case 67: case 69: case 71: case 75: step.y=200; step.height=130; break;
+    case 68: step.y=180; step.height=130; break;
+    case 70: step.x=400; step.y=300; step.width=330; step.height=145; step.insetY=25; step.target=TutorialPoint{540,220}; break;
+    case 72: step.x=380; step.y=50; step.width=320; step.height=130; step.target=TutorialPoint{540,220}; step.waitForGame=true; break;
+    case 73: step.x=431; step.y=226; step.width=320; step.height=130; step.target=TutorialPoint{560,412}; break;
+    case 74: step.y=50; step.height=130; step.waitForGame=true; break;
+    case 76: step.y=250; step.height=130; break;
+    case 77: step.y=220; step.height=130; break;
+    case 78: step.y=210; step.height=130; break;
     default: break;
     }
     return step;
 }
 }
-TutorialSession::TutorialSession(std::uint32_t seed) : runtime_(1,seed,true)
+TutorialSession::TutorialSession(std::uint32_t seed, StompedFactory factory) : runtime_(1,seed,true), stompedFactory_(std::move(factory))
 {
     // 0x43A530 sets the initial aim before blocking the game's input.
     runtime_.aimScripted(305,300);
 }
+TutorialSession::~TutorialSession() = default;
+bool TutorialSession::paused() const { return stomped_ ? stomped_->paused() : runtime_.paused(); }
+void TutorialSession::setPaused(bool value)
+{
+    if (stomped_) { stomped_->setTutorialPaused(value); } else { runtime_.setPaused(value); }
+}
+void TutorialSession::aim(int x, int y)
+{
+    if (unsupported_) { return; }
+    if (stomped_) { stomped_->tutorialAim(x,y); } else { runtime_.aim(x,y); }
+}
+bool TutorialSession::click()
+{
+    if (unsupported_) { return false; }
+    if (stomped_) { return stomped_->tutorialClick(); }
+    return bool(runtime_.click().flightId);
+}
+std::uint64_t TutorialSession::activeTicks() const { return stomped_ ? stomped_->tutorialTicks() : runtime_.ticks(); }
 TutorialObservations TutorialSession::observe() const
 {
     TutorialObservations observations;
+    if (stomped_) {
+        const auto& grid = stomped_->grid(); const auto& pressure = stomped_->pressure();
+        observations.gridY = grid.originY; observations.gridLastRow = grid.lastRow;
+        observations.gridBottom = pressure.cachedBottom(); observations.dangerTicks = int(pressure.dangerTicks());
+        observations.remaining920 = pressure.remaining(); observations.bonusMask = stomped_->bonuses().mask();
+        observations.game180 = int(stomped_->acceptedTutorialClicks());
+        observations.gameOver305 = pressure.phase() == StompedPressure::Phase::GameOver ? 1 : 0;
+        observations.gameOverAlpha = int(pressure.gameOverAlpha());
+        return observations;
+    }
     const auto& grid = runtime_.field().grid;
     observations.gridY = grid.originY; observations.gridLastRow = grid.lastRow;
     observations.gridBottom = runtime_.cachedBottom();
@@ -154,12 +206,29 @@ TutorialObservations TutorialSession::observe() const
 }
 std::optional<TutorialFlow::Entry> TutorialSession::enter(int state, TutorialObservations& observations)
 {
-    if (state < 0 || state > 65) { return {}; }
+    if (state < 0 || state > 78) { return {}; }
     if (state == 0) { step_.reset(); observations=observe(); return TutorialFlow::Entry{}; }
     if (state == 50) {
         runtime_.resetForTutorialSection();
         auto gates = runtime_.scriptGates(); gates.inputBlocked580=1; gates.aimOnly128=1; gates.countdown336=0;
         runtime_.setGates(gates); step_.reset(); observations=observe(); return TutorialFlow::Entry{};
+    }
+    if (state == 66) {
+        if (!stompedFactory_) { return {}; }
+        auto board = stompedFactory_(runtime_.randomState());
+        if (!board || !board->isTutorial()) { throw std::runtime_error("Tutorial requires a real Stomped backend"); }
+        board->clearTutorialDynamites();
+        stompedGates_ = {}; stompedGates_.inputBlocked580=1; stompedGates_.aimOnly128=1;
+        board->setTutorialGates(1,1,0);
+        stomped_ = std::move(board); step_.reset(); observations=observe(); return TutorialFlow::Entry{};
+    }
+    if (state >= 67) {
+        if (!stomped_) { return {}; }
+        const auto blocked = std::uint8_t(state == 72 || state == 74 ? 0 : 1);
+        stompedGates_.inputBlocked580=blocked; stompedGates_.aimOnly128=blocked; stompedGates_.countdown336=0;
+        stomped_->setTutorialGates(blocked,blocked,0);
+        if (state == 72) { stomped_->setTutorialPressure(5,5); }
+        step_ = presentation(state); observations=observe(); return TutorialFlow::Entry{step_->waitForGame};
     }
     if ((state == 58 || state == 62) && runtime_.whirleys().empty()) { return {}; }
     auto gates = runtime_.scriptGates();
@@ -216,14 +285,17 @@ void TutorialSession::update()
 {
     if (paused() || unsupported_) { return; }
     // Root-widget order: game Update precedes Tutor Update.
-    runtime_.update();
+    if (stomped_) { stomped_->update(); } else { runtime_.update(); }
     auto observations = observe();
     const auto action = flow_.update(observations,[this](int state, TutorialObservations& sample) { return enter(state,sample); });
     if (action.clearGrid) { runtime_.clearScriptedGrid(); }
     if (action.gridY) { runtime_.editField().grid.originY = *action.gridY; }
     if (action.game616Field28) { runtime_.editField().descent.setRate(*action.game616Field28); }
     if (action.kroneyDuration) { runtime_.editKroney().setDuration(*action.kroneyDuration); }
-    if (action.clearGame336) { auto gates = runtime_.scriptGates(); gates.countdown336=0; runtime_.setGates(gates); }
+    if (action.clearGame336) {
+        if (stomped_) { stompedGates_.countdown336=0; stomped_->setTutorialGates(stompedGates_.inputBlocked580,stompedGates_.aimOnly128,0); }
+        else { auto gates = runtime_.scriptGates(); gates.countdown336=0; runtime_.setGates(gates); }
+    }
     if (flow_.state() != flow_.enteredState()) { step_.reset(); }
     if (action.entryRequested) { unsupported_ = *action.entryRequested; }
 }

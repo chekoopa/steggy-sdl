@@ -226,10 +226,32 @@ void testVerticalImpulse()
     state.loadEntry(5,board,true); state.beginTick(board,306); state.finishTick(board);
     expect(board.originY == 24.5f,"EGG header/body reload discarded a pending impulse");
 }
+void testTutorialCounterOverride()
+{
+    auto board = grid(); StompedPressure state(3,board);
+    state.completedShot(board);
+    for (unsigned tick = 0; tick < 7; ++tick) { state.updateMeter(); }
+    state.descendTo(90); state.setImpulse(4);
+    const auto meter = state.meter(), bottom = state.cachedBottom();
+    state.setTutorialCounters(5,5);
+    expect(state.remaining() == 5 && state.meter() == meter && state.cachedBottom() == bottom && !state.lost(),
+        "Tutorial counter override reset unrelated meter, bottom or loss state");
+    state.beginTick(board,306); state.finishTick(board);
+    expect(board.originY == 21 && state.meter() == meter+1,"Tutorial counter override lost pending impulse or meter target");
+    for (unsigned tick = 0; tick < 180; ++tick) { state.beginTick(board,306); state.finishTick(board); }
+    expect(board.originY >= 90 && board.originY < 92,"Tutorial counter override lost the pending descent target");
+    for (int expected : {4,3,2,1,5}) { state.completedShot(board); expect(state.remaining() == expected,"Tutorial interval did not wrap at five completed shots"); }
+    board = grid(); board.lastRow = 10; board.originY = 39;
+    StompedPressure warning(3,board);
+    for (unsigned tick = 0; tick < 30; ++tick) { warning.beginTick(board,306); }
+    const auto flash = warning.flash(); warning.setTutorialCounters(5,5);
+    expect(warning.dangerTicks() == 30 && warning.flash() == flash && warning.cachedBottom() == 353,
+        "Tutorial counter override reset sampled danger or flash");
+}
 } // namespace
 int main()
 {
-    try { testCompletedShotsAndMeter(); testWarningRescueAndLoss(); testCrushCallback(); testRaiseAndDanger(); testArrivalPressure(); testVerticalImpulse(); }
+    try { testCompletedShotsAndMeter(); testWarningRescueAndLoss(); testCrushCallback(); testRaiseAndDanger(); testArrivalPressure(); testVerticalImpulse(); testTutorialCounterOverride(); }
     catch (const std::exception& error) { std::cerr << error.what() << '\n'; return 1; }
     std::cout << "Stomped pressure, meter, descent, rescue and loss checks passed\n";
 }

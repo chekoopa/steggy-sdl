@@ -144,3 +144,8 @@ Tutorial теперь проходит до65 и останавливается 
 
 
 Проверки этого этапа: сборка Windows x64, все47 CTest, полный tutorial-session и real-assets tutorial-overlay до65/границы66 прошли. Новые whirley/endless-whirley проверяют2/3 MT draw, kind8, обычный снаряд/бомбу, разрушение, полный уход, палитру, hatchPeriod на Easy/Hard и регулятор. whirley-view-test проверяет оба банка, carried/shot, точную композицию, предупреждение Kroney, clip и отсутствие игровых изменений при Draw. Регрессии bonus/effects/loss и SDL smoke Endless/Tutorial также прошли. Кадры tutorial-overlay-check/whirley-check просмотрены. Свидетельства и хэши — build/native-tutorial/tutorial-whirley-evidence.json. Оригинальный EXE не запускался.
+
+
+### Переход Tutorial в Stomped
+
+После раздела Endless65 SDL-Tutorial теперь создаёт настоящий Stomped на default.egg/Normal и проходит66…78. Два потока EggRandom передаются до подготовки нового поля; старый Endless остаётся неактивным и больше не рисуется. При отсутствии ресурсной фабрики headless-session сохраняет прежнюю границу66. Начальная ссылка Stomped доступна только при подключённом backend, две оставшиеся ссылки пока недоступны. Подробности trim EGG, Mama Meter и следующих проверок — в [tutorial.md](tutorial.md).

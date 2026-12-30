@@ -52,6 +52,13 @@ void StompedPressure::setImpulse(float speed)
     if (!std::isfinite(speed) || std::abs(speed) > 1000.f) { throw std::invalid_argument("Unsupported Stomped impulse"); }
     impulse_ = speed;
 }
+void StompedPressure::setTutorialCounters(int interval, int remaining)
+{
+    if (interval < 3 || interval > 1000000 || remaining < 0 || remaining > 1000000) {
+        throw std::invalid_argument("Unsupported Tutorial Stomped counters");
+    }
+    interval_ = interval; remaining_ = remaining;
+}
 void StompedPressure::completedShot(const StompedGrid& grid)
 {
     validate(grid);
