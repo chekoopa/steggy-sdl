@@ -2,6 +2,7 @@
 #include "tutorial_scenes.h"
 #include "stomped_board_preview.h"
 #include "fossil_session.h"
+#include "time_trial_runtime.h"
 #include <stdexcept>
 
 namespace {
@@ -105,6 +106,18 @@ const char* const messages[] = {
     "THE_TWO_ARROWS_AT_THE_BOTTOM_OF_THE_SCREEN_WILL_LET_YOU_VIEW_FOSSILS_THAT_ARE_OFFSCREEN__TRY_IT",
     "AND_I_DONT_MIND_TELLING_YOU_IF_YOU_MANAGE_TO_ASSEMBLE_ALL_THE_FOSSILS_YOULL_GET_A_RATHER_LARGE_BONUS",
     "THATS_THE_FOSSIL_CHALLENGE__CLOSE_THE_MUSEUM_AND_WELL_GO_ON_TO_TIME_TRIAL",
+    "", // 99 replaces the active game with actual Normal Time Trial.
+    "THE_LAST_GAME_TYPE_IS_THE_TIME_TRIAL",
+    "IT_LOOKS_FORMIDABLE_BUT_DONT_BE_INTIMIDATED__THE_GOAL_HERE_IS_JUST_TO_CLEAR_THE_WHOLE_PUZZLE_OF_EGGS_AS_QUICKLY_AS_YOU_CAN",
+    "THE_TIME_TRIAL_IS_A_FAIRLY_RELAXING_GAME__YOU_HAVE_NOTHING_TO_FEAR_FROM_MAMAS_FOOT_BECAUSE_IN_TIME_TRIAL_YOU_CANT_LOSE",
+    "GO_AHEAD__FIRE_SOME_EGGS_AT_THE_PUZZLE_AND_WATCH_WHAT_HAPPENS_WHEN_YOU_GET_EGGS_BELOW_THE_WARNING_LINE",
+    "EASY_ENOUGH__YOU_CAN_SHOOT_TO_YOUR_HEARTS_CONTENT_AND_THE_PUZZLE_JUST_KEEPS_MOVING_UP",
+    "LOOKY_HERE",
+    "THE_ROWS_TO_GO_COUNTER_LETS_YOU_KNOW_HOW_MANY_ROWS_OF_EGGS_ARE_UP_ABOVE",
+    "AS_YOU_BREAK_EGGS_THE_WHOLE_PUZZLE_WILL_SLIP_DOWNWARD_TO_THE_WARNING_LINE_AND_YOU_CAN_CONTINUE_CLEARING_OFF_EGGS",
+    "SPEED_IS_ESSENTIAL_FOR_GETTING_A_HIGH_SCORE_BUT_THE_TIME_TRIAL_GAME_IS_A_GOOD_PLACE_TO_RELAX_AND_PRACTICE_YOUR_TRICK_SHOTS",
+    "WELL_THATS_ALL_I_CAN_TELL_YOU_ABOUT_DYNOMITE__YOURE_READY_FOR_YOUR_FIRST_GAME",
+    "SO_GET_OUT_THERE_AND_IMPRESS_ME_WITH_SOME_HIGH_SCORES",
 };
 TutorialStep presentation(int state)
 {
@@ -179,39 +192,51 @@ TutorialStep presentation(int state)
         if(state==91) { step.x=200; } if(state==92) { step.x=205; } break;
     case 93: step.x=124; step.y=370; step.width=455; step.height=130; step.insetX=35; step.target=TutorialPoint{109,402}; step.waitForGame=true; break;
     case 95: step.y=205; step.height=130; break;
+    case 100: case 107: case 110: step.y=210; step.height=130; break;
+    case 101: case 102: case 104: case 106: case 108: case 109: step.y=200; step.height=130; break;
+    case 103: step.y=100; step.height=130; step.waitForGame=true; break;
+    case 105: step.x=470; step.y=313; step.width=260; step.height=155; step.insetY=25; step.target=TutorialPoint{595,313}; break;
     default: break;
     }
     return step;
 }
 }
-TutorialSession::TutorialSession(std::uint32_t seed, StompedFactory factory, FossilFactory fossilFactory)
-    : runtime_(1,seed,true), stompedFactory_(std::move(factory)), fossilFactory_(std::move(fossilFactory))
+TutorialSession::TutorialSession(std::uint32_t seed, StompedFactory factory, FossilFactory fossilFactory, TimeTrialFactory timeTrialFactory)
+    : runtime_(1,seed,true), stompedFactory_(std::move(factory)), fossilFactory_(std::move(fossilFactory)),timeTrialFactory_(std::move(timeTrialFactory))
 {
     // 0x43A530 sets the initial aim before blocking the game's input.
     runtime_.aimScripted(305,300);
 }
 TutorialSession::~TutorialSession() = default;
-bool TutorialSession::paused() const { return fossil_ ? fossil_->paused() : stomped_ ? stomped_->paused() : runtime_.paused(); }
+bool TutorialSession::paused() const { return timeTrial_ ? timeTrial_->paused() : fossil_ ? fossil_->paused() : stomped_ ? stomped_->paused() : runtime_.paused(); }
 void TutorialSession::setPaused(bool value)
 {
-    if (fossil_) { fossil_->setPaused(value); } else if (stomped_) { stomped_->setTutorialPaused(value); } else { runtime_.setPaused(value); }
+    if(timeTrial_) { timeTrial_->setPaused(value); } else if (fossil_) { fossil_->setPaused(value); } else if (stomped_) { stomped_->setTutorialPaused(value); } else { runtime_.setPaused(value); }
 }
 void TutorialSession::aim(int x, int y)
 {
-    if (unsupported_) { return; }
-    if (fossil_) { fossil_->runtime().aim(x,y); } else if (stomped_) { stomped_->tutorialAim(x,y); } else { runtime_.aim(x,y); }
+    if (unsupported_ || completed_) { return; }
+    if(timeTrial_) { timeTrial_->aim(x,y); } else if (fossil_) { fossil_->runtime().aim(x,y); } else if (stomped_) { stomped_->tutorialAim(x,y); } else { runtime_.aim(x,y); }
 }
 bool TutorialSession::click()
 {
-    if (unsupported_) { return false; }
+    if (unsupported_ || completed_) { return false; }
+    if(timeTrial_) { return bool(timeTrial_->click().flightId); }
     if (fossil_) { return bool(fossil_->runtime().click().flightId); }
     if (stomped_) { return stomped_->tutorialClick(); }
     return bool(runtime_.click().flightId);
 }
-std::uint64_t TutorialSession::activeTicks() const { return fossil_ ? fossil_->runtime().ticks() : stomped_ ? stomped_->tutorialTicks() : runtime_.ticks(); }
+std::uint64_t TutorialSession::activeTicks() const { return timeTrial_ ? timeTrial_->ticks() : fossil_ ? fossil_->runtime().ticks() : stomped_ ? stomped_->tutorialTicks() : runtime_.ticks(); }
 TutorialObservations TutorialSession::observe() const
 {
     TutorialObservations observations;
+    if(timeTrial_) {
+        const auto& game=*timeTrial_;const auto& grid=game.field().grid;
+        observations.gridY=grid.originY;observations.gridLastRow=grid.lastRow;observations.gridBottom=game.cachedBottom();
+        observations.dangerTicks=int(game.dangerTicks());observations.game180=int(game.shots().acceptedClicks());
+        observations.gameOver305=game.phase()==TimeTrialRuntime::Phase::GameOver ? 1 : 0;
+        observations.gameOverAlpha=int(game.gameOverAlpha());return observations;
+    }
     if(fossil_) {
         const auto& game=fossil_->runtime();const auto& grid=game.field().grid;
         observations.gridY=grid.originY;observations.gridLastRow=grid.lastRow;observations.gridBottom=game.cachedBottom();
@@ -247,7 +272,8 @@ TutorialObservations TutorialSession::observe() const
 }
 std::optional<TutorialFlow::Entry> TutorialSession::enter(int state, TutorialObservations& observations)
 {
-    if (state < 0 || state > 98) { return {}; }
+    if (state < 0 || state > 111) { return {}; }
+    if(state==111) { completed_=true;step_.reset();observations=observe();return TutorialFlow::Entry{}; }
     if (state == 0) { step_.reset(); observations=observe(); return TutorialFlow::Entry{}; }
     if (state == 50) {
         runtime_.resetForTutorialSection();
@@ -273,6 +299,19 @@ std::optional<TutorialFlow::Entry> TutorialSession::enter(int state, TutorialObs
         auto gates=game->runtime().scriptGates();gates.inputBlocked580=1;gates.aimOnly128=1;gates.countdown336=0;
         game->runtime().setGates(gates);game->runtime().editKroney().setDuration(100000.f);
         fossil_=std::move(game);step_.reset();observations=observe();return TutorialFlow::Entry{};
+    }
+    if(state==99) {
+        if(!timeTrialFactory_) { return {}; }
+        auto game=timeTrialFactory_(fossil_ ? fossil_->runtime().randomState() : stomped_ ? stomped_->randomState() : runtime_.randomState());
+        if(!game || !game->isTutorial() || game->field().difficulty!=2) { throw std::runtime_error("Tutorial requires a real Normal Time Trial backend"); }
+        auto gates=game->scriptGates();gates.inputBlocked580=1;gates.aimOnly128=1;gates.countdown336=0;game->setGates(gates);
+        timeTrial_=std::move(game);step_.reset();observations=observe();return TutorialFlow::Entry{};
+    }
+    if(state>=100) {
+        if(!timeTrial_) { return {}; }
+        const auto blocked=std::uint8_t(state==103 ? 0 : 1);
+        auto gates=timeTrial_->scriptGates();gates.inputBlocked580=blocked;gates.aimOnly128=blocked;gates.countdown336=0;timeTrial_->setGates(gates);
+        step_=presentation(state);observations=observe();return TutorialFlow::Entry{step_->waitForGame};
     }
     if(state>=80) {
         if(!fossil_) { return {}; }
@@ -345,9 +384,9 @@ std::optional<TutorialFlow::Entry> TutorialSession::enter(int state, TutorialObs
 }
 void TutorialSession::update()
 {
-    if (paused() || unsupported_) { return; }
+    if (paused() || unsupported_ || completed_) { return; }
     // Root-widget order: game Update precedes Tutor Update.
-    if (fossil_) { fossil_->update(); } else if (stomped_) { stomped_->update(); } else { runtime_.update(); }
+    if(timeTrial_) { timeTrial_->update(); } else if (fossil_) { fossil_->update(); } else if (stomped_) { stomped_->update(); } else { runtime_.update(); }
     auto observations = observe();
     const auto action = flow_.update(observations,[this](int state, TutorialObservations& sample) { return enter(state,sample); });
     if (action.clearGrid) { runtime_.clearScriptedGrid(); }
@@ -355,7 +394,8 @@ void TutorialSession::update()
     if (action.game616Field28) { runtime_.editField().descent.setRate(*action.game616Field28); }
     if (action.kroneyDuration) { runtime_.editKroney().setDuration(*action.kroneyDuration); }
     if (action.clearGame336) {
-        if(fossil_) { auto gates=fossil_->runtime().scriptGates();gates.countdown336=0;fossil_->runtime().setGates(gates); }
+        if(timeTrial_) { auto gates=timeTrial_->scriptGates();gates.countdown336=0;timeTrial_->setGates(gates); }
+        else if(fossil_) { auto gates=fossil_->runtime().scriptGates();gates.countdown336=0;fossil_->runtime().setGates(gates); }
         else if (stomped_) { stompedGates_.countdown336=0; stomped_->setTutorialGates(stompedGates_.inputBlocked580,stompedGates_.aimOnly128,0); }
         else { auto gates = runtime_.scriptGates(); gates.countdown336=0; runtime_.setGates(gates); }
     }
@@ -364,7 +404,7 @@ void TutorialSession::update()
 }
 bool TutorialSession::button(int id)
 {
-    if (paused() || unsupported_ || !step_) { return false; }
+    if (paused() || unsupported_ || completed_ || !step_) { return false; }
     if (id == 100) { if (step_->waitForGame) { return false; } }
     else if (id < 1000 || id > 1003 || !step_->modeLinks) { return false; }
     if (!flow_.button(id)) { return false; }

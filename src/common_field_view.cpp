@@ -36,7 +36,8 @@ void CommonFieldView::drawSidebar(const CommonFieldFrame& runtime)
     SdlUiGraphics screen(renderer_);
     image("sidebar").draw(screen,0,0);
     // Score is not advanced by this diagnostic runtime.
-    screen.DrawImage(image("scorefont").texture(),{0,0,17,39},109,62);
+    if (runtime.sidebarScore) { runtime.sidebarScore(screen); }
+    else { screen.DrawImage(image("scorefont").texture(),{0,0,17,39},109,62); }
     screen.DrawImage(image("sidebarbuttons").texture(),{0,0,102,52},24,148);
     screen.DrawImage(image("sidebarbuttons").texture(),{0,53,97,29},26,414);
     screen.DrawImage(image("pausebuttons").texture(),{runtime.paused ? 50 : 0,0,25,24},98,285);
@@ -64,7 +65,7 @@ void CommonFieldView::draw(CommonFieldFrame& runtime, int pointerX, int pointerY
     };
     int last = int(grid.lastRow);
     if (runtime.dangerTicks && runtime.flash && !grid.serializedTail[21]) {
-        last = std::clamp((int(352.0-double(grid.originY))+16)/33,-1,99);
+        last = std::clamp((int(double(runtime.dangerLineY)-double(grid.originY))+16)/33,-1,99);
     }
     for (int row = 0; row <= last; ++row) { for (int col = 0; col < width/33+1; ++col) {
         const auto word = grid.cell(col,row), type = word&255;
@@ -84,7 +85,7 @@ void CommonFieldView::draw(CommonFieldFrame& runtime, int pointerX, int pointerY
         if (footBottom >= 0) { auto& foot = image("foot"); field.drawImageStretched(foot.texture(),foot.bounds(),left,footBottom-480,width,480); }
         if (grid.serializedTail[28]) { for (int x = left; x < left+width; x += 49) { image("ceiling").draw(field,x,edge-22); } }
     }
-    for (int x = left; x < left+width; x += 26) { image("rope").draw(field,x,385); }
+    for (int x = left; x < left+width; x += 26) { image("rope").draw(field,x,runtime.dangerLineY+33); }
     if (!lost && !runtime.chargeSwap) {
         auto polygon = AimGuide::shortArrow(250,runtime.aimAngle,pointerX,pointerY);
         std::optional<EggCellPosition> hint;
@@ -178,7 +179,8 @@ void CommonFieldView::draw(CommonFieldFrame& runtime, int pointerX, int pointerY
     }
     if (!runtime.menuOverlapAfterClock) { image("menuoverlap").draw(screen,150,0); }
     // Endless::Draw 0x40D0A0 draws Kroney after the common field foreground.
-    const auto& clock = runtime.kroney; const int frame = int(clock.frame());
+    if (runtime.kroney) {
+    const auto& clock = *runtime.kroney; const int frame = int(clock.frame());
     const int rightEdge = runtime.center+width/2;
     if (clock.phase() == Kroney::Phase::Flip) {
         field.DrawImage(image("kroneyflipsheet").texture(),{frame%5*154,frame/5*196,154,196},rightEdge+2-77,int(clock.bodyY()+12)-98);
@@ -196,6 +198,7 @@ void CommonFieldView::draw(CommonFieldFrame& runtime, int pointerX, int pointerY
             field.DrawImage(image("textwords").texture(),{(clock.alternateAlarm43() ? 5 : 0)*83,0,83,32},rightEdge-60-41,
                 int(float(double(clock.bodyY())-4.0-50.0-6.0))-16);
         }
+    }
     }
     if (runtime.afterClock) { runtime.afterClock(field); }
     if (runtime.menuOverlapAfterClock) { image("menuoverlap").draw(screen,150,0); }
@@ -227,10 +230,11 @@ void CommonFieldView::draw(CommonFieldFrame& runtime, int pointerX, int pointerY
         const auto alpha = Uint8(runtime.gameOverAlpha);
         over.drawRegion(field,over.bounds(),x+3,y+3,{0,0,0,alpha}); over.drawRegion(field,over.bounds(),x,y,{255,255,255,alpha});
     }
-    if (runtime.paused) {
+    if (runtime.paused && (!runtime.tutorial || !runtime.hideTutorialPause)) {
         const auto layout = font_.layout("Paused"); const int x = 250-layout.width/2+150+dx;
         text_.draw(layout,x+4,404+recoil,{0,0,0,255}); text_.draw(layout,x,400+recoil,{255,255,0,255});
     }
+    if (runtime.afterCommon) { runtime.afterCommon(field); }
 }
 
 void CommonFieldView::drawSceneEffects(const CommonFieldFrame& runtime, SdlUiGraphics& field)

@@ -1,0 +1,24 @@
+#pragma once
+#include "common_field_view.h"
+#include "time_trial_runtime.h"
+#include "properties.h"
+
+std::string timeTrialTimerText(std::int64_t elapsedTicks);
+std::string timeTrialRowsText(float lastRow,bool won);
+
+class TimeTrialView {
+public:
+    TimeTrialView(SDL_Renderer*,const ImageLoader&);
+    void update(bool lightbulb) { common_.update(lightbulb); }
+    void reset() { common_.reset(); }
+    void draw(TimeTrialRuntime&,int pointerX,int pointerY);
+    std::optional<EggCellPosition> aimHint(const TimeTrialRuntime&,int pointerY) const;
+private:
+    void timer(SdlUiGraphics&,std::int64_t);
+    void rowCounter(SdlUiGraphics&,const TimeTrialRuntime&);
+    void prompt(SdlUiGraphics&,const TimeTrialRuntime&);
+    CommonFieldView common_;
+    UiImage rows_,cleared_,score_;
+    SdlUiFont font_,promptFont_;
+    Properties properties_;
+};

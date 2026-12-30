@@ -7,6 +7,10 @@ struct StompedSnapshotCodec;
 #include <functional>
 #include <optional>
 
+// Bottom-seven-row selector: native prepared-grid path and Time Trial 0x4121B0.
+// Time Trial also accepts special types18/19; prepared Stomped retains <18.
+unsigned selectBottomGridEggColor(const StompedGrid&,EggRandomSource&,bool includeSpecial=false);
+
 struct GridDynamite {
     EggCellPosition cell;
     float x, y, vx, vy, age = 0, spark = 0;

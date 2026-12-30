@@ -6,6 +6,7 @@
 #include "fossil_session.h"
 #include "fossil_view.h"
 #include "fossil_museum.h"
+#include "time_trial_view.h"
 #include <iostream>
 #include <memory>
 #include <string>
@@ -26,7 +27,7 @@ int run(int argc, char** argv)
         }
         else if (argument == "--help") {
             std::cout << "dynomite-endless-preview [--data-dir PATH] [--tutorial] [--smoke-test]\n"
-                "Diagnostic Endless scene; --tutorial previews verified steps 0-98.\n"
+                "Diagnostic Endless scene; --tutorial previews the complete teaching sequence.\n"
                 "Mouse aims/fires; Space/P pauses, R restarts, Escape exits.\n";
             return 0;
         } else { throw std::invalid_argument("Expected --data-dir PATH, --tutorial, --smoke-test or --help"); }
@@ -46,6 +47,7 @@ int run(int argc, char** argv)
     if (!renderer || SDL_RenderSetLogicalSize(renderer.get(),640,480) != 0) { throw std::runtime_error(SDL_GetError()); }
     ImageLoader resources(directory); EndlessView view(renderer.get(),resources);
     FossilView fossilView(renderer.get(),resources);
+    TimeTrialView timeTrialView(renderer.get(),resources);
     const auto fossilConfig = initialFossilRound(FossilMode::Strategic);
     const auto fossilImages = loadFossilFragmentImages(resources,fossilConfig);
     const auto id = SDL_GetWindowID(window.get());
@@ -60,6 +62,8 @@ int run(int argc, char** argv)
                 [&](const FossilMuseumCollection& collection) {
                     return std::make_unique<FossilMuseum>(renderer.get(),id,resources,collection);
                 });
+        },[&](EggRandom random) {
+            return std::make_unique<TimeTrialRuntime>(2,std::move(random),true);
         });
     };
     std::unique_ptr<EndlessRuntime> standalone;
@@ -69,7 +73,7 @@ int run(int argc, char** argv)
     std::unique_ptr<TutorialOverlay> overlay;
     if (tutorial) {
         overlay = std::make_unique<TutorialOverlay>(renderer.get(),id,resources);
-        SDL_SetWindowTitle(window.get(),"Dynomite SDL - Tutorial preview (steps 0-98)");
+        SDL_SetWindowTitle(window.get(),"Dynomite SDL - Tutorial preview");
     }
     const auto game = [&]() -> EndlessRuntime& { return session ? session->runtime() : *standalone; };
     const auto activePaused = [&] { return session ? session->paused() : standalone->paused(); };
@@ -82,11 +86,11 @@ int run(int argc, char** argv)
     const SDL_Rect buttons[] = {{24,148,104,54},{26,414,97,31},{98,285,26,25}};
     const auto hit = [&](int x, int y) { const SDL_Point p{x,y}; for (int i = 0; i < 3; ++i) { if (SDL_PointInRect(&p,&buttons[i])) { return i; } } return -1; };
     const auto reset = [&] {
-        view.reset(); fossilView.reset();
+        view.reset(); fossilView.reset(); timeTrialView.reset();
         if (tutorial) { session = makeTutorial(); overlay->takeRequest(); overlay->sync(*session); }
         else { standalone = std::make_unique<EndlessRuntime>(); }
         boundaryReported = false;
-        if (tutorial) { SDL_SetWindowTitle(window.get(),"Dynomite SDL - Tutorial preview (steps 0-98)"); }
+        if (tutorial) { SDL_SetWindowTitle(window.get(),"Dynomite SDL - Tutorial preview"); }
         clock.beginFrame(SDL_GetTicks64(),true); captured = -1;
     };
     const auto pause = [&] {
@@ -115,7 +119,7 @@ int run(int argc, char** argv)
             clock.beginFrame(SDL_GetTicks64(),true); captured = -1;
         }
         if (overlay && overlay->handleEvent(e,platform.focused() && !activePaused())) { return; }
-        if (session && session->fossil() && session->fossil()->handleMuseumEvent(e,platform.focused())) { return; }
+        if (session && !session->timeTrial() && session->fossil() && session->fossil()->handleMuseumEvent(e,platform.focused())) { return; }
         if (!platform.focused()) { return; }
         if (e.type == SDL_KEYDOWN && e.key.windowID == id && !e.key.repeat) {
             if (e.key.keysym.sym == SDLK_ESCAPE) { platform.requestQuit(); }
@@ -156,9 +160,14 @@ int run(int argc, char** argv)
             const auto beforeSection = session ? session->gameGeneration() : game().sectionResetCount();
             const bool beforeStomped = session && session->stomped();
             const bool beforeFossil = session && session->fossil();
+            const bool beforeTimeTrial = session && session->timeTrial();
             if (session) { session->update(); overlay->sync(*session); }
             else { game().update(); }
-            if (session && session->fossil()) {
+            if (session && session->timeTrial()) {
+                const auto& trial = *session->timeTrial();
+                if (!beforeTimeTrial) { timeTrialView.reset(); }
+                else if (trial.ticks() != beforeTicks) { timeTrialView.update((trial.bonusMask()&1) != 0); }
+            } else if (session && session->fossil()) {
                 const auto& fossil = session->fossil()->runtime();
                 if (!beforeFossil) { fossilView.reset(); }
                 else if (fossil.ticks() != beforeTicks) { fossilView.update((fossil.bonusMask()&1) != 0); }
@@ -172,6 +181,11 @@ int run(int argc, char** argv)
                 SDL_SetWindowTitle(window.get(),"Dynomite SDL - Tutorial preview complete; R restarts, Escape exits");
                 std::cout << "Tutorial preview stopped before unsupported entry " << *session->unsupportedEntry() << '\n';
             }
+            if (session && session->completed() && !boundaryReported) {
+                boundaryReported = true;
+                SDL_SetWindowTitle(window.get(),"Dynomite SDL - Tutorial complete; R restarts, Escape exits");
+                std::cout << "Tutorial complete\n";
+            }
             if (smoke) {
                 ++smokeTicks;
                 if (tutorial) {
@@ -184,7 +198,8 @@ int run(int argc, char** argv)
             }
         }
         SDL_SetRenderDrawColor(renderer.get(),24,28,32,255); SDL_RenderClear(renderer.get());
-        if (session && session->fossil()) {
+        if (session && session->timeTrial()) { timeTrialView.draw(*session->timeTrial(),pointerX,pointerY); }
+        else if (session && session->fossil()) {
             auto& fossil = *session->fossil();
             fossilView.setMuseumButtonPose(fossil.museumButtonHovered(),fossil.museumButtonPressed());
             fossilView.draw(fossil.runtime(),pointerX,pointerY);

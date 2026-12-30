@@ -13,7 +13,8 @@ std::size_t index(EggCellPosition p)
     }
     return std::size_t(p.column*StompedGrid::rows+p.row);
 }
-unsigned gridColor(const StompedGrid& grid, EggRandomSource& random)
+}
+unsigned selectBottomGridEggColor(const StompedGrid& grid, EggRandomSource& random,bool includeSpecial)
 {
     const auto limit = grid.eggTypeLimit();
     if (limit < 1 || limit > 20) { throw std::invalid_argument("Unsupported random grid color limit"); }
@@ -22,7 +23,7 @@ unsigned gridColor(const StompedGrid& grid, EggRandomSource& random)
     for (int col = 0; col < StompedGrid::columns; ++col) {
         for (int row = first; double(row) <= grid.lastRow; ++row) {
             const auto type = grid.cell(col,row)&255;
-            if (type && type < 18) { present[type] = true; }
+            if (type && type < (includeSpecial ? 20u : 18u)) { present[type] = true; }
         }
     }
     // The 51st candidate is consumed but never accepted, even when present.
@@ -31,7 +32,6 @@ unsigned gridColor(const StompedGrid& grid, EggRandomSource& random)
         if (attempt < 50 && candidate && present[candidate]) { return candidate; }
     }
     return random.range(limit)+1;
-}
 }
 void GridDynamite::update()
 {
@@ -115,7 +115,7 @@ PreparedStompedGrid prepareStompedGrid(const StompedGrid& source, EggRandomSourc
         // The source deliberately excludes row == lastRow from replacement.
         for (int row = 0; double(row) < result.grid.lastRow; ++row) {
             auto& cell = result.grid.cells[std::size_t(col*StompedGrid::rows+row)];
-            if ((cell&255) == 20) { cell = (cell&~255u)|gridColor(result.grid,random); }
+            if ((cell&255) == 20) { cell = (cell&~255u)|selectBottomGridEggColor(result.grid,random); }
         }
     }
     int bottom = 0;

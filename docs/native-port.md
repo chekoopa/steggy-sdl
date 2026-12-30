@@ -1968,3 +1968,14 @@ CommonFieldView выделен из прежнего EndlessView; оба игр�
 Оригинальный EXE не запускался. IDA static-экспорты и objdump сохранены в build/native-fossil, renderer — build/native-tutorial/fossil-draw-static.txt. Команды запуска и ограничения — [fossil.md](fossil.md) и [tutorial.md](tutorial.md).
 
 Проверки текущего этапа: Windows x64 Debug, все53 CTest, три реальных SDL-маршрута Tutorial-Fossil, Museum/Session/View и четыре smoke прошли. Все14 кадров Endless до/после выделения общего renderer совпали побитово. Свидетельства: build/native-fossil/runtime-evidence.json. Оригинал не запускался.
+
+
+## Time Trial и завершение Tutorial
+
+TimeTrial411FF0/4FA100 перенесён отдельным игровым классом: поле шириной416 и60/30/15 рядами, собственный нижний7-рядный selector4121B0, fixed initial charge1 и отложенный первый held-заряд, потолок и отключённые babyspawns. Update412320 использует общее поле/полёты/актёров/эффекты, но отдельное движение412421: вниз1 доY31, коррекция integer((cachedBottom−250)/3) без потери и без новых рядов. Таймер отрицательный, запускается первым acceptedclick, останавливается после победы. Cleared alpha и Draw RowsToGo/таймер434F00 восстановлены отдельно; Draw не расходует MT и не применяет recoil/shake. Shared CommonFieldFrame допускает отсутствие Kroney без фиктивного clock-объекта.
+
+Сцены99…110 используют настоящий Normal TimeTrial с продолжением RNG. Практика103 ждёт4 acceptedclicks, включая клики при временно пустой рогатке.111 выставляет completed и завершает Tutorial; реальный app41E770/4186D0 возвращает Intro. Диагностический preview сообщает о завершении и позволяетR/Escape; основной menu-owner пока не подключён. Все четыре mode-links доступны. Нет вымышленного resultdialog или страницы112.
+
+Материалы: build/native-time-trial/runtime-contract.json, tutorial99-111.md, view-findings.md и статические экспорты/objdump. Оригинал не запускался. API, ограничения и запуск — [time-trial.md](time-trial.md).
+
+Проверки Time Trial: Windows x64 Debug, все55 CTest, реальный SDL-Tutorial99…111 из direct1003 и Fossil/Museum, renderer всех сложностей/Tutorial и семь smoke прошли. Все20 прежних контрольных BMP совпали побитово. Свидетельства: build/native-time-trial/evidence.json. Оригинальный EXE не запускался.

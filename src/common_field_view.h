@@ -18,14 +18,14 @@ struct CommonFieldFrame {
     const GridDynamites& dynamites;
     EndlessShots& shots;
     const Tank& tank;
-    const Kroney& kroney;
+    const Kroney* kroney;
     const TimedBonuses& bonuses;
     const EggDebris& debris;
     const std::vector<FallingEgg>& fallingEggs;
     const std::vector<EggExplosion>& explosions;
     const std::vector<EggShellFragment>& shells;
     const std::vector<FallingDynamite>& fallingDynamites;
-    int width=490, center=250, aimAngle=0;
+    int width=490, center=250, aimAngle=0, dangerLineY=352;
     unsigned dangerTicks=0, gameOverAlpha=0;
     bool flash=false, lost=false, paused=false, tutorial=false, chargeSwap=false;
     std::pair<int,int> bonusTarget{};
@@ -34,7 +34,8 @@ struct CommonFieldFrame {
     const std::vector<Whirley>* whirleys=nullptr;
     bool menuOverlapAfterClock=false;
     bool hideTutorialGameOver=true;
-    std::function<void(SdlUiGraphics&)> beforeWalls{}, afterClock{}, sidebar{};
+    bool hideTutorialPause=false;
+    std::function<void(SdlUiGraphics&)> beforeWalls{}, afterClock{}, sidebar{}, sidebarScore{}, afterCommon{};
     const std::vector<Whirley>& carriers() const {
         static const std::vector<Whirley> empty;
         return whirleys ? *whirleys : empty;
@@ -44,7 +45,7 @@ struct CommonFieldFrame {
 template<class Game>
 CommonFieldFrame makeCommonFieldFrame(Game& r,int width,int center,bool lost,unsigned alpha)
 {
-    CommonFieldFrame f{r.field().grid,r.field().dynamites,r.shots(),r.tank(),r.kroney(),r.bonuses(),r.debris(),
+    CommonFieldFrame f{r.field().grid,r.field().dynamites,r.shots(),r.tank(),&r.kroney(),r.bonuses(),r.debris(),
         r.fallingEggs(),r.explosions(),r.shells(),r.fallingDynamites()};
     f.width=width; f.center=center; f.aimAngle=r.aimAngle(); f.dangerTicks=r.dangerTicks();
     f.gameOverAlpha=alpha; f.flash=r.flash(); f.lost=lost; f.paused=r.paused(); f.tutorial=r.isTutorial();

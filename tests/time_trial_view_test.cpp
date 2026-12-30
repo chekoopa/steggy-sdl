@@ -1,0 +1,123 @@
+#include "time_trial_view.h"
+#include <iostream>
+#include <memory>
+#include <stdexcept>
+
+namespace {
+void expect(bool value,const char* message) { if(!value) { throw std::runtime_error(message); } }
+using Pixels=std::vector<std::uint32_t>;
+void labels()
+{
+    expect(timeTrialTimerText(0)=="0:00" && timeTrialTimerText(-99)=="0:00" &&
+        timeTrialTimerText(-100)=="0:01" && timeTrialTimerText(-101)=="0:01" &&
+        timeTrialTimerText(-5999)=="0:59" && timeTrialTimerText(-6000)=="1:00" &&
+        timeTrialTimerText(-6001)=="1:00" && timeTrialTimerText(-12345)=="2:03",
+        "Native Time Trial timer signed multiply boundaries differ");
+    expect(timeTrialRowsText(29,false)=="30" && timeTrialRowsText(14,false)=="15" &&
+        timeTrialRowsText(59,false)=="60" && timeTrialRowsText(59,true)=="0" &&
+        timeTrialRowsText(-1,false)=="0","Native Time Trial rows text differs");
+    bool rejected=false; try { timeTrialTimerText(1); } catch(const std::invalid_argument&) { rejected=true; }
+    expect(rejected,"Positive Time Trial elapsed score was accepted");
+}
+}
+int main(int argc,char** argv)
+{
+    try {
+        labels(); expect(argc==3,"Expected data directory and output directory");
+        SDL_SetMainReady(); expect(SDL_Init(0)==0,SDL_GetError());
+        struct Quit { ~Quit() { SDL_Quit(); } } quit;
+        std::unique_ptr<SDL_Surface,decltype(&SDL_FreeSurface)> surface(
+            SDL_CreateRGBSurfaceWithFormat(0,640,480,32,SDL_PIXELFORMAT_ARGB8888),SDL_FreeSurface);
+        expect(bool(surface),SDL_GetError());
+        std::unique_ptr<SDL_Renderer,decltype(&SDL_DestroyRenderer)> renderer(SDL_CreateSoftwareRenderer(surface.get()),SDL_DestroyRenderer);
+        expect(bool(renderer),SDL_GetError());
+        const ImageLoader resources(std::filesystem::u8path(argv[1]));
+        const auto output=std::filesystem::u8path(argv[2]); std::filesystem::create_directories(output);
+        const auto rows=resources.load("images/RowsToGo");
+        const auto rope=resources.load("images/rope");
+        const auto cleared=resources.load("images/cleared");
+        const SDL_Rect incoming{7,9,626,463};
+        for(int run=1;run<=4;++run) {
+            const int difficulty=run==4 ? 2 : run;
+            const auto tag=run==4 ? std::string("tutorial") : std::to_string(difficulty);
+            TimeTrialRuntime game(difficulty,12345,run==4); TimeTrialView view(renderer.get(),resources);
+            const auto capture=[&](const std::string& name) {
+                SDL_RenderSetClipRect(renderer.get(),nullptr); SDL_SetRenderDrawColor(renderer.get(),24,28,32,255); SDL_RenderClear(renderer.get());
+                SDL_RenderSetClipRect(renderer.get(),&incoming);
+                const auto random=game.randomPreview(); const auto tick=game.ticks();
+                const auto cells=game.field().grid.cells; const auto y=game.field().grid.originY;
+                view.draw(game,250,0);
+                expect(random==game.randomPreview() && tick==game.ticks() && cells==game.field().grid.cells && y==game.field().grid.originY,
+                    "Time Trial Draw consumed MT/recoil, moved the grid or advanced simulation");
+                SDL_Rect clip{}; SDL_RenderGetClipRect(renderer.get(),&clip);
+                expect(SDL_RenderIsClipEnabled(renderer.get()) && clip.x==incoming.x && clip.y==incoming.y && clip.w==incoming.w && clip.h==incoming.h,
+                    "Time Trial Draw did not restore caller clip");
+                Pixels pixels(640*480);
+                expect(SDL_RenderReadPixels(renderer.get(),nullptr,SDL_PIXELFORMAT_ARGB8888,pixels.data(),640*4)==0,SDL_GetError());
+                if(!name.empty()) {
+                    auto* image=SDL_CreateRGBSurfaceWithFormatFrom(pixels.data(),640,480,32,640*4,SDL_PIXELFORMAT_ARGB8888);
+                    expect(image!=nullptr,SDL_GetError()); const int result=SDL_SaveBMP(image,(output/name).u8string().c_str());
+                    SDL_FreeSurface(image); expect(result==0,SDL_GetError());
+                }
+                return pixels;
+            };
+            expect(game.maximumRows()==0,"Native row maximum was updated outside Draw");
+            const auto entry=capture("time-trial-entry-"+tag+".bmp");
+            expect(game.maximumRows()==unsigned(game.field().rows),"Draw omitted native row high-water side effect");
+            unsigned compared=0;
+            for(int y=0;y<35;++y) { for(int x=0;x<81;++x) {
+                const auto pixel=rows.pixels[std::size_t(y*rows.width+x)];
+                if((pixel>>24)==255) {
+                    expect(entry[std::size_t((273+y)*640+552+x)]==pixel,"RowsToGo was misplaced or covered by an invented Kroney"); ++compared;
+                }
+            } }
+            expect(compared>30,"RowsToGo opaque placement fixture is empty");
+            const auto checkRope=[&](const Pixels& pixels) {
+                unsigned opaque=0;
+                for(int y=0;y<rope.height;++y) { for(int x=0;x<rope.width;++x) {
+                    const auto pixel=rope.pixels[std::size_t(y*rope.width+x)];
+                    if((pixel>>24)==255) {
+                        expect(pixels[std::size_t((283+y)*640+322+x)]==pixel,
+                            "Time Trial rope did not follow its native danger line250+33"); ++opaque;
+                    }
+                } }
+                expect(opaque>10,"Native Rope opaque fixture is empty");
+            };
+            checkRope(entry);
+            for(unsigned tick=0;tick<200;++tick) { game.update(); view.update(false); }
+            expect(game.ready(),"Time Trial did not complete native entrance");
+            const auto ready=capture("time-trial-ready-"+tag+".bmp");
+            checkRope(ready);
+            expect(entry!=ready && ready==capture({}),"Time Trial idle draw is not repeatable or entrance remained still");
+            if(!game.isTutorial()) {
+                const auto previous=game.scriptGates(); auto blocked=previous; blocked.inputBlocked580=1; game.setGates(blocked);
+                const auto noPrompt=capture({}); unsigned changed=0;
+                for(int y=310;y<365;++y) { for(int x=150;x<633;++x) { changed+=ready[std::size_t(y*640+x)]!=noPrompt[std::size_t(y*640+x)]; } }
+                expect(changed>100,"Time Trial native instruction prompt or its input-block suppression is missing"); game.setGates(previous);
+            }
+            game.setPaused(true); const auto ticks=game.ticks(); game.update(); expect(game.ticks()==ticks,"Time Trial pause advanced simulation");
+            const auto paused=capture("time-trial-paused-"+tag+".bmp");
+            expect(ready!=paused,"Time Trial omitted native pause control");
+            unsigned pauseField=0;
+            for(int y=385;y<440;++y) { for(int x=150;x<633;++x) { pauseField+=ready[std::size_t(y*640+x)]!=paused[std::size_t(y*640+x)]; } }
+            expect(game.isTutorial() ? pauseField==0 : pauseField>100,"Native Tutorial pause-label suppression differs");
+            game.setPaused(false); game.clearScriptedGrid(); game.editField().grid.lastRow=0;
+            for(unsigned tick=0;tick<150;++tick) { game.update(); }
+            expect(game.won() && game.winAlpha()==255,"Empty finite Time Trial field did not reach Cleared alpha");
+            const auto won=capture("time-trial-cleared-"+tag+".bmp");
+            expect(won!=ready,"Time Trial omitted Cleared presentation");
+            unsigned clearedPixels=0;
+            const int left=400-cleared.width/2,top=220-cleared.height/2;
+            for(int y=0;y<cleared.height;++y) { for(int x=0;x<cleared.width;++x) {
+                const auto pixel=cleared.pixels[std::size_t(y*cleared.width+x)];
+                if((pixel>>24)==255) {
+                    expect(won[std::size_t((top+y)*640+left+x)]==pixel,
+                        "Native centered Cleared sprite was absent, misplaced or incorrectly suppressed by Tutorial"); ++clearedPixels;
+                }
+            } }
+            expect(clearedPixels>100,"Native Cleared opaque fixture is empty");
+        }
+        std::cout<<"Time Trial native timer boundaries, row counter, no-Kroney field, passive clipped Draw, entrance, pause and Cleared passed\n";
+        return 0;
+    } catch(const std::exception& e) { std::cerr<<e.what()<<'\n'; return 1; }
+}
