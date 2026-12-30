@@ -104,6 +104,14 @@ int main(int argc,char** argv)
             if(tick==125) { expect(audio.count("inchypop")==1,"Win Inchy pop did not start at125"); }
             if(tick==174) { expect(audio.count("xgameover")==0,"Win Inchy voice started early"); }
             if(tick==175) { expect(audio.count("xgameover")==1,"Win Inchy voice did not start at175"); }
+            if(tick==125 || tick==175) {
+                const auto pop=audio.count("inchypop"),voice=audio.count("xgameover");
+                const auto gates=game.scriptGates();auto blocked=gates;blocked.countdown336=1;game.setGates(blocked);
+                for(unsigned frozen=0;frozen<4;++frozen) { host.update(); }
+                expect(game.winTicks()==tick && audio.count("inchypop")==pop && audio.count("xgameover")==voice,
+                    "Blocked runtime replayed its retained Inchy sound boundary");
+                game.setGates(gates);
+            }
         }
         host.update();expect(game.winTicks()==350 && host.resultsBegan() && host.results() && host.results()->offset()==-480 &&
             host.takeResultsRequest() && !host.takeResultsRequest(),"Native post-win350 did not create exactly one offscreen results object");

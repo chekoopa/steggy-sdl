@@ -1,4 +1,5 @@
 #include "time_trial_runtime.h"
+#include "audio_sink.h"
 #include <cmath>
 #include <stdexcept>
 namespace {
@@ -101,6 +102,7 @@ void TimeTrialRuntime::destroyEgg(const RemovedEgg& egg, bool destroyed)
     // Shared 0x415A20 path: baby/yolk, whites, four shells, then dynamite.
     // Collect at this point in the shared list, before baby/yolk and shells.
     debris_.destroy(x,y,egg.cell,0u,[this] { return random_.fallback(); },[this] { return nextSceneOrder_++; });
+    if(egg.cell&0x100u) { sound("mama1"); }
     const auto type = egg.cell&255;
     if (type >= 1 && type <= 20) {
         for (unsigned piece = 0; piece < 4; ++piece) {
@@ -116,10 +118,9 @@ void TimeTrialRuntime::resolveImpact(const EndlessImpact& impact)
     if(impact.type>0&&impact.type<18&&impact.resolution.matched.size()>=3) {
         broken_+=impact.resolution.matched.size(); dropped_+=impact.resolution.detached.size();
     } else if(impact.type==0) { broken_+=10*impact.resolution.bombHits; }
-    const auto next = [this] { return random_.fallback(); };
     const bool bomb = impact.type == 0 && impact.state == EggFlight::State::Detonated;
     if (bomb) {
-        tank_.react(100,false,next); // Native game+329 disables panic in Time Trial.
+        sound("explosion");reactTank(100);
         const auto explode = [&](EggCellPosition p, bool large) {
             const int x = 250-field_.width/2+p.column*33+(p.row%2 ? 16 : 0)+16;
             const int y = int(double(field_.grid.originY)+p.row*33)+16;
@@ -128,9 +129,11 @@ void TimeTrialRuntime::resolveImpact(const EndlessImpact& impact)
         };
         explode(impact.cell,true);
         for (const auto p : impact.resolution.bombTargets) { explode(p,false); }
+    } else if(impact.state==EggFlight::State::Attached) {
+        if(impact.resolution.matched.size()>=3) { sound("breakegg");sound("explosion"); }
     }
     for (const auto& egg : impact.resolution.matched) { destroyEgg(egg,true); }
-    if (!bomb && !impact.resolution.matched.empty()) { tank_.react(unsigned(impact.resolution.matched.size()),false,next); }
+    if (!bomb && !impact.resolution.matched.empty()) { reactTank(unsigned(impact.resolution.matched.size())); }
     for (const auto& egg : impact.resolution.detached) {
         falling_.emplace_back(egg,field_.grid,field_.width); falling_.back().sceneOrder = nextSceneOrder_++;
         removeDynamite(egg.position,false);
@@ -139,14 +142,28 @@ void TimeTrialRuntime::resolveImpact(const EndlessImpact& impact)
 
 }
 
-void TimeTrialRuntime::updateEffects()
+void TimeTrialRuntime::sound(const char* name) const
+{
+    if(audio_) { audio_->sound(name); }
+}
+void TimeTrialRuntime::reactTank(unsigned matched)
+{
+    // game+329 remains zero in Time Trial, including below the lower line.
+    tank_.react(matched,false,[this] { return random_.fallback(); });
+    if(tank_.pose()==Tank::Pose::Speaking) {
+        constexpr const char* phrases[]={"","fireinthehole","charge","kaboom","blastit"};
+        sound(phrases[tank_.wordFrame()]);
+    }
+}
+unsigned TimeTrialRuntime::updateEffects()
 {
     // Native reward writes game+264, but Time Trial's selector ignores it.
-    debris_.update();
+    const unsigned rewards=debris_.update();
     const auto update=[](auto& list) {
         list.erase(std::remove_if(list.begin(),list.end(),[](auto& item) { return !item.update(); }),list.end());
     };
     update(explosions_); update(shells_); update(fallingDynamites_);
+    return rewards;
 }
 void TimeTrialRuntime::update()
 {
@@ -163,13 +180,18 @@ void TimeTrialRuntime::update()
         if(value>255) { promptAlpha_=255; promptDirection_=-1; }
     }
     shots_.beginTick();
-    shots_.updateFeeder([this] { return nextCharge(); },won_,false,false);
-    tank_.update(next); updateEffects();
+    shots_.updateFeeder([this] { return nextCharge(); },won_,false,started());
+    if(shots_.feeder().alertSound()) { sound("alert"); }
+    tank_.update(next);const auto rewards=updateEffects();
     field_.hatchMarks.updateWithPeriod(field_.grid,field_.width,field_.hatchPeriodTicks,next);
     field_.dynamites.update(); sampleGrid();
     impacts_=shots_.updateFlights(field_.grid,field_.width,[&](StompedGrid& grid,const EggFlight& egg) {
+        sound("egglands"); // 0x415006 precedes SetCell and matching.
         placeGeneratedEgg(grid,field_.dynamites,egg.landing(),egg.type(),egg.bonus(),next);
     },[this](const EndlessImpact& impact) { resolveImpact(impact); });
+    // Native mixed-list dispatch finishes projectile sounds before reward
+    // destructors. Keep the existing simulation order and defer only output.
+    for(unsigned pending=rewards;pending;--pending) { sound("reward"); }
     motion_.updateEntrance(field_.grid);
     if(started()&&!won_) { ++gameTime_; }
     falling_.erase(std::remove_if(falling_.begin(),falling_.end(),[](auto& egg) { return !egg.update(); }),falling_.end());

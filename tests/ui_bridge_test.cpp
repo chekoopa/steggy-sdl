@@ -1643,7 +1643,7 @@ void testTankVoices(SDL_Renderer* renderer, const ImageLoader& resources, const 
         expect(!bomb || word == 3,"Bomb emitted another voice instead of Kaboom");
         const auto voice = std::find(audio.sounds.begin(),audio.sounds.end(),voices[word]);
         const auto explosion = std::find(audio.sounds.begin(),audio.sounds.end(),"explosion");
-        expect(bomb ? voice < explosion : explosion < voice,"Tank voice order relative to destruction differs from native calls");
+        expect(explosion < voice,"Tank voice order relative to destruction differs from native calls");
         return 1u<<(word-1);
     };
     unsigned seen = 0;
@@ -4583,10 +4583,11 @@ int main(int argc, char** argv)
         const bool optionsOnly = argc == 5 && std::string(argv[4]) == "--options-only";
         const bool recoilOnly = argc == 5 && std::string(argv[4]) == "--recoil-only";
         const bool replayOnly = argc == 5 && std::string(argv[4]) == "--replay-only";
+        const bool tankOnly = argc == 5 && std::string(argv[4]) == "--tank-audio-only";
         const bool skipPhaseTraces = argc == 5 && std::string(argv[4]) == "--skip-phase-traces";
-        expect(argc == 3 || argc == 4 || phaseOnly || fieldOnly || optionsOnly || recoilOnly || replayOnly || skipPhaseTraces, "Expected fixture source, temporary directory and optional original data");
+        expect(argc == 3 || argc == 4 || phaseOnly || fieldOnly || optionsOnly || recoilOnly || replayOnly || tankOnly || skipPhaseTraces, "Expected fixture source, temporary directory and optional original data");
         if (phaseOnly || skipPhaseTraces) { writePhaseTraces = false; }
-        if (phaseOnly || fieldOnly || optionsOnly || recoilOnly || replayOnly) {
+        if (phaseOnly || fieldOnly || optionsOnly || recoilOnly || replayOnly || tankOnly) {
             // Focused draw or phase checks, without the broad app scenarios
             // and expensive regeneration of phase reference CSVs.
             writePhaseTraces = false;
@@ -4596,6 +4597,7 @@ int main(int argc, char** argv)
             expect(bool(renderer),SDL_GetError());
             const ImageLoader resources(std::filesystem::u8path(argv[3]));
             if (replayOnly) { testReplayRecoil(renderer.get(),resources,std::filesystem::u8path(argv[2])); }
+            else if(tankOnly) { testTankVoices(renderer.get(),resources,StompedLevels::load(resources,"default.egg")); }
             else if (optionsOnly) { testExtendedOptions(renderer.get(),resources,std::filesystem::u8path(argv[2])); }
             else for (const auto* name : {"slot2.sav","slot4.sav"}) {
                 const auto save = NativeStompedSave::parse(resources.readBinary(name,32*1024*1024));
@@ -4610,7 +4612,7 @@ int main(int argc, char** argv)
             testInput();
             testDrawing(std::filesystem::u8path(argv[1]), std::filesystem::u8path(argv[2]));
         }
-        if (argc >= 4 && !phaseOnly && !fieldOnly && !optionsOnly && !recoilOnly && !replayOnly) {
+        if (argc >= 4 && !phaseOnly && !fieldOnly && !optionsOnly && !recoilOnly && !replayOnly && !tankOnly) {
             originalTitleCapture(std::filesystem::u8path(argv[3]), std::filesystem::u8path(argv[2]));
         }
         std::cout << (fieldOnly ? "Field draw, translation, pixels, RNG and reload checks passed\n" : phaseOnly ? "Native phase export, time/input gates, pixels and continuation checks passed\n" :

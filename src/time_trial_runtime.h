@@ -7,6 +7,8 @@
 #include "timed_bonuses.h"
 #include <algorithm>
 
+struct AudioSink;
+
 // Actual Time Trial: finite field, no Kroney, no loss, no row insertion.
 class TimeTrialRuntime {
 public:
@@ -17,6 +19,8 @@ public:
     void aim(int localX,int y);
     void aimScripted(int localX,int y);
     EndlessShotRequest click();
+    // Transient output binding. No audio state enters a port/native save.
+    void setAudio(AudioSink* audio) { audio_=audio; }
     void setPaused(bool value) { paused_=value; }
     bool paused() const { return paused_; }
     bool isTutorial() const { return tutorial_; }
@@ -75,10 +79,12 @@ private:
     friend struct StompedSnapshotCodec;
     std::optional<QueuedEgg> nextCharge();
     void sampleGrid();
-    void updateEffects();
+    unsigned updateEffects();
     void destroyEgg(const RemovedEgg&,bool destroyed);
     void removeDynamite(EggCellPosition,bool destroyed);
     void resolveImpact(const EndlessImpact&);
+    void sound(const char*) const;
+    void reactTank(unsigned matched);
     EggRandom random_;
     TimeTrialField field_;
     TimeTrialMotion motion_;
@@ -98,4 +104,5 @@ private:
     std::vector<EggShellFragment> shells_;
     std::vector<EggExplosion> explosions_;
     std::vector<FallingDynamite> fallingDynamites_;
+    AudioSink* audio_=nullptr;
 };

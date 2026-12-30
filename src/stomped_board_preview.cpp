@@ -560,7 +560,7 @@ void StompedBoardPreview::updateFlights()
             std::cerr << "Stomped shot stopped outside supported flight geometry\n";
         } else {
             if (flight.egg.type() == 0) {
-                reactTank(100); playSound("explosion");
+                playSound("explosion"); reactTank(100); // 0x4181B6 precedes Tank::react at 0x4181C9.
                 resolution_ = resolveBombBlast(grid_,flight.egg.landing());
                 recoilY_ = -50; // 0x4183C4, including an empty blast.
                 scoring_.resolveBomb(resolution_,bonuses_.mask());

@@ -33,6 +33,7 @@ struct TimeTrialHost::Impl : Sexy::ButtonListener {
     {
         if(scores.mode!=HighScoreMode::TimeTrial) { throw std::invalid_argument("Time Trial requires its own high-score table"); }
         if(runtime.isTutorial()) { throw std::invalid_argument("Ordinary Time Trial cannot restore a Tutorial game"); }
+        runtime.setAudio(nullptr);
         const auto aim=runtime.aimPoint();pointerX=aim.first;pointerY=aim.second;
         if(!sharedActor) { actor->enableBlink(); }
         if(!restored) { actor->show(100); }
@@ -92,17 +93,8 @@ void TimeTrialHost::Impl::update()
     // The game/particle clocks are stopped once the results exist.
     if(end) { end->update();if(end->takeReplayRequest()) { replayRequest=true; }return; }
     const bool won=runtime.won();const auto before=runtime.ticks();runtime.update();
-    if(runtime.ticks()!=before) { view.update(false); }
-    if(audio) { for(const auto& impact:runtime.impacts()) {
-        // Same common projectile callbacks as Stomped::updateFlights; no
-        // sound events are inferred from effect counts or Draw animation.
-        if(impact.state==EggFlight::State::Detonated && impact.type==0) { audio->sound("explosion"); }
-        else if(impact.state==EggFlight::State::Attached) {
-            audio->sound("egglands");
-            if(impact.resolution.matched.size()>=3) { audio->sound("breakegg");audio->sound("explosion"); }
-        }
-        for(const auto& egg:impact.resolution.matched) { if(egg.cell&0x100u) { audio->sound("mama1"); } }
-    } }
+    if(runtime.ticks()==before) { return; }
+    view.update(false);
     if(!won && runtime.won() && audio) { audio->music(MusicCue::TimeTrialWin); }
     if(runtime.won() && audio) {
         if(runtime.winTicks()==125) { audio->sound("inchypop"); }
@@ -136,7 +128,7 @@ bool TimeTrialHost::handleEvent(const SDL_Event& e,bool focused) { return impl_-
 void TimeTrialHost::update() { impl_->update(); }
 void TimeTrialHost::draw(const SidebarPainter& painter) { impl_->draw(painter); }
 void TimeTrialHost::suspendInput() { impl_->cancelInput(); }
-void TimeTrialHost::setAudio(AudioSink* audio) { impl_->audio=audio;impl_->controls.setAudio(audio);if(impl_->end) { impl_->end->setAudio(audio); } }
+void TimeTrialHost::setAudio(AudioSink* audio) { impl_->audio=audio;impl_->runtime.setAudio(audio);impl_->controls.setAudio(audio);if(impl_->end) { impl_->end->setAudio(audio); } }
 void TimeTrialHost::setModalPaused(bool value) { impl_->modal=value;if(value) { impl_->cancelInput(); } }
 bool TimeTrialHost::paused() const { return impl_->modal || (impl_->runtime.paused() && !impl_->end); }
 TimeTrialRuntime& TimeTrialHost::game() { return impl_->runtime; }
