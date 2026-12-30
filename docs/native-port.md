@@ -1944,3 +1944,14 @@ EndlessRuntime объединяет существующие модели с и�
 
 
 Расширенный real-assets UI-прогон обычного Stomped (--skip-phase-traces) также прошёл: menu start, общий MT/персонажи, SAV/DSV, подача/поздние полёты, бонусы, переходы раундов, GameOver/Replay и отказоустойчивость сохранений. Сообщения об ожидаемых отказах записи/целостности относятся к негативным тестам; итоговый exitcode0. Новые свидетельства и хэши — build/native-tutorial/tutorial-stomped-evidence.json.
+
+
+## Fossil Challenge: первые модели и поле
+
+Начат отдельный Fossil backend по408E40/40C5F0/40B420. Перенесены первые Strategic/Panic definitions, PIPE4086D0 и footprint413A70, RGB-конверсия436800 и anchor-координаты407FB0/409DF0, выбор заряда4084B0 сtype-only initialization40C9EE, playing-движение40A770 и elapsed Kroney. Первое поле288 пикселей,20 сгенерированных яиц до stamp,4/3 цвета, Kroney50/20, anchor3,4, artworkoffset104,112. Selectedmask1 читаетRED сырого suffix-GIF;2GREEN,4BLUE. Nativeперепроверка со сдвигами стека исправила первоначальное неверное чтение канала до выпуска модели.
+
+Вынесены ровно две уже существующие общие функции: selector404A70 из EggQueue в selectGridEggColor и entrance406160 из EndlessMotion в updateGridEntrance. Их порядок/арифметика/RNG сохранены; выделенные функции повторно используются новым кодом. Museum и весь FossilUpdate не подменены существующим игровым классом. У fragmentimageobject413CD0 нет собственного Update: тип50 пользуется уже перенесённым FallingEgg, а type51 невидим. Пока собраны только компоненты и пассивный SDL-слой поля; fullRuntime, сбор и Museum остаются следующим этапом, поэтому Tutorial сохраняет0…78/границу79.
+
+Новые библиотеки fossil_round/fossil_fragment/fossil_motion/fossil_egg_queue/fossil_field_view и пять тестовых программ собираются на Windows x64. Все51 CTest прошли; отдельно прошли fragment-тест с оригинальными изображениями и field-view pixel/clip/RNG-проверка для обоих первых полей. Повторные реальные SDL-маршруты базовых уроков/Endless доStomped67 и раздела67…78/границы79 тоже прошли. Ключевые BMP fossil-foundation-check просмотрены. Полная начальная RNG-последовательность407AC0/всех актёров по-прежнему не заявляется.
+
+IDA MCP снова вернул Transport closed; новые выводы основаны на обычном objdump и сохранённых материалах. Оригинальный EXE не запускался. Полные адреса, текущая граница API, порядок стадий и следующие работы — [fossil.md](fossil.md); свидетельства и хэши — build/native-fossil/foundation-evidence.json.

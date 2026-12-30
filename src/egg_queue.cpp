@@ -49,7 +49,7 @@ void EggQueue::reset(const StompedRound& round)
     if (bonuses_[lastScripted_]) { lastScripted_ = 255; }
 }
 
-unsigned EggQueue::randomColor(const StompedGrid& grid, EggRandomSource& random)
+unsigned selectGridEggColor(const StompedGrid& grid, EggRandomSource& random, int& excluded, int previous)
 {
     if (!std::isfinite(grid.lastRow) || grid.lastRow < -1 || grid.lastRow >= StompedGrid::rows) {
         throw std::invalid_argument("Unsupported egg queue row range");
@@ -69,18 +69,23 @@ unsigned EggQueue::randomColor(const StompedGrid& grid, EggRandomSource& random)
         if (!candidate) {
             do {
                 candidate = random.range(20);
-                if (!present[candidate] || int(candidate) == excluded_) { candidate = 0; }
+                if (!present[candidate] || int(candidate) == excluded) { candidate = 0; }
                 ++tries;
                 if (tries > 50) { break; }
             } while (!candidate);
         }
         if (tries <= 50) { return candidate; }
-        if (excluded_ != -1) { excluded_ = -1; continue; }
-        int chosen = previous_;
+        if (excluded != -1) { excluded = -1; continue; }
+        int chosen = previous;
         if (chosen == -1) { chosen = int(random.range(limit)) + 1; }
         // The separate MT path is only reached when the previous fired type is zero (bomb).
         return chosen ? unsigned(chosen) : random.fallback() % limit + 1;
     }
+}
+
+unsigned EggQueue::randomColor(const StompedGrid& grid, EggRandomSource& random)
+{
+    return selectGridEggColor(grid,random,excluded_,previous_);
 }
 
 QueuedEgg EggQueue::next(const StompedGrid& grid, EggRandomSource& random)

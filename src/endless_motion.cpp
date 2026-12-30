@@ -1,4 +1,5 @@
 #include "endless_motion.h"
+#include "grid_entrance.h"
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
@@ -21,12 +22,7 @@ void EndlessMotion::setImpulse(float impulse)
 }
 void EndlessMotion::updateEntrance(StompedGrid& grid)
 {
-    validate(grid);
-    const float target = float(entryTarget_);
-    if (!ready_ && grid.originY < target) {
-        grid.originY = float((double(target)-double(grid.originY))*double(0.05f)+double(grid.originY));
-    }
-    if (int(grid.originY) >= entryTarget_) { ready_ = true; }
+    ready_ = updateGridEntrance(grid,entryTarget_,ready_);
 }
 void EndlessMotion::applyRaise(EndlessField& field, int cachedBottom, unsigned bonusMask)
 {

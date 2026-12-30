@@ -13,6 +13,10 @@ public:
     virtual std::uint32_t fallback() = 0;
 };
 
+// Common game 0x404A70, shared by Stomped and Fossil. Selection may clear
+// the excluded color after exhausting its native attempts.
+unsigned selectGridEggColor(const StompedGrid& grid, EggRandomSource& random, int& excluded, int previous);
+
 // EXE 0x431D50/0x431DA0/0x431E00, plus the separate app MTRand fallback.
 class EggRandom : public EggRandomSource {
     friend struct StompedSnapshotCodec;
