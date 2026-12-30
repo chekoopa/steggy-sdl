@@ -23,6 +23,7 @@ public:
     EndlessShotRequest click();
     void setPaused(bool value) { paused_ = value; }
     bool paused() const { return paused_; }
+    bool isTutorial() const { return tutorial_; }
     void setGates(EndlessShotGates value) { gates_ = value; }
     EndlessShotGates gates() const;
     const EndlessShotGates& scriptGates() const { return gates_; } // Excludes derived swap/loss gates.
@@ -88,7 +89,7 @@ private:
     std::optional<QueuedEgg> pendingSwap_;
     unsigned bonusMask_ = 0, dangerTicks_ = 0, flashTicks_ = 0;
     int cachedBottom_ = 0, angle_ = 0, recoilY_ = 0;
-    bool paused_ = false, flash_ = false;
+    bool paused_ = false, flash_ = false, tutorial_ = false;
     std::uint64_t ticks_ = 0, gameTime_ = 0;
     std::uint64_t kroneyElapsedEvents_ = 0;
     std::uint64_t nextSceneOrder_ = 0, rewardsIssued_ = 0, babiesHatched_ = 0;

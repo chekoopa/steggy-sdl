@@ -2,9 +2,48 @@
 #include <iostream>
 #include <stdexcept>
 #include <string>
+#include <vector>
 
 namespace {
 void expect(bool v, const char* message) { if (!v) { throw std::runtime_error(message); } }
+std::vector<double> gameClocks(const EndlessRuntime& r)
+{
+    const auto& clock = r.kroney(); const auto& tank = r.tank(); const auto& feeder = r.shots().feeder();
+    std::vector<double> result{double(r.ticks()),double(r.gameTime()),double(r.dangerTicks()),double(r.recoilY()),
+        double(r.cachedBottom()),r.field().grid.originY,r.field().grid.lastRow,r.field().descent.rate(),double(r.field().descent.cooldown()),
+        double(r.motion().phase()),double(r.motion().gameOverAlpha()),r.motion().impulse(),double(r.motion().entryTarget()),double(r.motion().ready()),
+        double(clock.phase()),clock.frame(),clock.bodyY(),clock.sandFraction(),clock.remaining(),clock.duration(),
+        double(clock.alertVisible()),double(clock.soundLoopDesired()),double(r.kroneyElapsedEvents()),
+        double(tank.pose()),double(tank.eyes()),double(tank.mouth()),double(tank.wordFrame()),double(tank.idleTicks()),
+        feeder.bodyOffset(),feeder.hidden(),double(feeder.alertVisible()),double(feeder.alertSound()),
+        double(r.shots().acceptedClicks()),r.shots().loadedSpark(),double(r.activeChargeSwap()),double(r.bonusMask()),
+        double(r.pendingBonus()),double(r.rewardsIssued()),double(r.babiesHatched())};
+    for (const auto* egg : {&feeder.held(),&feeder.thrown()}) { result.push_back(double(bool(*egg))); if (*egg) {
+        result.insert(result.end(),{(*egg)->x,(*egg)->y,(*egg)->spark,double((*egg)->egg.type),double((*egg)->egg.bonus)});
+    } }
+    for (const auto& egg : r.shots().flights()) { result.insert(result.end(),{egg.egg.x(),egg.egg.y(),egg.spark,double(egg.egg.state())}); }
+    if (r.shots().loaded()) { result.insert(result.end(),{r.shots().loaded()->x(),r.shots().loaded()->y()}); }
+    const auto recoil = r.shots().launcher().recoil();
+    result.insert(result.end(),{recoil.first,recoil.second,double(r.shots().launcher().following()),double(r.shots().launcher().handFrame())});
+    for (const auto& egg : r.fallingEggs()) { result.insert(result.end(),{egg.x(),egg.y(),egg.velocityY()}); }
+    for (const auto& mark : r.field().hatchMarks.objects()) { result.push_back(double(mark.remaining)); }
+    for (int col = 0; col < 15; ++col) { for (int row = 0; row < 100; ++row) {
+        if (const auto* d = r.field().dynamites.at({col,row})) { result.insert(result.end(),{d->x,d->y,d->vx,d->vy,d->age,d->spark}); }
+    } }
+    for (const auto& icon : r.bonuses().collections()) { result.insert(result.end(),{icon.x,icon.y,icon.vx,icon.vy,double(icon.ticks)}); }
+    for (const auto& effect : r.bonuses().effects()) {
+        const auto xy = r.bonuses().orbitPosition(effect,r.bonusTarget().first,r.bonusTarget().second);
+        result.insert(result.end(),{double(effect.remaining),double(effect.blinkTicks),double(effect.radius),double(xy.first),double(xy.second)});
+    }
+    for (const auto& baby : r.debris().hatchlings) { result.insert(result.end(),{baby.x,baby.y,baby.vy,double(baby.hold)}); }
+    for (const auto& white : r.debris().whites) { result.insert(result.end(),{white.x,white.y,white.vx,white.vy}); }
+    for (const auto& yolk : r.debris().yolks) { result.insert(result.end(),{yolk.x,yolk.y,yolk.vy}); }
+    for (const auto& star : r.debris().stars) { result.insert(result.end(),{star.x,star.y,star.vx,star.vy}); }
+    for (const auto& shell : r.shells()) { result.insert(result.end(),{shell.x,shell.y,shell.vx,shell.vy}); }
+    for (const auto& boom : r.explosions()) { result.push_back(boom.phase); }
+    for (const auto& dynamite : r.fallingDynamites()) { result.insert(result.end(),{dynamite.x,dynamite.y,dynamite.vy}); }
+    return result;
+}
 void waitStep(TutorialSession& s, int state, unsigned limit = 1000)
 {
     for (unsigned tick = 0; tick < limit && (!s.step() || s.step()->state != state); ++tick) {
@@ -191,9 +230,72 @@ void practicalLessons()
     expect(s.step()->x == 400 && s.step()->y == 155 && s.step()->width == 320 && s.step()->height == 140 &&
         s.step()->insetY == 30 && s.step()->target && s.step()->target->x == 563 && !s.runtime().click().accepted,
         "Kroney orbit explanation geometry or input block changed");
+    continueTo(s,41);
+    expect(s.step()->insetY == 30 && s.step()->height == 140 && s.runtime().field().grid.eggTypeLimit() == 4 &&
+        s.runtime().field().grid.lastRow == 9 && s.runtime().field().dynamites.count() > 0,
+        "Losing-game explanation did not generate nine-color rows before restoring the four-color queue");
+    for (int row = 0; row <= 9; ++row) { for (int column = 0; column < 15; ++column) {
+        const auto color = s.runtime().field().grid.cell(column,row)&255;
+        const bool present = (row%2 ? 16 : 0)+(column+1)*33 <= s.runtime().field().width;
+        expect(present ? color >= 1 && color <= 9 : color == 0,"Losing-game grid differs from native row geometry/palette");
+    } }
+    continueTo(s,42);
+    expect(s.step()->target && s.step()->target->x == 405 && s.step()->target->y == 388 && s.step()->height == 180,
+        "Warning-line explanation geometry changed");
+    continueTo(s,43);
+    expect(s.step()->waitForGame && !s.button(100) && s.step()->y == 180,"Warning-line practical lesson exposed Continue");
+    unsigned dangerShots = 0;
+    for (int tick = 0; tick < 20000 && s.flow().state() == 43; ++tick) {
+        if (s.runtime().shots().loaded() && s.runtime().shots().flights().empty()) {
+            s.runtime().aim(250,40); if (s.runtime().click().flightId) { ++dangerShots; }
+        }
+        s.update();
+    }
+    expect(dangerShots > 0 && s.flow().state() == 44 && s.runtime().dangerTicks() > 30 &&
+        s.runtime().motion().phase() == EndlessMotion::Phase::Playing,"Actual shots did not reach the warning-line lesson naturally");
+    waitStep(s,44);
+    expect(s.runtime().scriptGates().countdown336 == 1 && s.runtime().scriptGates().inputBlocked580 == 0 &&
+        s.runtime().scriptGates().aimOnly128 == 0 && !s.paused(),"Warning explanation did not apply native game-only freeze");
+    const auto frozen = gameClocks(s.runtime()); const auto frozenRandom = s.runtime().randomPreview();
+    const auto frozenCells = s.runtime().field().grid.cells; const auto frozenTail = s.runtime().field().grid.serializedTail;
+    for (int tick = 0; tick < 400; ++tick) { s.update(); }
+    expect(gameClocks(s.runtime()) == frozen && s.runtime().randomPreview() == frozenRandom &&
+        s.runtime().field().grid.cells == frozenCells && s.runtime().field().grid.serializedTail == frozenTail &&
+        s.step() && s.step()->state == 44,"Game-only freeze advanced danger, MT, actor/effect clocks or grid");
+    const std::string warning = s.step()->messageKey;
+    expect(s.button(100) && s.runtime().scriptGates().countdown336 == 0 && s.flow().entryDelay() == 25,
+        "Continue44 did not clear game336 immediately during the callback");
+    const auto resumedTick = s.runtime().ticks(); s.update();
+    expect(s.runtime().ticks() == resumedTick+1 && s.flow().entryDelay() == 24,"Game or Tutor stayed frozen after Continue44");
+    waitStep(s,45);
+    expect(s.step()->x == -5000 && s.step()->y == 200 && s.step()->width == 420 && s.step()->height == 150 &&
+        s.step()->waitForGame && warning == s.step()->messageKey && !s.button(100),
+        "Off-screen loss sequence replaced the retained warning text or exposed Continue");
+    bool crushing = false, fading = false;
+    for (int tick = 0; tick < 1000 && (!s.step() || s.step()->state != 46); ++tick) {
+        crushing = crushing || s.runtime().motion().phase() == EndlessMotion::Phase::Crushing;
+        fading = fading || (s.runtime().motion().phase() == EndlessMotion::Phase::GameOver && s.runtime().motion().gameOverAlpha() <= 50);
+        if (s.runtime().motion().phase() != EndlessMotion::Phase::GameOver || s.runtime().motion().gameOverAlpha() <= 50) {
+            expect(s.flow().state() == 45,"Loss sequence advanced before natural Game Over alpha exceeded 50");
+        }
+        s.update();
+    }
+    expect(crushing && fading && s.step() && s.step()->state == 46 && s.runtime().motion().phase() == EndlessMotion::Phase::GameOver &&
+        s.runtime().motion().gameOverAlpha() > 50 && s.runtime().scriptGates().countdown336 == 1,
+        "Loss sequence did not naturally crush, fade and freeze on OUCH");
+    const auto ended = gameClocks(s.runtime()); const auto endedRandom = s.runtime().randomPreview();
+    const auto endedCells = s.runtime().field().grid.cells;
+    for (int tick = 0; tick < 80; ++tick) { s.update(); }
+    continueTo(s,47);
+    expect(s.step()->x == 30 && s.step()->insetX == 50 && s.step()->width == 470 && s.step()->target && s.step()->target->x == 45,
+        "Save-game explanation geometry changed");
+    continueTo(s,48); continueTo(s,49);
+    for (int tick = 0; tick < 80; ++tick) { s.update(); }
+    expect(gameClocks(s.runtime()) == ended && s.runtime().randomPreview() == endedRandom && s.runtime().field().grid.cells == endedCells &&
+        s.runtime().scriptGates().countdown336 == 1,"Tutor46..49 failed to advance independently of the frozen game");
     expect(s.button(100),"Could not reach supported-prefix boundary");
     for (int tick = 0; tick < 30 && !s.unsupportedEntry(); ++tick) { s.update(); }
-    expect(s.unsupportedEntry() == 41 && s.flow().enteredState() == 40,"Unsupported losing-game scene was faked");
+    expect(s.unsupportedEntry() == 50 && s.flow().enteredState() == 49,"Unsupported Endless-mode replacement was faked");
     const auto ticks = s.runtime().ticks(); const auto cells = s.runtime().field().grid.cells;
     for (int tick = 0; tick < 50; ++tick) { s.update(); }
     expect(s.runtime().ticks() == ticks && s.runtime().field().grid.cells == cells,"Boundary did not freeze the verified prefix");
@@ -201,6 +303,6 @@ void practicalLessons()
 }
 int main()
 {
-    try { introAndPause(); practicalLessons(); std::cout << "Tutorial session intro/aim, real red/blue/baby/reward/Lightbulb lessons, catalogue, collection order, pause and support boundary passed\n"; return 0; }
+    try { introAndPause(); practicalLessons(); std::cout << "Tutorial session native practical lessons, natural Game Over, game-only freeze, live Tutor, pause and support boundary passed\n"; return 0; }
     catch (const std::exception& e) { std::cerr << e.what() << '\n'; return 1; }
 }

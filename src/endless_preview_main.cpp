@@ -22,7 +22,7 @@ int run(int argc, char** argv)
         }
         else if (argument == "--help") {
             std::cout << "dynomite-endless-preview [--data-dir PATH] [--tutorial] [--smoke-test]\n"
-                "Diagnostic Endless scene; --tutorial previews verified steps 0-40.\n"
+                "Diagnostic Endless scene; --tutorial previews verified steps 0-49.\n"
                 "Mouse aims/fires; Space/P pauses, R restarts, Escape exits.\n";
             return 0;
         } else { throw std::invalid_argument("Expected --data-dir PATH, --tutorial, --smoke-test or --help"); }
@@ -49,7 +49,7 @@ int run(int argc, char** argv)
     std::unique_ptr<TutorialOverlay> overlay;
     if (tutorial) {
         overlay = std::make_unique<TutorialOverlay>(renderer.get(),id,resources);
-        SDL_SetWindowTitle(window.get(),"Dynomite SDL - Tutorial preview (steps 0-40)");
+        SDL_SetWindowTitle(window.get(),"Dynomite SDL - Tutorial preview (steps 0-49)");
     }
     const auto game = [&]() -> EndlessRuntime& { return session ? session->runtime() : *standalone; };
     PlatformState platform(id,SDL_GetWindowFlags(window.get())&SDL_WINDOW_INPUT_FOCUS);
@@ -63,7 +63,7 @@ int run(int argc, char** argv)
         if (tutorial) { session = std::make_unique<TutorialSession>(); overlay->takeRequest(); overlay->sync(*session); }
         else { standalone = std::make_unique<EndlessRuntime>(); }
         boundaryReported = false;
-        if (tutorial) { SDL_SetWindowTitle(window.get(),"Dynomite SDL - Tutorial preview (steps 0-40)"); }
+        if (tutorial) { SDL_SetWindowTitle(window.get(),"Dynomite SDL - Tutorial preview (steps 0-49)"); }
         clock.beginFrame(SDL_GetTicks64(),true); captured = -1;
     };
     const auto pause = [&] { game().setPaused(!game().paused()); clock.beginFrame(SDL_GetTicks64(),true); captured = -1; };
@@ -125,9 +125,10 @@ int run(int argc, char** argv)
         // inactive time instead of replaying it when focus returns.
         clock.beginFrame(SDL_GetTicks64(),!smoke && !platform.focused());
         while (clock.takeUpdate()) {
+            const auto beforeTicks = game().ticks();
             if (session) { session->update(); overlay->sync(*session); }
             else { game().update(); }
-            if (!game().paused() && !(session && session->unsupportedEntry())) { view.update((game().bonusMask()&1) != 0); }
+            if (game().ticks() != beforeTicks) { view.update((game().bonusMask()&1) != 0); }
             if (!game().impacts().empty()) { impact = true; }
             if (session && session->unsupportedEntry() && !boundaryReported) {
                 boundaryReported = true;

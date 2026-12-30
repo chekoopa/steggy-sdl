@@ -24,6 +24,7 @@ EndlessRuntime::EndlessRuntime(int difficulty, std::uint32_t seed, bool tutorial
     const auto loaded = nextCharge();
     const auto held = nextCharge();
     shots_.reset(loaded,held);
+    tutorial_ = tutorial;
     if (tutorial) { gates_.inputBlocked580 = 1; }
 }
 std::optional<QueuedEgg> EndlessRuntime::nextCharge()

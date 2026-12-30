@@ -13,7 +13,7 @@ EndlessView::EndlessView(SDL_Renderer* renderer, const ImageLoader& resources)
         "textballoons","textwords","eggpilesheet","menuoverlap","sidebarbuttons","pausebuttons","gameover","aimx",
         "kroneysheet","kroneyhourglasssheet","kroneysandtopsheet","kroneysandbottomsheet","kroneyfacesheet","kroneyflipsheet",
         "boomsheet","yolksheet","eggwhite","wowstarsheet","babysheet"}) {
-        images_.emplace(name,UiImage(renderer,resources.load(std::string("images/")+name)));
+        images_.emplace(name,UiImage(renderer,resources.load(std::string("images/")+name,std::string(name) != "pausebuttons")));
     }
     if (image("boomsheet").bounds().w != 704 || image("boomsheet").bounds().h != 246 ||
         image("yolksheet").bounds().w != 74 || image("yolksheet").bounds().h != 60 ||
@@ -37,6 +37,9 @@ void EndlessView::draw(EndlessRuntime& runtime, int pointerX, int pointerY)
     screen.DrawImage(image("sidebarbuttons").texture(),{0,0,102,52},24,148);
     screen.DrawImage(image("sidebarbuttons").texture(),{0,53,97,29},26,414);
     screen.DrawImage(image("pausebuttons").texture(),{runtime.paused() ? 50 : 0,0,25,24},98,285);
+    // Sidebar Resize/Draw: the disk is visible in Tutorial, but native
+    // ButtonDepress ignores Save while app+4244 is set (0x435A25).
+    if (runtime.isTutorial()) { screen.DrawImage(image("pausebuttons").texture(),{100,0,25,24},32,285); }
     // The standalone diagnostic has no Options owner; dim the label already
     // painted into SideBar rather than presenting it as an active control.
     screen.SetColor({0,0,0,150}); screen.FillRect(31,243,91,34);
@@ -50,7 +53,7 @@ void EndlessView::draw(EndlessRuntime& runtime, int pointerX, int pointerY)
         if (type >= 1 && type <= 10) { g.DrawImage(image("bonus(egg)sheet").texture(),{int(type-1)*26,0,26,29},x-13,y-14); }
     };
     int last = int(grid.lastRow);
-    if (runtime.dangerTicks() && runtime.flash() && !grid.serializedTail[21] && !lost) {
+    if (runtime.dangerTicks() && runtime.flash() && !grid.serializedTail[21]) {
         last = std::clamp((int(352.0-double(grid.originY))+16)/33,-1,99);
     }
     for (int row = 0; row <= last; ++row) { for (int col = 0; col < width/33+1; ++col) {
@@ -177,7 +180,9 @@ void EndlessView::draw(EndlessRuntime& runtime, int pointerX, int pointerY)
     // Generic game+208 list follows the entire game-specific foreground,
     // including Kroney and MenuOverlap; it precedes GameOver and pause text.
     drawSceneEffects(runtime,field);
-    if (runtime.motion().gameOverAlpha()) {
+    // 0x40D2A0 suppresses the GameOver label while app+4244 is set.
+    // The alpha clock still advances so Tutor can wait for alpha > 50.
+    if (!runtime.isTutorial() && runtime.motion().gameOverAlpha()) {
         auto& over = image("gameover"); const int x = 250-over.bounds().w/2, y = 240-over.bounds().h/2;
         const auto alpha = Uint8(runtime.motion().gameOverAlpha());
         over.drawRegion(field,over.bounds(),x+3,y+3,{0,0,0,alpha}); over.drawRegion(field,over.bounds(),x,y,{255,255,255,alpha});

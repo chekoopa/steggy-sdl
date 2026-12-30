@@ -44,6 +44,15 @@ const char* const messages[] = {
     "EACH_BONUS_ITEM_HAS_A_DIFFERENT_DURATION__SOME_LIKE_THE_LIGHTBULB_LAST_A_LONG_TIME__OTHERS_LIKE_THE_VIRTUAL_EGG_HAPPEN_INSTANTLY",
     "SO_LETS_TRY_A_LIGHTBULB_BONUS__FIRE_AT_WILL",
     "WHEN_YOU_DETONATE_A_BONUS_ITEM_ITLL_SPIN_AROUND_KRONEY_UNTIL_IT_RUNS_OUT",
+    "AND_NOW_WEVE_GOT_TO_BROACH_A_DIFFICULT_SUBJECT__LOSING_THE_GAME",
+    "THIS_IS_THE_WARNING_LINE__WHEN_AN_EGG_GETS_BELOW_THE_WARNING_LINE_YOU_ARE_IN_DANGER_OF_LOSING_THE_GAME",
+    "GO_AHEAD_AND_FIRE_SOME_EGGS_INTO_THE_PUZZLE__FIRE_AWAY_UNTIL_YOU_GET_AN_EGG_BELOW_THE_WARNING_LINE",
+    "NOW_YOUVE_DONE_IT__YOUVE_GOT_AN_EGG_THATS_TOO_LOW__YOU_HAVE_ABOUT_THREE_SECONDS_TO_BREAK_THAT_EGG_OR_ELSE",
+    "NOW_YOUVE_DONE_IT__YOUVE_GOT_AN_EGG_THATS_TOO_LOW__YOU_HAVE_ABOUT_THREE_SECONDS_TO_BREAK_THAT_EGG_OR_ELSE", // 45 retains 44's text off screen.
+    "OUCH",
+    "BUT_ALL_IS_NOT_LOST__THERES_A_LITTLE_BUTTON_OVER_HERE_THAT_YOU_CAN_USE_TO_SAVE_YOUR_GAME_WHEN_THINGS_GET_HAIRY",
+    "THAT_MEANS_YOU_CAN_SAVE_YOUR_GAME_AND_CONTINUE_IT_FROM_THE_MAIN_MENU_AT_ANY_TIME",
+    "AND_THATS_HOW_TO_PLAY_DYNOMITE__YOU_CAN_QUIT_THE_TUTORIAL_NOW_BY_CLICKING_THE_NEW_GAME_BUTTON_OR_STICK_AROUND_AND_ILL_TELL_YOU_ABOUT_EACH_OF_THE_GAME_TYPES",
 };
 TutorialStep presentation(int state)
 {
@@ -80,6 +89,14 @@ TutorialStep presentation(int state)
     case 38: step.x=180; step.y=200; step.width=520; step.height=110; break;
     case 39: step.y=200; step.waitForGame=true; break;
     case 40: step.x=400; step.y=155; step.width=320; step.height=140; step.insetY=30; step.target=TutorialPoint{563,130}; break;
+    case 41: step.y=200; step.height=140; step.insetY=30; break;
+    case 42: step.x=300; step.y=225; step.height=180; step.insetY=30; step.target=TutorialPoint{405,388}; break;
+    case 43: step.y=180; step.waitForGame=true; break;
+    case 44: step.y=200; break;
+    case 45: step.x=-5000; step.y=200; step.height=150; step.waitForGame=true; break;
+    case 46: step.x=300; step.y=160; step.width=300; step.height=150; break;
+    case 47: step.x=30; step.y=280; step.width=470; step.height=150; step.insetX=50; step.target=TutorialPoint{45,296}; break;
+    case 48: case 49: step.y=180; step.height=150; break;
     default: break;
     }
     return step;
@@ -107,15 +124,16 @@ TutorialObservations TutorialSession::observe() const
 }
 std::optional<TutorialFlow::Entry> TutorialSession::enter(int state, TutorialObservations& observations)
 {
-    if (state < 0 || state > 40) { return {}; }
+    if (state < 0 || state > 49) { return {}; }
     if (state == 0) { step_.reset(); observations=observe(); return TutorialFlow::Entry{}; }
     auto gates = runtime_.scriptGates();
     if (state == 11 || state == 23 || state == 36 || state == 38) {
         runtime_.editMotion().setReady(true); runtime_.editMotion().setEntryTarget(-35);
     }
     if (state == 12) { gates.inputBlocked580=0; gates.aimOnly128=1; runtime_.clearScriptedGrid(); }
-    else if (state == 13 || state == 16 || state == 21 || state == 27 || state == 28 || state == 39) { gates.inputBlocked580=0; gates.aimOnly128=0; }
+    else if (state == 13 || state == 16 || state == 21 || state == 27 || state == 28 || state == 39 || state >= 43) { gates.inputBlocked580=0; gates.aimOnly128=0; }
     else if (state >= 14) { gates.inputBlocked580=1; gates.aimOnly128=1; }
+    if (state == 44 || state >= 46) { gates.countdown336=1; }
     runtime_.setGates(gates);
     if (const auto recipe = tutorialStaticScene(unsigned(state))) {
         runtime_.clearScriptedGrid();
@@ -126,10 +144,11 @@ std::optional<TutorialFlow::Entry> TutorialSession::enter(int state, TutorialObs
         if (recipe->hatch) { runtime_.setScriptedHatch(recipe->hatch->position,recipe->hatch->lifetime); }
     }
     if ((state >= 27 && state <= 30) || (state >= 32 && state <= 37)) { runtime_.editField().grid.setEggTypeLimit(2); }
-    if (state == 28 || state == 31) {
+    if (state == 28 || state == 31 || state == 41) {
         if (state == 31) { runtime_.editField().grid.setEggTypeLimit(3); }
+        if (state == 41) { runtime_.editField().grid.setEggTypeLimit(9); }
         runtime_.clearScriptedGrid();
-        for (int row = 0; row <= (state == 31 ? 9 : 2); ++row) { runtime_.generateScriptedRow(row); }
+        for (int row = 0; row <= (state == 28 ? 2 : 9); ++row) { runtime_.generateScriptedRow(row); }
         auto& grid = runtime_.editField().grid;
         grid.originY = float(-((double(grid.lastRow)+1.0)*33.0+16.0));
         if (state == 31) {
@@ -140,6 +159,7 @@ std::optional<TutorialFlow::Entry> TutorialSession::enter(int state, TutorialObs
             runtime_.setScriptedBonus({7,6},5); runtime_.setScriptedBonus({5,4},6);
             runtime_.setScriptedBonus({3,4},7); runtime_.setScriptedBonus({6,2},9);
         }
+        if (state == 41) { grid.setEggTypeLimit(4); }
     }
     if (state == 38) { runtime_.beginScriptedCharge(2,1); }
     step_ = presentation(state);
@@ -157,6 +177,7 @@ void TutorialSession::update()
     if (action.gridY) { runtime_.editField().grid.originY = *action.gridY; }
     if (action.game616Field28) { runtime_.editField().descent.setRate(*action.game616Field28); }
     if (action.kroneyDuration) { runtime_.editKroney().setDuration(*action.kroneyDuration); }
+    if (action.clearGame336) { auto gates = runtime_.scriptGates(); gates.countdown336=0; runtime_.setGates(gates); }
     if (flow_.state() != flow_.enteredState()) { step_.reset(); }
     if (action.entryRequested) { unsupported_ = *action.entryRequested; }
 }
@@ -166,6 +187,7 @@ bool TutorialSession::button(int id)
     if (id == 100) { if (step_->waitForGame) { return false; } }
     else if (id < 1000 || id > 1003 || !step_->modeLinks) { return false; }
     if (!flow_.button(id)) { return false; }
+    if (flow_.takeClearGame336()) { auto gates = runtime_.scriptGates(); gates.countdown336=0; runtime_.setGates(gates); }
     step_.reset();
     return true;
 }

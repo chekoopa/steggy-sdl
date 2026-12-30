@@ -28,7 +28,9 @@ public:
     }
     void update()
     {
-        session_.update(); view_.update((session_.runtime().bonusMask()&1) != 0); overlay_.sync(session_);
+        const auto ticks = session_.runtime().ticks(); session_.update();
+        if (session_.runtime().ticks() != ticks) { view_.update((session_.runtime().bonusMask()&1) != 0); ++viewUpdates_; }
+        overlay_.sync(session_);
     }
     void waitStep(int state, unsigned limit = 1000)
     {
@@ -97,7 +99,12 @@ public:
             after.w == incoming.w && after.h == incoming.h,"Tutorial Draw changed caller clip");
         auto result = pixels(); unsigned changed = 0;
         for (std::size_t i = 0; i < result.size(); ++i) { if (base[i] != result[i]) { ++changed; } }
-        expect(overlay_.visible() ? changed > 500 : changed == 0,"Tutorial visibility did not agree with rendered pixels");
+        bool onScreen = false;
+        if (overlay_.visible() && session_.step()) {
+            const auto& s = *session_.step(); const SDL_Rect bounds{s.x,s.y,s.width,s.height};
+            onScreen = SDL_HasIntersection(&bounds,&incoming);
+        }
+        expect(onScreen ? changed > 500 : changed == 0,"Tutorial on-screen geometry did not agree with rendered pixels");
         auto* image = SDL_CreateRGBSurfaceWithFormatFrom(result.data(),640,480,32,640*4,SDL_PIXELFORMAT_ARGB8888);
         expect(image != nullptr,SDL_GetError());
         const int saved = SDL_SaveBMP(image,(output_/name).u8string().c_str()); SDL_FreeSurface(image);
@@ -126,6 +133,7 @@ public:
     }
     TutorialSession& session() { return session_; }
     TutorialOverlay& overlay() { return overlay_; }
+    std::uint64_t viewUpdates() const { return viewUpdates_; }
 private:
     std::vector<std::uint32_t> pixels()
     {
@@ -138,6 +146,7 @@ private:
     TutorialSession session_;
     EndlessView view_;
     TutorialOverlay overlay_;
+    std::uint64_t viewUpdates_ = 0;
 };
 }
 int main(int argc, char** argv)
@@ -252,7 +261,65 @@ int main(int argc, char** argv)
         expect((game.bonusMask()&1) && game.bonuses().active(1) && game.bonuses().collections().empty() && !game.click().accepted,
             "Kroney orbit explanation did not follow actual Lightbulb activation");
         preview.capture("tutorial-40.bmp");
-        std::cout << "Tutorial SDL real-assets frames, event-batch Continue, delay, focus cancellation, Draw invariants, egg shake and real red/blue/baby/reward/Lightbulb lessons passed\n";
+        preview.continueTo(41); preview.capture("tutorial-41-entry.bmp");
+        expect(game.field().grid.lastRow == 9 && game.field().grid.eggTypeLimit() == 4 && game.field().dynamites.count() > 0,
+            "Losing-game explanation did not retain the native nine-color generated puzzle and its attachments");
+        for (int tick = 0; tick < 300 && game.field().grid.originY < -11; ++tick) { preview.update(); }
+        preview.capture("tutorial-41.bmp"); preview.continueTo(42); preview.capture("tutorial-42.bmp");
+        preview.continueTo(43); preview.expectNoContinue(); preview.capture("tutorial-43.bmp");
+        unsigned dangerShots = 0;
+        for (int tick = 0; tick < 20000 && preview.session().flow().state() == 43; ++tick) {
+            if (game.shots().loaded() && game.shots().flights().empty()) { game.aim(250,40); if (game.click().flightId) { ++dangerShots; } }
+            preview.update();
+        }
+        expect(dangerShots > 0 && preview.session().flow().state() == 44 && game.dangerTicks() > 30 &&
+            game.motion().phase() == EndlessMotion::Phase::Playing,"Actual shots did not reach the warning-line lesson naturally");
+        preview.waitStep(44); preview.capture("tutorial-44.bmp");
+        const auto frozenTick = game.ticks(), frozenTime = game.gameTime(), frozenView = preview.viewUpdates();
+        const auto frozenRandom = game.randomPreview(); const auto frozenDanger = game.dangerTicks();
+        const auto frozenSand = game.kroney().remaining(); const auto frozenCells = game.field().grid.cells;
+        const auto bonusClocks = [&] {
+            std::vector<int> result; for (const auto& effect : game.bonuses().effects()) { result.push_back(effect.remaining); }
+            return result;
+        };
+        const auto frozenBonus = bonusClocks();
+        expect(game.scriptGates().countdown336 == 1 && !preview.session().paused(),"Warning explanation did not freeze only the game");
+        for (int tick = 0; tick < 400; ++tick) { preview.update(); }
+        expect(game.ticks() == frozenTick && game.gameTime() == frozenTime && preview.viewUpdates() == frozenView &&
+            game.randomPreview() == frozenRandom && game.dangerTicks() == frozenDanger && game.kroney().remaining() == frozenSand &&
+            game.field().grid.cells == frozenCells && bonusClocks() == frozenBonus,
+            "Warning explanation advanced the frozen game, MT, bonus or view animation clocks");
+        preview.capture("tutorial-44-frozen.bmp"); const std::string warning = preview.session().step()->messageKey;
+        preview.pressContinue();
+        expect(game.scriptGates().countdown336 == 0 && game.ticks() == frozenTick,"SDL Continue44 did not clear game336 during event-batch commit");
+        preview.update(); expect(game.ticks() == frozenTick+1,"Game did not resume on the first update after SDL Continue44");
+        preview.waitStep(45); preview.expectNoContinue();
+        expect(preview.session().step()->x == -5000 && warning == preview.session().step()->messageKey,
+            "Off-screen loss sequence replaced the retained warning text");
+        preview.capture("tutorial-45-offscreen.bmp"); bool crushing = false, fading = false;
+        for (int tick = 0; tick < 1000 && (!preview.session().step() || preview.session().step()->state != 46); ++tick) {
+            if (!crushing && game.motion().phase() == EndlessMotion::Phase::Crushing) { crushing = true; preview.capture("tutorial-45-crushing.bmp"); }
+            if (!fading && game.motion().phase() == EndlessMotion::Phase::GameOver && game.motion().gameOverAlpha() > 0 && game.motion().gameOverAlpha() <= 50) {
+                fading = true; preview.capture("tutorial-45-gameover.bmp");
+            }
+            preview.update();
+        }
+        expect(crushing && fading && preview.session().step() && preview.session().step()->state == 46 &&
+            game.motion().gameOverAlpha() > 50 && game.scriptGates().countdown336 == 1,
+            "Loss sequence did not naturally crush, fade and freeze on OUCH");
+        preview.capture("tutorial-46.bmp");
+        const auto endedTick = game.ticks(), endedTime = game.gameTime(), endedView = preview.viewUpdates();
+        const auto endedRandom = game.randomPreview(); const auto endedAlpha = game.motion().gameOverAlpha();
+        const auto endedCells = game.field().grid.cells;
+        preview.continueTo(47); preview.capture("tutorial-47.bmp"); preview.continueTo(48); preview.capture("tutorial-48.bmp");
+        preview.continueTo(49); preview.capture("tutorial-49.bmp");
+        expect(game.ticks() == endedTick && game.gameTime() == endedTime && preview.viewUpdates() == endedView &&
+            game.randomPreview() == endedRandom && game.motion().gameOverAlpha() == endedAlpha && game.field().grid.cells == endedCells,
+            "Tutor46..49 failed to advance independently of the frozen game and view clocks");
+        preview.pressContinue();
+        for (int tick = 0; tick < 30 && !preview.session().unsupportedEntry(); ++tick) { preview.update(); }
+        expect(preview.session().unsupportedEntry() == 50 && game.ticks() == endedTick,"Unsupported mode entry was faked after the completed basics");
+        std::cout << "Tutorial SDL real-assets lessons through49, game-only freeze, live Tutor, natural Game Over, events and Draw invariants passed\n";
         return 0;
     } catch (const std::exception& e) { std::cerr << e.what() << '\n'; return 1; }
 }
