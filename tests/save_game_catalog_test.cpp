@@ -1,5 +1,7 @@
 #include "save_game_catalog.h"
 #include "stomped_snapshot.h"
+#include "time_trial_snapshot.h"
+#include "port_save.h"
 #include <chrono>
 #include <fstream>
 #include <iostream>
@@ -59,7 +61,7 @@ int main(int argc, char** argv)
         }
         catalog = SaveGameCatalog::load(ImageLoader(directory.path),port);
         expect(catalog.entries.size() == 9 && catalog.preferredSelection() == 8,"Eight native saves plus F5 do not fit");
-        StompedSnapshot slot{"default.egg",1,42,{1,2,3}};
+        StompedSnapshot slot{"default.egg",1,42,{1,2,3},11,{}, {}};
         slot.description = "Checkpoint"; slot.thumbnail = Image{60,60,std::vector<std::uint32_t>(3600,0xff123456)};
         for (unsigned i = 0; i < 8; ++i) { saveStomped(SaveGameCatalog::slotPath(port,i),slot); }
         catalog = SaveGameCatalog::load(ImageLoader(directory.path),port);
@@ -70,6 +72,15 @@ int main(int argc, char** argv)
         const auto slots = SaveGameCatalog::slots(port);
         expect(slots[4].occupied && !slots[4].error.empty() && slots[7].description == "Checkpoint",
             "Corrupt port slot hid an occupied slot or damaged its neighbors");
+        TimeTrialRuntime timeTrial(2,12345);auto actor=std::make_shared<ComboAnnouncements>();actor->enableBlink();actor->show(100);
+        auto timeSnapshot=captureTimeTrial(timeTrial,actor,42);timeSnapshot.description="Timed checkpoint";
+        timeSnapshot.thumbnail=Image{60,60,std::vector<std::uint32_t>(3600,0xff556677)};
+        const auto timedSlot=SaveGameCatalog::slotPath(port,4);saveTimeTrial(timedSlot,timeSnapshot);saveTimeTrial(port,timeSnapshot);
+        const auto mixedSlots=SaveGameCatalog::slots(port);catalog=SaveGameCatalog::load(resources,port);
+        expect(readPortSaveMode(timedSlot)==PortSaveMode::TimeTrial && readPortSaveMode(SaveGameCatalog::slotPath(port,0))==PortSaveMode::Stomped &&
+            mixedSlots[4].mode=="Time Trial" && mixedSlots[4].description=="Timed checkpoint" && mixedSlots[4].thumbnail->pixels[0]==0xff556677 &&
+            mixedSlots[0].mode=="Stomped Puzzle" && mixedSlots[0].description=="Checkpoint" && catalog.entries.back().mode=="Time Trial",
+            "Mixed-mode port slots or quicksave were routed to the wrong codec");
         auto invalid = header("Stomped Puzzle","Test"); std::fill_n(invalid.begin(),20,'X');
         bool failed = false;
         try { NativeSaveHeader::parse(invalid); } catch (const std::exception&) { failed = true; }

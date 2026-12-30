@@ -11,6 +11,7 @@ public:
     void setReady(bool value) { ready_=value; }
     int entryTarget() const { return target_; }
 private:
+    friend struct StompedSnapshotCodec;
     int target_;
     bool ready_=false;
 };

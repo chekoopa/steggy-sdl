@@ -353,14 +353,14 @@ int runPlatform(const AppOptions& options)
     if (smokeTest) {
         if ((!titlePreview && smokeFrames != 3) || updateCount == 0 ||
             (titlePreview && options.nativeSave.empty() && (!smokePlaySent || !titlePreview->showingMenu() || smokeRouteStep != 8 || !titlePreview->quitRequested())) ||
-            (!options.nativeSave.empty() && (smokeFrames != 30 || !titlePreview->showingBoard())) ||
+            (!options.nativeSave.empty() && (smokeFrames != 30 || (!titlePreview->showingBoard() && !titlePreview->showingTimeTrial()))) ||
             SDL_GetPerformanceFrequency() == 0 ||
             SDL_GetPerformanceCounter() <= startCounter) {
             std::cerr << "Platform smoke test failed\n";
             return 1;
         }
         std::cout << "Platform smoke test passed (" << smokeFrames << " frames, " << updateCount
-                  << " fixed updates, timer, " << (!options.nativeSave.empty() ? "native save -> board -> quit event" :
+                  << " fixed updates, timer, " << (!options.nativeSave.empty() ? "native save -> gameplay -> quit event" :
                       titlePreview ? "Play -> modes -> difficulty -> Back -> Exit No -> Exit Yes" : "quit event") << ")\n";
     }
     return 0;

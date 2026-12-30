@@ -30,7 +30,7 @@ void TimeTrialRuntime::aim(int x,int y)
 }
 void TimeTrialRuntime::aimScripted(int x,int y)
 {
-    angle_=EggFlight::aimAngle(250,x,y); shots_.aim(angle_);
+    aimX_=x;aimY_=y;angle_=EggFlight::aimAngle(250,x,y); shots_.aim(angle_);
 }
 EndlessShotRequest TimeTrialRuntime::click()
 {

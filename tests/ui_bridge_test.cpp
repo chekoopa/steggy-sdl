@@ -2150,9 +2150,9 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
                     "Native thumbnail is misplaced or treated as an alpha image");
             } }
         }
-        if (entry.mode != "Stomped Puzzle") {
+        if (entry.mode != "Stomped Puzzle" && entry.mode != "Time Trial") {
             browserClick(x+30,y+30); browserClick(480,430);
-            expect(!saveBrowser.showingBoard() && saveBrowser.selectedSave() == int(i) && saveBrowser.menuPage() == IntroPage::SavedGames,
+            expect(!saveBrowser.showingBoard() && !saveBrowser.showingTimeTrial() && saveBrowser.selectedSave() == int(i) && saveBrowser.menuPage() == IntroPage::SavedGames,
                 "Unsupported mode changed selection, loaded a fallback or left the picker");
         }
     }

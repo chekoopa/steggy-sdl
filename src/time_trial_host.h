@@ -19,6 +19,9 @@ public:
     TimeTrialHost(SDL_Renderer*,Uint32 windowId,const ImageLoader&,EggRandom,int difficulty,
         std::shared_ptr<ComboAnnouncements> sidebarActor={},
         HighScoreTable scores=HighScoreTable::defaults(HighScoreMode::TimeTrial));
+    // Loaded state already owns its continued RNG and Sidebar animation.
+    TimeTrialHost(SDL_Renderer*,Uint32 windowId,const ImageLoader&,TimeTrialRuntime,
+        std::shared_ptr<ComboAnnouncements>,HighScoreTable);
     ~TimeTrialHost();
     TimeTrialHost(const TimeTrialHost&)=delete;
     TimeTrialHost& operator=(const TimeTrialHost&)=delete;
@@ -42,8 +45,7 @@ public:
     bool takeExitRequest();
     bool takeOptionsRequest();
     bool takeReplayRequest();
-    // Time Trial SAV is not implemented. Save plays the native error sound;
-    // no request may be passed to the existing Stomped snapshot writer.
+    // The owner handles the common slot dialog with the Time Trial codec.
     bool takeSaveRequest();
     int cursorKind() const;
 private:

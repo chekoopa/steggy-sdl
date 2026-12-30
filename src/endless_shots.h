@@ -70,6 +70,7 @@ public:
     bool started() const { return started_; }
     std::optional<unsigned> lastFired() const { return lastFired_; }
 private:
+    friend struct StompedSnapshotCodec;
     int center_, angle_ = 0, chargeOffset_ = 0;
     std::optional<EggFlight> loaded_;
     float loadedSpark_ = 0;

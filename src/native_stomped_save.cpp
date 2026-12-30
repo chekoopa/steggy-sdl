@@ -8,7 +8,11 @@ struct Reader {
     BinaryReader data;
     explicit Reader(const std::vector<std::uint8_t>& bytes, std::size_t offset = 0) : data(bytes,offset) {}
     void words(NativeSaveFields& fields, std::initializer_list<unsigned> offsets) { for (auto offset : offsets) { fields.words[offset] = data.u32(); } }
-    bool flag() { const auto value = data.u8(); require(value <= 1,"Boolean"); return value != 0; }
+    bool flag() {
+        const auto offset=data.position();const auto value=data.u8();
+        if(value>1) { throw std::runtime_error("Invalid native Stomped save: Boolean at byte "+std::to_string(offset)+" (raw "+std::to_string(value)+")"); }
+        return value != 0;
+    }
     void flags(NativeSaveFields& fields, std::initializer_list<unsigned> offsets) { for (auto offset : offsets) { fields.words[offset] = flag(); } }
     void block(NativeSaveFields& fields, unsigned offset, unsigned size) {
         for (unsigned i = 0; i < size; i += 4) { fields.words[offset+i] = data.u32(); }
@@ -58,12 +62,12 @@ NativeSaveHeader NativeSaveHeader::parse(const std::vector<std::uint8_t>& bytes)
     for (auto& pixel : s.thumbnail.pixels) { pixel = r.data.u32(); }
     return s;
 }
-NativeStompedSave NativeStompedSave::parse(const std::vector<std::uint8_t>& bytes)
+NativeStompedSave readNativeSaveCommon(const std::vector<std::uint8_t>& bytes,const std::string& expectedMode,std::size_t& tailOffset)
 {
     require(bytes.size() <= 32*1024*1024,"File size");
     auto header = NativeSaveHeader::parse(bytes); NativeStompedSave s;
     s.mode = std::move(header.mode); s.description = std::move(header.description); s.thumbnail = std::move(header.thumbnail);
-    require(s.mode == "Stomped Puzzle","Save mode is not Stomped");
+    require(s.mode == expectedMode,expectedMode=="Stomped Puzzle" ? "Save mode is not Stomped" : "Unexpected save mode");
     Reader r(bytes,NativeSaveHeader::byteSize);
     s.selectionSeed = r.data.u32(); s.globalFlag = r.flag();
     auto& g = s.game;
@@ -85,11 +89,24 @@ NativeStompedSave NativeStompedSave::parse(const std::vector<std::uint8_t>& byte
     r.flags(s.sling,{2724}); r.words(s.sling,{2732}); s.loaded = r.egg(); s.replacing = r.egg();
     r.words(s.feeder,{12,16,20}); r.block(s.feeder,24,8); r.flags(s.feeder,{40}); r.words(s.feeder,{44}); r.flags(s.feeder,{48});
     r.words(s.feeder,{52}); r.flags(s.feeder,{56,57,58}); s.held = r.egg(); s.thrown = r.egg();
-    r.words(s.caption,{12,16}); r.flags(s.caption,{28}); r.words(s.caption,{20,24});
+    r.words(s.caption,{12,16});
+    // 0x431F5E calls ReadBool (0x414B70): test/setne normalizes any
+    // nonzero byte. The unused caption+28 in supplied Time Trial SLOT0
+    // contains 0x74; rejecting that byte would reject a native-loadable SAV.
+    s.caption.words[28]=r.data.u8()!=0;
+    r.words(s.caption,{20,24});
     if (r.flag()) { NativeSaveFields f; r.words(f,{12}); r.flags(f,{16}); r.words(f,{20,24}); s.flash = std::move(f); }
     r.list(s.flights,[&](auto& f) { r.words(f,{4,8,12}); r.block(f,24,8); r.block(f,36,8); r.block(f,48,8); r.flags(f,{32,44}); });
     r.list(s.effects,[&](auto& f) { r.words(f,{8,12,16,20,24,28}); r.flags(f,{32}); r.words(f,{36,40}); });
     r.list(s.scene,[&](auto& o) { r.object(o); }); r.list(s.popups,[&](auto& o) { r.object(o); });
+    tailOffset=r.data.position();
+    return s;
+}
+NativeStompedSave NativeStompedSave::parse(const std::vector<std::uint8_t>& bytes)
+{
+    std::size_t prefixOffset=0;
+    auto s=readNativeSaveCommon(bytes,"Stomped Puzzle",prefixOffset);
+    Reader r(bytes,prefixOffset); auto& g=s.game;
     // Stomped-specific tail, 0x40F6B0. The bonus script at +1180 is not written by the original.
     r.words(g,{888,892}); r.flags(g,{896}); r.words(g,{900,904,908}); r.flags(g,{912,913,914}); r.words(g,{916,920});
     s.sequence = r.data.bytes<256>(); r.words(g,{1436,1440,1444,1448,1452,1456,1460,1464,1468,1472});

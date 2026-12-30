@@ -5,6 +5,8 @@
 #include "time_trial_runtime.h"
 #include "time_trial_host.h"
 #include "time_trial_end_screen.h"
+#include "native_time_trial_save.h"
+#include "port_save.h"
 
 #include <stdexcept>
 #include <iostream>
@@ -126,17 +128,18 @@ void TitlePreview::handleEvent(const SDL_Event& event, bool focused)
         if (options_->takeCreditsRequest()) { creditsPending_ = true; options_->suspendInput(); }
         return;
     }
-    if (board_ && focused && event.type == SDL_KEYDOWN && event.key.windowID == windowId_ &&
+    if ((board_ || timeTrial_) && focused && event.type == SDL_KEYDOWN && event.key.windowID == windowId_ &&
         event.key.keysym.sym == SDLK_F6 && !event.key.repeat) { requestSaveDialog(); return; }
-    if (board_ && focused && event.type == SDL_KEYDOWN && event.key.windowID == windowId_ &&
+    if ((board_ || timeTrial_) && focused && event.type == SDL_KEYDOWN && event.key.windowID == windowId_ &&
         event.key.keysym.sym == SDLK_F5 && !event.key.repeat) {
-        if (!endScreen_ && !board_->pressure().lost()) {
-            savePending_ = true; board_->setModalPaused(true); menu_->suspendInput();
+        if (canSaveGame()) {
+            savePending_ = true; setGameModalPaused(true); menu_->suspendInput();
         } else { status_ = "Cannot save a finished game."; statusTicks_ = 200; }
         return;
     }
     if(timeTrial_) {
         timeTrial_->handleEvent(event,focused);
+        if(timeTrial_->takeSaveRequest()) { requestSaveDialog();return; }
         if(timeTrial_->takeReplayRequest()) { replayPending_=true;timeTrial_->setModalPaused(true);return; }
         if(timeTrial_->takeNewGameRequest()) { newGamePending_=true;timeTrial_->setModalPaused(true);return; }
         if(timeTrial_->takeExitRequest()) { exitPending_=true;timeTrial_->setModalPaused(true);return; }
@@ -179,15 +182,27 @@ void TitlePreview::handleEvent(const SDL_Event& event, bool focused)
 
 void TitlePreview::requestSaveDialog()
 {
-    if (endScreen_ || board_->pressure().lost()) { status_ = "Cannot save a finished game."; statusTicks_ = 200; return; }
+    if (!canSaveGame()) { status_ = "Cannot save a finished game."; statusTicks_ = 200; return; }
     status_.clear(); statusTicks_ = 0;
-    saveDialogPending_ = true; board_->setModalPaused(true); menu_->suspendInput();
+    saveDialogPending_ = true; setGameModalPaused(true); menu_->suspendInput();
+}
+bool TitlePreview::canSaveGame() const
+{
+    if(timeTrial_) { return !timeTrial_->game().won() && !timeTrial_->results(); }
+    return board_ && !board_->pressure().lost() && !endScreen_;
+}
+void TitlePreview::setGameModalPaused(bool paused)
+{
+    if(board_) { board_->setModalPaused(paused); }
+    if(timeTrial_) { timeTrial_->setModalPaused(paused); }
+    if(tutorial_) { tutorial_->setModalPaused(paused); }
 }
 void TitlePreview::openSaveDescription()
 {
     const auto& entry = saveDialog_->entry();
     saveDescription_ = std::make_unique<ScoreNameDialog>(renderer_,windowId_,resources_,properties_,
-        entry.occupied ? entry.description : properties_.string("SAVED_GAME"),ScoreNameDialog::Purpose::SaveDescription,slotSnapshot_->thumbnail);
+        entry.occupied ? entry.description : properties_.string("SAVED_GAME"),ScoreNameDialog::Purpose::SaveDescription,
+        timeTrialSlotSnapshot_ ? timeTrialSlotSnapshot_->thumbnail : slotSnapshot_->thumbnail);
 }
 
 void TitlePreview::ButtonDepress(int id)
@@ -260,6 +275,15 @@ void TitlePreview::adoptSidebar()
 
 void TitlePreview::loadNativeSave(const std::string& resource)
 {
+    const auto header=NativeSaveHeader::parse(resources_.readPrefix(resource,NativeSaveHeader::byteSize));
+    if(header.mode=="Time Trial") {
+        const auto save=NativeTimeTrialSave::parse(resources_.readBinary(resource,32*1024*1024));
+        auto restored=importNativeTimeTrial(save);
+        while(!menu_->ready()) { menu_->loadNext(); }
+        adoptTimeTrial(std::move(restored));
+        if(audio_ && save.common.globalFlag) { audio_->music(MusicCue::TimeTrial); }
+        return;
+    }
     auto imported = importNativeStomped(renderer_,windowId_,resources_,
         NativeStompedSave::parse(resources_.readBinary(resource,32*1024*1024)));
     std::unique_ptr<StompedEndScreen> endScreen;
@@ -270,7 +294,7 @@ void TitlePreview::loadNativeSave(const std::string& resource)
     }
     while (!menu_->ready()) { menu_->loadNext(); } // F5/New Game must have a drawable destination.
     activeResource_ = std::move(imported.resource); activeDifficulty_ = imported.difficulty;
-    board_ = std::move(imported.board); showingMenu_ = true;
+    board_ = std::move(imported.board);timeTrial_.reset();tutorial_.reset();showingMenu_ = true;
     board_->setDangerLineShake(settings_.dangerLineShake);
     board_->bindSidebar(sidebarActor_,sidebarRandom_);
     if (board_->pressure().lost()) { sidebarActor_->hide(); }
@@ -281,6 +305,21 @@ void TitlePreview::loadNativeSave(const std::string& resource)
     scoreName_.reset(); // A modal name-entry dialog is not part of the SAV payload.
     if (audio_) { audio_->music(board_->pressure().phase() == StompedPressure::Phase::GameOver ? MusicCue::GameOver : MusicCue::Stomped); board_->setAudio(audio_); }
     status_.clear(); statusTicks_ = 0;
+}
+
+void TitlePreview::adoptTimeTrial(RestoredTimeTrial restored)
+{
+    if(!restored.game || !restored.sidebarActor) { throw std::invalid_argument("Missing restored Time Trial state"); }
+    // Validate/load the new host before replacing the active application state.
+    auto game=std::make_unique<TimeTrialHost>(renderer_,windowId_,resources_,std::move(*restored.game),sidebarActor_,scores_.tables[3]);
+    game->setAudio(audio_);game->handleEvent(SDL_Event{},focused_);
+    *sidebarActor_=*restored.sidebarActor;
+    sidebarRandom_=game->game().visualRandom();timeTrialScoreTag_=restored.scoreTag;
+    activeDifficulty_=game->difficulty();
+    menu_->suspendInput();host_.setFocused(false);playRequested_=false;showingMenu_=true;
+    endScreen_.reset();board_.reset();tutorial_.reset();timeTrial_=std::move(game);
+    scoreName_.reset();gameOverTicks_=0;scoreChecked_=false;introTicks_=0;introGreeting_=false;
+    status_.clear();statusTicks_=0;
 }
 
 void TitlePreview::update()
@@ -303,11 +342,19 @@ void TitlePreview::update()
     }
     if (saveDialogPending_) {
         try {
-            auto snapshot = captureStomped(*board_,resources_,activeResource_,activeDifficulty_);
-            snapshot.thumbnail = saveThumbnail(renderer_);
+            if(timeTrial_) {
+                auto snapshot=captureTimeTrial(timeTrial_->game(),sidebarActor_,timeTrialScoreTag_);
+                snapshot.thumbnail=saveThumbnail(renderer_);timeTrialSlotSnapshot_=std::move(snapshot);slotSnapshot_.reset();
+            } else {
+                auto snapshot = captureStomped(*board_,resources_,activeResource_,activeDifficulty_);
+                snapshot.thumbnail = saveThumbnail(renderer_);slotSnapshot_ = std::move(snapshot);timeTrialSlotSnapshot_.reset();
+            }
             auto dialog = std::make_unique<SaveGameDialog>(renderer_,windowId_,resources_,properties_,SaveGameCatalog::slots(saveFile_));
-            slotSnapshot_ = std::move(snapshot); saveDialog_ = std::move(dialog);
-        } catch (const std::exception& e) { std::cerr << "Could not open save slots: " << e.what() << '\n'; board_->setModalPaused(false); }
+            saveDialog_ = std::move(dialog);
+        } catch (const std::exception& e) {
+            std::cerr << "Could not open save slots: " << e.what() << '\n';setGameModalPaused(false);
+            slotSnapshot_.reset();timeTrialSlotSnapshot_.reset();
+        }
         saveDialogPending_ = false; return;
     }
     if (saveOverwrite_) {
@@ -325,12 +372,16 @@ void TitlePreview::update()
         if (saveDescription_->result() == ScoreNameDialog::Result::Cancel) { saveDescription_.reset(); saveDialog_->resume(); }
         else if (saveDescription_->result() == ScoreNameDialog::Result::Okay) {
             try {
-                slotSnapshot_->description = saveDescription_->name();
                 auto notice = std::make_unique<ConfirmationDialog>(renderer_,windowId_,resources_,properties_,
                     properties_.string("GAME_SAVED"),properties_.string("YOUR_GAME_HAS_BEEN_SAVED__"),ConfirmationDialog::Buttons::Okay);
-                saveStomped(SaveGameCatalog::slotPath(saveFile_,unsigned(saveDialog_->selected())),*slotSnapshot_);
+                const auto path=SaveGameCatalog::slotPath(saveFile_,unsigned(saveDialog_->selected()));
+                if(timeTrialSlotSnapshot_) {
+                    timeTrialSlotSnapshot_->description=saveDescription_->name();saveTimeTrial(path,*timeTrialSlotSnapshot_);
+                } else {
+                    slotSnapshot_->description=saveDescription_->name();saveStomped(path,*slotSnapshot_);
+                }
                 saveNotice_ = std::move(notice);
-                saveDescription_.reset(); saveDialog_.reset(); slotSnapshot_.reset();
+                saveDescription_.reset(); saveDialog_.reset(); slotSnapshot_.reset();timeTrialSlotSnapshot_.reset();
                 status_.clear(); statusTicks_ = 0;
             } catch (const std::exception& e) { std::cerr << "Could not save slot: " << e.what() << '\n'; saveDescription_->saveFailed(); }
         }
@@ -339,7 +390,7 @@ void TitlePreview::update()
     if (saveDialog_) {
         saveDialog_->update();
         if (saveDialog_->result() == SaveGameDialog::Result::Cancel) {
-            saveDialog_.reset(); slotSnapshot_.reset(); board_->setModalPaused(false);
+            saveDialog_.reset();slotSnapshot_.reset();timeTrialSlotSnapshot_.reset();setGameModalPaused(false);
         } else if (saveDialog_->result() == SaveGameDialog::Result::Save) {
             try {
                 if (saveDialog_->entry().occupied) {
@@ -354,11 +405,12 @@ void TitlePreview::update()
         try {
             auto notice = std::make_unique<ConfirmationDialog>(renderer_,windowId_,resources_,properties_,
                 properties_.string("GAME_SAVED"),properties_.string("YOUR_GAME_HAS_BEEN_SAVED__"),ConfirmationDialog::Buttons::Okay);
-            saveStomped(saveFile_,captureStomped(*board_,resources_,activeResource_,activeDifficulty_));
+            if(timeTrial_) { saveTimeTrial(saveFile_,captureTimeTrial(timeTrial_->game(),sidebarActor_,timeTrialScoreTag_)); }
+            else { saveStomped(saveFile_,captureStomped(*board_,resources_,activeResource_,activeDifficulty_)); }
             saveNotice_ = std::move(notice); status_.clear(); statusTicks_ = 0;
         } catch (const std::exception& e) {
-            std::cerr << "Could not save Stomped: " << e.what() << '\n';
-            board_->setModalPaused(false); status_ = "Could not save game."; statusTicks_ = 200;
+            std::cerr << "Could not save game: " << e.what() << '\n';
+            setGameModalPaused(false); status_ = "Could not save game."; statusTicks_ = 200;
         }
         savePending_ = false; return;
     }
@@ -590,12 +642,18 @@ void TitlePreview::update()
                 const auto& entry = menu_->saves().entries[std::size_t(index)];
                 if (entry.source == SaveGameEntry::Source::Native) {
                     if (!entry.error.empty()) { throw std::runtime_error(entry.error); }
-                    if (entry.mode != "Stomped Puzzle") {
+                    if (entry.mode != "Stomped Puzzle" && entry.mode != "Time Trial") {
                         menu_->suspendInput(); status_ = "This game mode is not available yet."; statusTicks_ = 200; return;
                     }
                     loadNativeSave(entry.resource); return;
                 }
-                const auto snapshot = readStomped(entry.source == SaveGameEntry::Source::PortSlot ? entry.path : saveFile_);
+                const auto path=entry.source==SaveGameEntry::Source::PortSlot ? entry.path : saveFile_;
+                if(readPortSaveMode(path)==PortSaveMode::TimeTrial) {
+                    adoptTimeTrial(restoreTimeTrial(readTimeTrial(path)));
+                    if(audio_) { audio_->music(timeTrial_->game().started() ? MusicCue::TimeTrial : MusicCue::StompedReady); }
+                    return;
+                }
+                const auto snapshot = readStomped(path);
                 auto board = restoreStomped(renderer_,windowId_,resources_,snapshot);
                 activeResource_ = snapshot.resource; activeDifficulty_ = snapshot.difficulty;
                 menu_->suspendInput(); endScreen_.reset(); board_ = std::move(board);
@@ -605,7 +663,7 @@ void TitlePreview::update()
                 if (audio_) { audio_->music(MusicCue::Stomped); board_->setAudio(audio_); }
                 gameOverTicks_ = 0; scoreChecked_ = false; status_.clear(); statusTicks_ = 0;
             } catch (const std::exception& e) {
-                menu_->suspendInput(); std::cerr << "Could not continue Stomped: " << e.what() << '\n';
+                menu_->suspendInput(); std::cerr << "Could not continue game: " << e.what() << '\n';
                 status_ = "Could not open saved game."; statusTicks_ = 200;
             }
             return;

@@ -48,6 +48,10 @@ struct NativeStompedSave {
     static NativeStompedSave parse(const std::vector<std::uint8_t>& bytes);
     std::vector<std::uint8_t> encode() const;
 };
+// 0x405140 / 0x405590 common prefix. Returns the first mode-specific byte;
+// no mode tail or embedded EGG is consumed by this reader.
+NativeStompedSave readNativeSaveCommon(const std::vector<std::uint8_t>& bytes,
+    const std::string& expectedMode,std::size_t& tailOffset);
 // Creates a new file only. Never replaces an existing SAV or DSV.
 // Rejects open results: original 2.71 does not restore its Replay button.
 void writeNewNativeStomped(const std::filesystem::path& path, const NativeStompedSave& save);

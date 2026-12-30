@@ -1,5 +1,7 @@
 #include "stomped_snapshot.h"
 #include "native_stomped_save.h"
+#include "time_trial_snapshot.h"
+#include "native_time_trial_save.h"
 #include <algorithm>
 #include <cstring>
 #include <cmath>
@@ -33,6 +35,18 @@ struct StompedSnapshotCodec {
     static void importNative(StompedBoardPreview& board, const NativeStompedSave& save);
     static NativeStompedSave exportNative(const StompedBoardPreview& board);
     static void importScene(StompedBoardPreview& board, const NativeSavedObject& object, bool latePopup);
+    struct SceneTarget {
+        std::uint64_t& nextSceneOrder_;
+        std::vector<FallingEgg>& falling_;
+        std::vector<FallingDynamite>& fallingDynamites_;
+        EggDebris& debris_;
+        std::vector<EggExplosion>& explosions_;
+        std::vector<EggShellFragment>& shells_;
+        std::vector<ScorePopup>& popups_;
+        TimedBonuses& bonuses_;
+    };
+    static void importScene(SceneTarget target, const NativeSavedObject& object, bool latePopup);
+    static void importNative(TimeTrialRuntime& game,const NativeTimeTrialSave& save);
     template<class A> static void visit(A& a, EggCellPosition& t) {
         a(t.column,t.row);
         check(t.column >= -1 && t.column < 15 && t.row >= -1 && t.row < 100,"Cell coordinate");
@@ -240,6 +254,48 @@ struct StompedSnapshotCodec {
         check(t.stateVersion >= 1 && t.stateVersion <= 11,"Unsupported version");
     }
     template<class A> static void visit(A& a, Image& t) { a(t.width,t.height,t.pixels); }
+    template<class A> static void visit(A& a, TimeTrialSnapshot& t) {
+        a(t.difficulty,t.state,t.description,t.thumbnail);
+        check(t.difficulty >= 1 && t.difficulty <= 3,"Time Trial difficulty");
+        check(t.description.size() <= 19,"Save description length");
+        if(t.thumbnail) { check(t.thumbnail->width == 60 && t.thumbnail->height == 60 && t.thumbnail->pixels.size() == 3600,"Save thumbnail"); }
+    }
+    template<class A> static void visit(A& a, TimeTrialField& t) {
+        a(t.difficulty,t.width,t.rows,t.initialTargetY,t.grid,t.dynamites,t.hatchMarks,t.hatchPeriodTicks);
+        check(t.difficulty >= 1 && t.difficulty <= 3 && t.width == 416 &&
+            t.rows == (t.difficulty == 1 ? 60 : t.difficulty == 2 ? 30 : 15) &&
+            t.initialTargetY == -t.rows*33 && t.hatchPeriodTicks == 200,"Time Trial field configuration");
+        check(t.grid.lastRow >= 0 && t.grid.eggTypeLimit() == unsigned(t.difficulty*2+3),"Time Trial finite grid");
+        for(auto cell : t.grid.cells) { check((cell&255) <= 19 && ((cell>>9)&15) <= 10,"Time Trial cell"); }
+    }
+    template<class A> static void visit(A& a, TimeTrialMotion& t) {
+        a(t.target_,t.ready_); check(t.target_ >= -10000 && t.target_ <= 10000,"Time Trial motion");
+    }
+    template<class A> static void visit(A& a, EndlessFlyingEgg& t) { a(t.egg,t.foreground,t.id,t.spark); check(t.spark >= 0 && t.spark < 3,"Projectile spark"); }
+    template<class A> static void visit(A& a, EndlessShots& t) {
+        a(t.center_,t.angle_,t.chargeOffset_,t.loaded_,t.loadedSpark_,t.feeder_,t.launcher_,t.flights_,t.nextId_,t.bandFlight_,t.lastFired_,t.acceptedClicks_,t.started_);
+        check(t.center_ == 250 && t.angle_ >= 0 && t.angle_ < 360 && t.chargeOffset_ == 0,"Time Trial launcher");
+        check(t.loadedSpark_ >= 0 && t.loadedSpark_ < 3 && (!t.lastFired_ || *t.lastFired_ <= 19),"Time Trial loaded egg");
+        std::vector<std::uint64_t> ids;
+        for(const auto& flight : t.flights_) { check(flight.id < t.nextId_,"Projectile identifier"); ids.push_back(flight.id); }
+        std::sort(ids.begin(),ids.end()); check(std::adjacent_find(ids.begin(),ids.end()) == ids.end(),"Duplicate projectile identifier");
+        check(!t.bandFlight_ || *t.bandFlight_ < t.nextId_,"Band projectile identifier");
+    }
+    template<class A> static void visit(A& a, BonusScoreAward& t) { a(t.type,t.multiplierMask); check(t.type >= 8 && t.type <= 10 && t.multiplierMask <= 127,"Bonus award"); }
+    template<class A> static void visit(A& a, EndlessImpact& t) {
+        a(t.id,t.type,t.bonus,t.state,t.cell,t.resolution,t.recoilY,t.worldX,t.worldY);
+        check(t.type <= 19 && t.bonus <= 10 && unsigned(t.state) <= 3,"Impact state");
+    }
+    template<class A> static void visit(A& a, TimeTrialRuntime& t) {
+        // Host dialogs, focus, captured input and their temporary gates are omitted.
+        a(t.random_,t.field_,t.motion_,t.shots_,t.tank_,t.bonuses_,t.paused_,t.ticks_,t.gameTime_,t.nextSceneOrder_,t.broken_,t.dropped_,
+            t.cachedBottom_,t.angle_,t.recoilY_,t.aimX_,t.aimY_,t.dangerTicks_,t.ordinary_,t.maximumRows_,t.promptAlpha_,t.promptDirection_,
+            t.pointAwards_,t.impacts_,t.falling_,t.debris_,t.shells_,t.explosions_,t.fallingDynamites_);
+        check(!t.won_ && !t.tutorial_,"Finished or Tutorial Time Trial");
+        check(t.angle_ >= 0 && t.angle_ < 360 && t.promptAlpha_ <= 258 && (t.promptDirection_ == 1 || t.promptDirection_ == -1),"Time Trial aim or instruction pulse");
+        check(t.gameTime_ <= std::uint64_t(std::numeric_limits<std::int32_t>::max()) && std::abs(std::int64_t(t.cachedBottom_)) <= 10000 &&
+            t.maximumRows_ <= 100 && t.ordinary_ <= 1500 && std::abs(std::int64_t(t.recoilY_)) <= 10000,"Time Trial counters");
+    }
     template<class A> static void visit(A& a, StompedSet& t) { a(t.resource,t.name,t.difficultyEntries,t.difficultyMask,t.thumbnail,t.bodyOffset); }
     template<class A> static void visit(A& a, StompedRound& t) { a(t.fileOffset,t.targetWidth,t.horizontalOffset,t.intervalParameter,t.parameter,t.title,t.eggSequence,t.extraSequence,t.grid); }
     template<class A> static void visit(A& a, StompedLevels& t) { a(t.header,t.rounds); }
@@ -321,9 +377,40 @@ struct ReadArchive {
         } else { StompedSnapshotCodec::visit(*this,value); }
     }
 };
+void writeSaveBytes(const std::filesystem::path& path, WriteArchive& writer)
+{
+    check(!path.empty(),"Save path"); check(writer.bytes.size() < 8*1024*1024,"Save size"); writer.word(stamp(writer.bytes));
+    if(!path.parent_path().empty()) { std::filesystem::create_directories(path.parent_path()); }
+    auto temporary = path; temporary += ".tmp";
+    try {
+        { std::ofstream out(temporary,std::ios::binary|std::ios::trunc); out.write(reinterpret_cast<const char*>(writer.bytes.data()),std::streamsize(writer.bytes.size())); out.close(); check(bool(out),"Write failure"); }
+#ifdef _WIN32
+        if(!MoveFileExW(temporary.c_str(),path.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH)) {
+            const auto code=GetLastError();
+            throw std::runtime_error("Invalid game snapshot: Replace failure (Windows error "+std::to_string(code)+") for "+path.u8string());
+        }
+#else
+        std::filesystem::rename(temporary,path);
+#endif
+    } catch (...) { std::error_code error; std::filesystem::remove(temporary,error); throw; }
+}
+std::vector<std::uint8_t> readSaveBytes(const std::filesystem::path& path,const char* magic)
+{
+    const auto size = std::filesystem::file_size(path); check(size >= 24 && size <= 8*1024*1024,"Save size");
+    std::ifstream input(path,std::ios::binary); std::vector<std::uint8_t> bytes(std::size_t(size),0);
+    check(bool(input.read(reinterpret_cast<char*>(bytes.data()),std::streamsize(size))),"Read failure");
+    ReadArchive checksum{bytes,std::size_t(size)-8}; const auto stored = checksum.word(); bytes.resize(bytes.size()-8);
+    check(stamp(bytes) == stored,"Integrity stamp");
+    check(std::string(bytes.begin(),bytes.begin()+8) == magic,"File type");
+    return bytes;
+}
 }
 
 void StompedSnapshotCodec::importScene(StompedBoardPreview& b, const NativeSavedObject& object, bool latePopup)
+{
+    importScene(SceneTarget{b.nextSceneOrder_,b.falling_,b.fallingDynamites_,b.debris_,b.explosions_,b.shells_,b.popups_,b.bonuses_},object,latePopup);
+}
+void StompedSnapshotCodec::importScene(SceneTarget b, const NativeSavedObject& object, bool latePopup)
 {
     const auto& f = object.fields;
     const float x = f.number(4), y = f.number(8);
@@ -809,27 +896,110 @@ void saveStomped(const std::filesystem::path& path, const StompedSnapshot& snaps
 {
     check(!path.empty(),"Save path");
     WriteArchive writer; writer.bytes = {'D','Y','N','S','T','P','0','1'}; writer.word(snapshot.stateVersion); writer.version = snapshot.stateVersion; writer.one(snapshot);
-    check(writer.bytes.size() < 8*1024*1024,"Save size"); writer.word(stamp(writer.bytes));
-    std::filesystem::create_directories(path.parent_path());
-    auto temporary = path; temporary += ".tmp";
-    try {
-        { std::ofstream out(temporary,std::ios::binary|std::ios::trunc); out.write(reinterpret_cast<const char*>(writer.bytes.data()),std::streamsize(writer.bytes.size())); out.close(); check(bool(out),"Write failure"); }
-#ifdef _WIN32
-        check(MoveFileExW(temporary.c_str(),path.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH) != 0,"Replace failure");
-#else
-        std::filesystem::rename(temporary,path);
-#endif
-    } catch (...) { std::error_code error; std::filesystem::remove(temporary,error); throw; }
+    writeSaveBytes(path,writer);
 }
 StompedSnapshot readStomped(const std::filesystem::path& path)
 {
-    const auto size = std::filesystem::file_size(path); check(size >= 24 && size <= 8*1024*1024,"Save size");
-    std::ifstream input(path,std::ios::binary); std::vector<std::uint8_t> bytes(std::size_t(size),0);
-    check(bool(input.read(reinterpret_cast<char*>(bytes.data()),std::streamsize(size))),"Read failure");
-    ReadArchive checksum{bytes,std::size_t(size)-8}; const auto stored = checksum.word(); bytes.resize(bytes.size()-8);
-    check(stamp(bytes) == stored,"Integrity stamp");
-    check(std::string(bytes.begin(),bytes.begin()+8) == "DYNSTP01","File type");
+    auto bytes = readSaveBytes(path,"DYNSTP01");
     ReadArchive reader{bytes,8}; const auto version = reader.word(); check(version >= 1 && version <= 11,"Unsupported version");
     StompedSnapshot snapshot; snapshot.stateVersion = unsigned(version); reader.version = unsigned(version); reader.one(snapshot);
     check(reader.offset == bytes.size(),"Trailing save data"); return snapshot;
+}
+
+void StompedSnapshotCodec::importNative(TimeTrialRuntime& b,const NativeTimeTrialSave& save)
+{
+    const auto& s=save.common;const auto& g=s.game;const auto& sling=s.sling;const auto& feeder=s.feeder;
+    check(s.mode == "Time Trial" && g.integer(124) == 3 && g.integer(120) == b.field_.difficulty,"Native Time Trial mode");
+    check(!g.flag(304) && !g.flag(305) && !g.flag(306),"Finished native Time Trial");
+    check(g.integer(104) == 416 && g.integer(108) == 208 && g.integer(112) == 250 && g.integer(116) == 250 &&
+        g.integer(344) == 0 && sling.integer(2644) == 250 && sling.integer(2648) == 432,"Native Time Trial coordinates");
+    check(g.flag(177) && !g.flag(128) && !s.replacing && !s.flash && !sling.flag(2724) && sling.integer(2732) == 0,
+        "Unsupported native Time Trial input or charge replacement");
+    check(s.effects.empty() && s.popups.empty() && g.integer(300) == 0,"Unsupported native Time Trial bonus or popup");
+    check(s.flights.size() <= 1024 && s.scene.size() <= 20000 && s.marks.size() <= 1500,"Native object count");
+    check(g.flag(176) == g.flag(364),"Native Time Trial start flags");
+    const auto nonnegative=[&](unsigned offset) { const auto value=g.integer(offset);check(value>=0,"Native negative counter");return unsigned(value); };
+    b.field_.grid=s.grid;b.motion_.target_=g.integer(260);b.motion_.ready_=g.flag(256);
+    // Native SAV reseeds selection. It omits app MT; use the same explicit
+    // fallback-seed policy as Stomped, then reconstruct attachment animations.
+    b.random_=EggRandom(s.selectionSeed,s.selectionSeed);
+    b.field_.dynamites.load(s.grid.attachments,[&] { return b.random_.fallback(); });
+    b.field_.hatchMarks.loaded(b.field_.grid);b.field_.hatchMarks.objects_.clear();
+    for(const auto& f:s.marks) { b.field_.hatchMarks.objects_.push_back({{f.integer(4),f.integer(8)},f.integer(12)}); }
+    const auto tail=[&](unsigned offset) { std::uint32_t raw=0;for(unsigned i=0;i<4;++i) { raw|=std::uint32_t(s.grid.serializedTail[offset+i])<<(i*8); }
+        return std::int32_t(raw<=0x7fffffffu?std::int64_t(raw):std::int64_t(raw)-0x100000000ll); };
+    b.cachedBottom_=tail(0);check(tail(4)>=0 && tail(12)>=0,"Native grid counters");b.ordinary_=unsigned(tail(4));b.dangerTicks_=unsigned(tail(12));
+    b.gameTime_=nonnegative(460);check(g.integer(568) == -std::int64_t(b.gameTime_),"Native Time Trial timer");
+    b.broken_=nonnegative(584);b.dropped_=nonnegative(588);b.maximumRows_=nonnegative(592);
+    b.angle_=sling.integer(20);b.recoilY_=g.integer(316);b.aimX_=sling.integer(2636);b.aimY_=sling.integer(2640);
+    b.promptAlpha_=unsigned(s.caption.integer(20));b.promptDirection_=s.caption.integer(24);
+    b.shots_=EndlessShots(250);auto& shots=b.shots_;shots.started_=g.flag(176);shots.angle_=b.angle_;
+    const auto carried=[](const std::optional<NativeSavedEgg>& egg)->std::optional<CarriedEgg> {
+        if(!egg) { return {}; }check(egg->type <= 19 && egg->bonus == 0 && std::isfinite(egg->spark) && egg->spark >= 0 && egg->spark < 3 &&
+            std::isfinite(egg->x) && std::isfinite(egg->y) && std::abs(egg->x)<=10000 && std::abs(egg->y)<=10000,"Native Time Trial carried egg");
+        return CarriedEgg{{egg->type,egg->bonus},egg->x,egg->y,egg->spark};
+    };
+    if(const auto egg=carried(s.loaded)) { shots.loaded_=EggFlight::launch(250,b.angle_,egg->egg.type,egg->egg.bonus);
+        shots.loaded_->placeLoaded(egg->x,egg->y);shots.loadedSpark_=egg->spark; }
+    shots.feeder_.held_=carried(s.held);shots.feeder_.thrown_=carried(s.thrown);
+    check(!s.thrown || feeder.number(24) == 4.f,"Native feeder horizontal velocity");
+    auto& f=shots.feeder_;f.hidden_=feeder.number(16);f.bob_=feeder.number(12);f.phase_=unsigned(feeder.integer(20));f.throwVy_=feeder.number(28);
+    f.blocked_=false;f.invalid_=feeder.flag(58);f.selectPending_=feeder.flag(57);f.specialAlert_=feeder.flag(48);
+    f.alertTicks_=feeder.integer(52);f.alertVisible_=feeder.flag(56);check(f.phase_<360,"Native feeder phase");
+    auto& launcher=shots.launcher_;launcher.angle_=b.angle_;launcher.handX_=sling.integer(32);launcher.handY_=sling.integer(36);
+    launcher.vertical_=0;launcher.recoilX_=sling.number(40);launcher.recoilY_=sling.number(44);launcher.following_=false;
+    for(const auto& flight:s.flights) {
+        check(flight.integer(4)>=0 && flight.integer(4)<=19 && flight.integer(8)==0 && !flight.flag(44) && flight.words.at(32)<=1,"Native Time Trial flight");
+        const auto vx=flight.number(36),vy=flight.number(40),length=vx*vx+vy*vy,spark=flight.number(12);
+        check(std::abs(vx)<=1.00001f && vy>=-1.00001f && vy<=0.00001f && length>=.99f && length<=1.01f && spark>=0 && spark<3,"Native projectile velocity");
+        auto egg=EggFlight::launch(250,b.angle_,unsigned(flight.integer(4)),0);egg.placeLoaded(flight.number(24),flight.number(28));egg.vx_=vx;egg.vy_=vy;
+        shots.flights_.push_back({egg,flight.flag(32),shots.nextId_++,spark});
+    }
+    // Tank, the band-flight association and unsaved clocks receive fresh native
+    // defaults. Neither pause336 nor application input capture is in a SAV.
+    b.tank_=Tank{};b.ticks_=0;b.nextSceneOrder_=1;b.bonuses_=TimedBonuses{};
+    b.bonuses_.angle_=nonnegative(296);b.bonuses_.nextOffset_=nonnegative(292);
+    b.falling_.clear();b.fallingDynamites_.clear();b.debris_={};b.explosions_.clear();b.shells_.clear();
+    std::vector<ScorePopup> popups;
+    const SceneTarget target{b.nextSceneOrder_,b.falling_,b.fallingDynamites_,b.debris_,b.explosions_,b.shells_,popups,b.bonuses_};
+    for(const auto& object:s.scene) { check(object.kind!=6 && object.kind!=8,"Unsupported native Time Trial score or bonus scene object");importScene(target,object,false); }
+    b.paused_=false;b.gates_={};b.impacts_.clear();b.pointAwards_.clear();
+}
+RestoredTimeTrial importNativeTimeTrial(const NativeTimeTrialSave& save)
+{
+    const int difficulty=save.common.game.integer(120);check(difficulty>=1 && difficulty<=3,"Native Time Trial difficulty");
+    RestoredTimeTrial result{std::make_unique<TimeTrialRuntime>(difficulty,save.common.selectionSeed),std::make_shared<ComboAnnouncements>(),save.common.game.integer(576)};
+    StompedSnapshotCodec::importNative(*result.game,save);
+    result.sidebarActor->enableBlink();result.sidebarActor->show(100);
+    captureTimeTrial(*result.game,result.sidebarActor,result.scoreTag);return result;
+}
+TimeTrialSnapshot captureTimeTrial(const TimeTrialRuntime& game,
+    const std::shared_ptr<ComboAnnouncements>& sidebarActor,std::int32_t scoreTag)
+{
+    check(bool(sidebarActor),"Missing Time Trial sidebar actor");
+    WriteArchive writer; writer(game,*sidebarActor,scoreTag);
+    return {game.field().difficulty,std::move(writer.bytes),{}, {}};
+}
+RestoredTimeTrial restoreTimeTrial(const TimeTrialSnapshot& snapshot)
+{
+    check(snapshot.difficulty >= 1 && snapshot.difficulty <= 3,"Time Trial difficulty");
+    RestoredTimeTrial result{std::make_unique<TimeTrialRuntime>(snapshot.difficulty,0),std::make_shared<ComboAnnouncements>(),0};
+    ReadArchive reader{snapshot.state}; reader(*result.game,*result.sidebarActor,result.scoreTag);
+    check(reader.offset == snapshot.state.size(),"Trailing simulation data");
+    check(result.game->field().difficulty == snapshot.difficulty,"Time Trial difficulty metadata");
+    return result;
+}
+void saveTimeTrial(const std::filesystem::path& path,const TimeTrialSnapshot& snapshot)
+{
+    // Validate the complete payload before touching an existing slot.
+    restoreTimeTrial(snapshot);
+    WriteArchive writer; writer.bytes = {'D','Y','N','T','T','R','0','1'}; writer.word(1); writer.one(snapshot);
+    writeSaveBytes(path,writer);
+}
+TimeTrialSnapshot readTimeTrial(const std::filesystem::path& path)
+{
+    auto bytes=readSaveBytes(path,"DYNTTR01"); ReadArchive reader{bytes,8};
+    check(reader.word() == 1,"Unsupported Time Trial version");
+    TimeTrialSnapshot snapshot; reader.one(snapshot); check(reader.offset == bytes.size(),"Trailing save data");
+    restoreTimeTrial(snapshot); return snapshot;
 }

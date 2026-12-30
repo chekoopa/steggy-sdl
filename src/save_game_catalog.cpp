@@ -1,5 +1,7 @@
 #include "save_game_catalog.h"
 #include "stomped_snapshot.h"
+#include "time_trial_snapshot.h"
+#include "port_save.h"
 #include <algorithm>
 
 SaveGameCatalog SaveGameCatalog::load(const ImageLoader& resources, const std::filesystem::path& portSave)
@@ -26,6 +28,9 @@ SaveGameCatalog SaveGameCatalog::load(const ImageLoader& resources, const std::f
     if (!portSave.empty() && (std::filesystem::exists(portSave,error) || error)) {
         SaveGameEntry entry; entry.source = SaveGameEntry::Source::Port;
         entry.resource = "F5"; entry.mode = "Stomped Puzzle"; entry.description = "Port save (F5)";
+        try {
+            if(readPortSaveMode(portSave)==PortSaveMode::TimeTrial) { entry.mode="Time Trial"; }
+        } catch(const std::exception& e) { entry.mode="Unreadable save";entry.error=e.what(); }
         result.entries.push_back(std::move(entry));
     }
     return result;
@@ -46,8 +51,13 @@ std::array<SaveGameEntry,8> SaveGameCatalog::slots(const std::filesystem::path& 
         std::error_code error; entry.occupied = std::filesystem::exists(entry.path,error) || error;
         if (!entry.occupied) { continue; }
         try {
-            auto snapshot = readStomped(entry.path);
-            entry.description = std::move(snapshot.description); entry.thumbnail = std::move(snapshot.thumbnail);
+            if(readPortSaveMode(entry.path)==PortSaveMode::TimeTrial) {
+                auto snapshot=readTimeTrial(entry.path);entry.mode="Time Trial";
+                entry.description=std::move(snapshot.description);entry.thumbnail=std::move(snapshot.thumbnail);
+            } else {
+                auto snapshot = readStomped(entry.path);
+                entry.description = std::move(snapshot.description); entry.thumbnail = std::move(snapshot.thumbnail);
+            }
         } catch (const std::exception& e) { entry.mode = "Unreadable save"; entry.error = e.what(); }
     }
     return result;

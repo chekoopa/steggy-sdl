@@ -74,7 +74,8 @@ int main(int argc,char** argv)
         press({24,148,104,54});expect(host.takeNewGameRequest() && !host.takeNewGameRequest(),"New Game callback did not queue one owner request");
         press({26,414,97,31});expect(host.takeExitRequest() && !host.takeExitRequest(),"Exit callback did not queue one owner request");
         press({31,243,91,34});expect(host.takeOptionsRequest() && !host.takeOptionsRequest(),"Options callback did not queue one owner request");
-        press({32,285,26,25});expect(!host.takeSaveRequest() && audio.count("whirleyhit")==1,"Unsupported Time Trial Save did not reject without a Stomped write request");
+        press({32,285,26,25});expect(host.takeSaveRequest() && !host.takeSaveRequest() && audio.count("whirleyhit")==0,
+            "Time Trial Save did not queue exactly one owner slot request");
         host.setModalPaused(true);for(int tick=0;tick<20;++tick) { host.update(); }
         expect(host.paused() && host.game().ticks()==pauseTick && sameRandom(host.randomState(),pauseRandom),"Owner modal failed to freeze Time Trial");host.setModalPaused(false);
         // Continue with a small native grid fixture, never a manufactured win.
@@ -132,7 +133,7 @@ int main(int argc,char** argv)
         } }
         expect(opaqueBodyPixels>1000,"Inchy body fixture did not check opaque source pixels");
         scores.entries[0].name="SDL RESULT";scores.entries[0].score=stats.score();host.setScores(scores);capture("time-trial-host-results-scores.bmp");
-        press({32,285,26,25});expect(!host.takeSaveRequest() && audio.count("whirleyhit")==2,"Post-win Save did not remain a native error/no-op");
+        press({32,285,26,25});expect(!host.takeSaveRequest() && audio.count("whirleyhit")==1,"Post-win Save did not remain a native error/no-op");
         const auto replayBounds=host.results()->replayBounds();
         host.handleEvent(mouse(SDL_MOUSEBUTTONDOWN,replayBounds),true);host.suspendInput();host.handleEvent(mouse(SDL_MOUSEBUTTONUP,replayBounds),true);
         expect(!host.takeReplayRequest(),"Results Replay survived capture cancellation");

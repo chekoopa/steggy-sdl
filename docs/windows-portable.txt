@@ -15,8 +15,9 @@ scores. The original Dynomite.exe and bass.dll are not needed.
 
 Run dynomite-sdl.exe to open the title screen and menu. Stomped Puzzle,
 Time Trial (Easy/Normal/Hard) and the complete Tutorial are available.
-Time Trial includes results, time records and replay; its saves are not yet
-available (the disk icon is dimmed). Space/P/Escape toggle its pause.
+Time Trial includes results, time records, replay and save/load. Continue
+can read the supplied original Time Trial SAV. F5 saves quickly; F6 or the
+disk opens the eight shared port slots. Space/P/Escape toggle its pause.
 Select Tutorial, then press Next or click the selected item again. Finishing
 Tutorial returns to the main menu. Endless and Fossil are still being ported.
 Alternatively, run:
@@ -44,7 +45,8 @@ window and exit automatically. Resource verification does not create a window.
 
 dynomite-sav-export.exe is an optional diagnostic tool. For example:
   dynomite-sav-export.exe --data-dir assets --input FILE.dsv --output NEW.sav
-It creates a new SAV and refuses to replace an existing file.
+It exports Stomped to a new SAV and refuses to replace an existing file.
+Time Trial currently writes the separate port format, not a native SAV.
 
 licenses/ contains third-party notices. BUILD.txt identifies the build;
 SHA256SUMS.txt lists hashes of its files (excluding SHA256SUMS.txt itself).

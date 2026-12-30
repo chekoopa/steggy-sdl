@@ -1,0 +1,6 @@
+#pragma once
+#include <filesystem>
+
+enum class PortSaveMode { Stomped, TimeTrial };
+// Selects the codec only. The selected reader validates the full file.
+PortSaveMode readPortSaveMode(const std::filesystem::path& path);

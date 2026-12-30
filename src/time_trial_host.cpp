@@ -20,22 +20,28 @@ struct TimeTrialHost::Impl : Sexy::ButtonListener {
     std::unique_ptr<TimeTrialEndScreen> end;
     AudioSink* audio=nullptr;
     int pointerX=250,pointerY=0;
-    bool modal=false,inputActive=false,newRequest=false,exitRequest=false,optionsRequest=false,replayRequest=false,resultsRequest=false;
+    bool modal=false,inputActive=false,newRequest=false,exitRequest=false,optionsRequest=false,replayRequest=false,resultsRequest=false,saveRequest=false;
     Impl(SDL_Renderer* r,Uint32 id,const ImageLoader& source,EggRandom random,int skill,std::shared_ptr<ComboAnnouncements> sharedActor,HighScoreTable table)
+        : Impl(r,id,source,TimeTrialRuntime(skill,std::move(random)),std::move(sharedActor),std::move(table),false) {}
+    Impl(SDL_Renderer* r,Uint32 id,const ImageLoader& source,TimeTrialRuntime game,std::shared_ptr<ComboAnnouncements> sharedActor,HighScoreTable table,bool restored)
         : renderer(r),windowId(id),resources(source),properties(Properties::parse(source.readText("properties/default.xml"))),scores(std::move(table)),
-          actor(sharedActor ? sharedActor : std::make_shared<ComboAnnouncements>()),actorView(r,source),runtime(skill,std::move(random)),view(r,source),
+          actor(sharedActor ? sharedActor : std::make_shared<ComboAnnouncements>()),actorView(r,source),runtime(std::move(game)),view(r,source),
           sidebar(r,source.load("images/sidebar")),buttons(r,source.load("images/sidebarbuttons",false)),pauseImages(r,source.load("images/pausebuttons",false)),
           newGame(0,*this,buttons,{0,0,102,52},{103,0,102,52}),options(1,*this,buttons,{207,0,89,32},{207,34,89,33}),
           exit(2,*this,buttons,{0,53,97,29},{98,53,97,29}),pause(3,*this,pauseImages,{0,0,25,24},{25,0,25,24}),
           save(4,*this,pauseImages,{100,0,25,24},{125,0,25,24}),controls(id)
     {
         if(scores.mode!=HighScoreMode::TimeTrial) { throw std::invalid_argument("Time Trial requires its own high-score table"); }
-        if(!sharedActor) { actor->enableBlink(); }actor->show(100);
+        if(runtime.isTutorial()) { throw std::invalid_argument("Ordinary Time Trial cannot restore a Tutorial game"); }
+        const auto aim=runtime.aimPoint();pointerX=aim.first;pointerY=aim.second;
+        if(!sharedActor) { actor->enableBlink(); }
+        if(!restored) { actor->show(100); }
+        pause.setCrops({runtime.paused()?50:0,0,25,24},{runtime.paused()?75:25,0,25,24});
         newGame.Resize(24,148,104,54);options.Resize(31,243,91,34);exit.Resize(26,414,97,31);
         pause.Resize(98,285,26,25);save.Resize(32,285,26,25);
         controls.add(newGame);controls.add(options);controls.add(exit);controls.add(pause);controls.add(save);
     }
-    bool pending() const { return newRequest || exitRequest || optionsRequest || replayRequest; }
+    bool pending() const { return newRequest || exitRequest || optionsRequest || replayRequest || saveRequest; }
     void cancelInput() { inputActive=false;controls.setFocused(false);if(end) { end->suspendInput(); } }
     void togglePause() {
         runtime.setPaused(!runtime.paused());
@@ -44,7 +50,10 @@ struct TimeTrialHost::Impl : Sexy::ButtonListener {
     void ButtonDepress(int id) override {
         if(id==0) { newRequest=true; }else if(id==1) { optionsRequest=true; }else if(id==2) { exitRequest=true; }
         else if(id==3) { togglePause(); }
-        else if(id==4 && audio) { audio->sound("whirleyhit"); } // Unsupported SAV, never the Stomped writer.
+        else if(id==4) {
+            if(runtime.won() || end) { if(audio) { audio->sound("whirleyhit"); } }
+            else { saveRequest=true; }
+        }
     }
     bool event(const SDL_Event& e,bool focused) {
         controls.setFocused(focused && !modal);
@@ -115,13 +124,13 @@ void TimeTrialHost::Impl::draw(const SidebarPainter& painter)
         screen.DrawImage(sidebar.texture(),r,r.x,r.y);
     }
     controls.draw(renderer);
-    // Keep the source disk visible, but distinguish unavailable SAV support.
-    screen.SetColor({0,0,0,100});screen.FillRect(32,285,26,25);
     if(painter) { painter(screen); }else { actorView.draw(screen,*actor); }
     if(end) { end->drawReplay(); }
 }
 TimeTrialHost::TimeTrialHost(SDL_Renderer* r,Uint32 id,const ImageLoader& resources,EggRandom random,int skill,std::shared_ptr<ComboAnnouncements> actor,HighScoreTable scores)
     : impl_(std::make_unique<Impl>(r,id,resources,std::move(random),skill,std::move(actor),std::move(scores))) {}
+TimeTrialHost::TimeTrialHost(SDL_Renderer* r,Uint32 id,const ImageLoader& resources,TimeTrialRuntime game,std::shared_ptr<ComboAnnouncements> actor,HighScoreTable scores)
+    : impl_(std::make_unique<Impl>(r,id,resources,std::move(game),std::move(actor),std::move(scores),true)) {}
 TimeTrialHost::~TimeTrialHost()=default;
 bool TimeTrialHost::handleEvent(const SDL_Event& e,bool focused) { return impl_->event(e,focused); }
 void TimeTrialHost::update() { impl_->update(); }
@@ -145,7 +154,7 @@ bool TimeTrialHost::takeNewGameRequest() { const bool v=impl_->newRequest;impl_-
 bool TimeTrialHost::takeExitRequest() { const bool v=impl_->exitRequest;impl_->exitRequest=false;return v; }
 bool TimeTrialHost::takeOptionsRequest() { const bool v=impl_->optionsRequest;impl_->optionsRequest=false;return v; }
 bool TimeTrialHost::takeReplayRequest() { const bool v=impl_->replayRequest;impl_->replayRequest=false;return v; }
-bool TimeTrialHost::takeSaveRequest() { return false; }
+bool TimeTrialHost::takeSaveRequest() { const bool v=impl_->saveRequest;impl_->saveRequest=false;return v; }
 int TimeTrialHost::cursorKind() const {
     if(impl_->modal || !impl_->inputActive || impl_->pending()) { return 0; }
     return impl_->controls.cursorKind() || (impl_->end && impl_->end->cursorKind()) ? 1 : 0;

@@ -9,6 +9,7 @@
 #include "score_name_dialog.h"
 #include "stomped_end_screen.h"
 #include "stomped_snapshot.h"
+#include "time_trial_snapshot.h"
 #include "save_game_dialog.h"
 #include <functional>
 
@@ -92,6 +93,9 @@ private:
     void startBoard(bool replay = false);
     void startTutorial();
     void startTimeTrial(bool replay = false);
+    void adoptTimeTrial(RestoredTimeTrial);
+    void setGameModalPaused(bool);
+    bool canSaveGame() const;
     void adoptSidebar();
     void drawCursor();
     void requestSaveDialog();
@@ -120,6 +124,7 @@ private:
     std::unique_ptr<ConfirmationDialog> saveOverwrite_;
     std::unique_ptr<ConfirmationDialog> saveNotice_;
     std::optional<StompedSnapshot> slotSnapshot_;
+    std::optional<TimeTrialSnapshot> timeTrialSlotSnapshot_;
     HighScores scores_;
     std::string lastScoreName_;
     std::unique_ptr<ScoreNameDialog> scoreName_;

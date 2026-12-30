@@ -51,6 +51,7 @@ public:
     unsigned dangerTicks() const { return dangerTicks_; }
     bool flash() const { return false; }
     int aimAngle() const { return angle_; }
+    std::pair<int,int> aimPoint() const { return {aimX_,aimY_}; }
     Phase phase() const { return won_?Phase::GameOver:Phase::Playing; }
     bool won() const { return won_; }
     bool lost() const { return false; }
@@ -71,6 +72,7 @@ public:
     void clearScriptedGrid();
     void placeScriptedEgg(EggCellPosition,unsigned type,unsigned bonus=0);
 private:
+    friend struct StompedSnapshotCodec;
     std::optional<QueuedEgg> nextCharge();
     void sampleGrid();
     void updateEffects();
@@ -86,7 +88,7 @@ private:
     EndlessShotGates gates_;
     bool paused_=false,tutorial_=false,won_=false;
     std::uint64_t ticks_=0,gameTime_=0,nextSceneOrder_=0,broken_=0,dropped_=0;
-    int cachedBottom_=0,angle_=0,recoilY_=0;
+    int cachedBottom_=0,angle_=0,recoilY_=0,aimX_=250,aimY_=0;
     unsigned dangerTicks_=0,ordinary_=0,alpha_=0,maximumRows_=0,promptAlpha_=0,winTicks_=0;
     int promptDirection_=1;
     std::vector<BonusScoreAward> pointAwards_;

@@ -92,8 +92,10 @@ void controls(Preview& p) {
     p.event(mouse(SDL_MOUSEBUTTONDOWN,110,297));p.event(focus(false));p.tick(20);p.event(focus(true));
     p.event(mouse(SDL_MOUSEBUTTONUP,110,297));expect(!p.app.paused()&&r->ticks()==tick,"Focus recovery activated captured Pause or advanced simulation");
     p.click(110,297);expect(p.app.paused(),"Sidebar Pause did not pause Time Trial");p.click(110,297);expect(!p.app.paused(),"Sidebar Pause did not resume Time Trial");
-    p.rawClick(44,297);p.event(key(SDLK_F5));p.event(key(SDLK_F6));p.tick();
-    expect(!p.app.saveDialog()&&!p.app.saveNotice()&&!p.app.showingBoard(),"Unsupported Time Trial Save entered the Stomped writer/loader");
+    p.click(44,297);
+    expect(p.app.saveDialog()&&p.app.paused()&&!p.app.showingBoard(),"Time Trial Save did not open its modal slot dialog");
+    p.event(key(SDLK_ESCAPE));p.tick();
+    expect(!p.app.saveDialog()&&!p.app.paused()&&p.app.timeTrial()==r,"Cancel Save did not resume the same Time Trial");
     p.click(80,260);expect(p.app.showingOptions()&&p.app.paused(),"Time Trial Options did not open");
     const auto optionsTick=r->ticks();p.tick(10);p.capture("time-trial-menu-options.bmp");p.event(key(SDLK_ESCAPE));p.tick();
     expect(!p.app.showingOptions()&&!p.app.paused()&&r->ticks()==optionsTick,"Options close lost same game/modal boundary");
