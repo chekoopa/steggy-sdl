@@ -36,6 +36,7 @@ int main(int argc,char** argv)
         const auto rows=resources.load("images/RowsToGo");
         const auto rope=resources.load("images/rope");
         const auto cleared=resources.load("images/cleared");
+        const auto inchy=resources.load("images/inchy-large"),mouth=resources.load("images/inchy-large-mouth",false);
         const SDL_Rect incoming{7,9,626,463};
         CommonFieldView actorReference(renderer.get(),resources);
         for(int run=1;run<=4;++run) {
@@ -46,9 +47,10 @@ int main(int argc,char** argv)
                 SDL_RenderSetClipRect(renderer.get(),nullptr); SDL_SetRenderDrawColor(renderer.get(),24,28,32,255); SDL_RenderClear(renderer.get());
                 SDL_RenderSetClipRect(renderer.get(),&incoming);
                 const auto random=game.randomPreview(); const auto tick=game.ticks();
+                const auto winTick=game.winTicks();
                 const auto cells=game.field().grid.cells; const auto y=game.field().grid.originY;
                 view.draw(game,250,0);
-                expect(random==game.randomPreview() && tick==game.ticks() && cells==game.field().grid.cells && y==game.field().grid.originY,
+                expect(random==game.randomPreview() && tick==game.ticks() && winTick==game.winTicks() && cells==game.field().grid.cells && y==game.field().grid.originY,
                     "Time Trial Draw consumed MT/recoil, moved the grid or advanced simulation");
                 SDL_Rect clip{}; SDL_RenderGetClipRect(renderer.get(),&clip);
                 expect(SDL_RenderIsClipEnabled(renderer.get()) && clip.x==incoming.x && clip.y==incoming.y && clip.w==incoming.w && clip.h==incoming.h,
@@ -130,7 +132,40 @@ int main(int argc,char** argv)
             for(int y=385;y<440;++y) { for(int x=150;x<633;++x) { pauseField+=noPanic[std::size_t(y*640+x)]!=paused[std::size_t(y*640+x)]; } }
             expect(game.isTutorial() ? pauseField==0 : pauseField>100,"Native Tutorial pause-label suppression differs");
             game.setPaused(false); game.clearScriptedGrid(); game.editField().grid.lastRow=0;
-            for(unsigned tick=0;tick<150;++tick) { game.update(); }
+            game.update();expect(game.won() && game.winTicks()==0 && game.winAlpha()==0,"Time Trial Inchy did not start at creation tick0");
+            const auto checkInchy=[&](const Pixels& pixels,unsigned body,int mouthFrame) {
+                unsigned opaque=0;
+                // The upper body lies above Cleared, which must cover the
+                // lower part of Inchy rather than be hidden underneath him.
+                for(int y=0;y<85;++y) { for(int x=0;x<162;++x) {
+                    const auto pixel=inchy.pixels[std::size_t(y*inchy.width+int(body)*162+x)];
+                    if((pixel>>24)==255) {
+                        expect(pixels[std::size_t((60+y)*640+190+x)]==pixel,"Time Trial end Inchy body or position differs");++opaque;
+                    }
+                } }
+                expect(opaque>100,"Time Trial Inchy body fixture is empty");
+                if(mouthFrame<0) { return; }
+                opaque=0;
+                for(int y=0;y<22;++y) { for(int x=0;x<23;++x) {
+                    const auto pixel=mouth.pixels[std::size_t(y*mouth.width+mouthFrame*23+x)];
+                    if((pixel>>24)==255) {
+                        expect(pixels[std::size_t((148+y)*640+262+x)]==pixel,"Time Trial end Inchy mouth frame or position differs");++opaque;
+                    }
+                } }
+                expect(opaque>10,"Time Trial Inchy mouth fixture is empty");
+            };
+            checkInchy(capture("time-trial-inchy-entry-"+tag+".bmp"),1,-1);
+            for(unsigned tick=0;tick<124;++tick) { game.update(); }
+            checkInchy(capture({}),1,-1);
+            game.update();expect(game.winTicks()==125,"Time Trial Inchy pop clock differs");
+            checkInchy(capture("time-trial-inchy-pop-"+tag+".bmp"),0,-1);
+            for(unsigned tick=125;tick<175;++tick) { game.update(); }
+            checkInchy(capture("time-trial-inchy-talk-"+tag+".bmp"),0,2);
+            constexpr unsigned ends[]={180,195,205,220,230};constexpr int frames[]={1,3,0,2,-1};
+            for(unsigned i=0;i<5;++i) {
+                while(game.winTicks()<ends[i]) { game.update(); }
+                checkInchy(capture({}),0,frames[i]);
+            }
             expect(game.won() && game.winAlpha()==255,"Empty finite Time Trial field did not reach Cleared alpha");
             const auto won=capture("time-trial-cleared-"+tag+".bmp");
             expect(won!=ready,"Time Trial omitted Cleared presentation");

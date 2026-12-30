@@ -8,7 +8,7 @@ void same(const TimeTrialRuntime& a,const TimeTrialRuntime& b)
     expect(a.ticks()==b.ticks()&&a.gameTime()==b.gameTime()&&a.randomPreview()==b.randomPreview(),"Time Trial clocks/RNG diverged");
     expect(a.field().grid.cells==b.field().grid.cells&&a.field().grid.originY==b.field().grid.originY&&
         a.field().grid.lastRow==b.field().grid.lastRow&&a.field().grid.serializedTail==b.field().grid.serializedTail,"Time Trial grid diverged");
-    expect(a.cachedBottom()==b.cachedBottom()&&a.won()==b.won()&&a.winAlpha()==b.winAlpha()&&a.promptAlpha()==b.promptAlpha(),
+    expect(a.cachedBottom()==b.cachedBottom()&&a.won()==b.won()&&a.winAlpha()==b.winAlpha()&&a.winTicks()==b.winTicks()&&a.promptAlpha()==b.promptAlpha(),
         "Time Trial phase diverged");
 }
 void initialization()
@@ -57,11 +57,15 @@ void realClear()
     expect(game.impacts().size()==1&&game.impacts()[0].resolution.matched.size()==3&&!game.won()&&game.eggsBroken()==3,
         "Time Trial counted a match incorrectly or won before next Grid Update");
     const auto atImpact=game.gameTime(); game.update();
-    expect(game.won()&&game.winAlpha()==0&&game.gameTime()==atImpact+1&&game.elapsedTicks()==-std::int64_t(atImpact+1),
+    expect(game.won()&&game.winAlpha()==0&&game.winTicks()==0&&game.gameTime()==atImpact+1&&game.elapsedTicks()==-std::int64_t(atImpact+1),
         "Time Trial first victory tick/negative score changed");
     expect(!game.click().accepted&&!game.lost(),"Time Trial win allowed firing or became a loss");
     for(int tick=0;tick<30;++tick) { game.update(); }
-    expect(game.winAlpha()==60&&game.gameTime()==atImpact+1&&game.rowsToGo()==0,"Time Trial win fade/timer changed");
+    expect(game.winAlpha()==60&&game.winTicks()==30&&game.gameTime()==atImpact+1&&game.rowsToGo()==0,"Time Trial win fade/controller/timer changed");
+    const auto frozenTick=game.ticks();game.setPaused(true);game.update();
+    expect(game.winTicks()==30&&game.ticks()==frozenTick,"Paused Time Trial advanced its end Inchy");
+    game.setPaused(false);EndlessShotGates frozen;frozen.countdown336=1;game.setGates(frozen);game.update();
+    expect(game.winTicks()==30&&game.ticks()==frozenTick,"Time Trial336 barrier advanced its end Inchy");game.setGates({});
     const auto random=game.randomPreview(); const auto ticks=game.ticks();
     game.recordRowsDraw(); expect(game.maximumRows()==1&&game.randomPreview()==random&&game.ticks()==ticks,
         "Rows Draw changed simulation/RNG or cleared its high-water value");

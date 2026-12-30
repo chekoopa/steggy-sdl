@@ -55,6 +55,7 @@ public:
     bool won() const { return won_; }
     bool lost() const { return false; }
     unsigned winAlpha() const { return alpha_; }
+    unsigned winTicks() const { return winTicks_; } // game+324 controller is created on the winning tick.
     unsigned gameOverAlpha() const { return alpha_; }
     unsigned promptAlpha() const { return promptAlpha_; }
     int recoilY() const { return recoilY_; }
@@ -85,7 +86,7 @@ private:
     bool paused_=false,tutorial_=false,won_=false;
     std::uint64_t ticks_=0,gameTime_=0,nextSceneOrder_=0,broken_=0,dropped_=0;
     int cachedBottom_=0,angle_=0,recoilY_=0;
-    unsigned dangerTicks_=0,ordinary_=0,alpha_=0,maximumRows_=0,promptAlpha_=0;
+    unsigned dangerTicks_=0,ordinary_=0,alpha_=0,maximumRows_=0,promptAlpha_=0,winTicks_=0;
     int promptDirection_=1;
     std::vector<BonusScoreAward> pointAwards_;
     std::vector<EndlessImpact> impacts_;

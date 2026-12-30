@@ -1,5 +1,6 @@
 #pragma once
 #include "common_field_view.h"
+#include "inchy_intro_view.h"
 #include "time_trial_runtime.h"
 #include "properties.h"
 
@@ -18,6 +19,7 @@ private:
     void rowCounter(SdlUiGraphics&,const TimeTrialRuntime&);
     void prompt(SdlUiGraphics&,const TimeTrialRuntime&);
     CommonFieldView common_;
+    InchyIntroView inchy_;
     UiImage rows_,cleared_,score_;
     SdlUiFont font_,promptFont_;
     Properties properties_;

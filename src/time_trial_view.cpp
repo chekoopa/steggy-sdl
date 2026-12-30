@@ -40,7 +40,7 @@ std::string timeTrialRowsText(float lastRow,bool won)
     char text[16]{}; std::snprintf(text,sizeof(text),"%.0f",double(lastRow)+1.0); return text;
 }
 TimeTrialView::TimeTrialView(SDL_Renderer* renderer,const ImageLoader& resources)
-    : common_(renderer,resources),rows_(renderer,resources.load("images/RowsToGo")),
+    : common_(renderer,resources),inchy_(renderer,resources),rows_(renderer,resources.load("images/RowsToGo")),
       cleared_(renderer,resources.load("images/cleared")),score_(renderer,resources.load("images/scorefont")),
       font_(renderer,BitmapFont::load(resources,"data/whitefontsmall.txt")),
       promptFont_(renderer,BitmapFont::load(resources,"data/whitefont.txt")),
@@ -73,7 +73,11 @@ void TimeTrialView::draw(TimeTrialRuntime& r,int x,int y)
     f.afterClock=[&](SdlUiGraphics& g) { rowCounter(g,r); r.recordRowsDraw(); };
     f.afterCommon=[&](SdlUiGraphics& g) {
         prompt(g,r);
-        if(!r.won() || !r.winAlpha()) { return; }
+        if(!r.won()) { return; }
+        // 0x404628 draws game+324 last in the common scene; Time Trial then
+        // paints Cleared over it. Native mode2 shares the existing end animation.
+        inchy_.draw(g,40,60,InchyIntroKind::GameOver,r.winTicks());
+        if(!r.winAlpha()) { return; }
         const auto bounds=cleared_.bounds(); const int cx=250-bounds.w/2,cy=220-bounds.h/2;
         const auto alpha=Uint8(r.winAlpha());
         cleared_.drawRegion(g,bounds,cx+3,cy+3,{0,0,0,alpha});

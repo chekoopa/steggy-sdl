@@ -152,6 +152,7 @@ void TimeTrialRuntime::update()
 {
     if(paused_||gates_.countdown336>0) { return; }
     validate(field_.grid); ++ticks_; impacts_.clear();
+    if(won_) { ++winTicks_; } // Common 0x406AA0 updates an existing Inchy before the mode stage.
     const auto next=[this] { return random_.fallback(); };
     // 0x431E50 is the common two-line instruction pulse, before the sling.
     if(started()) { promptAlpha_=promptAlpha_>2?promptAlpha_-2:0; }
@@ -175,7 +176,7 @@ void TimeTrialRuntime::update()
     // Native 0x412421 runs this even before the first shot and after winning.
     motion_.updatePlaying(field_.grid,cachedBottom_);
     if(ordinary_==0) {
-        if(!won_) { won_=true; alpha_=0; }
+        if(!won_) { won_=true; alpha_=0; winTicks_=0; } // 0x4124E4 creates 0x422D90(...,2).
         else { alpha_=std::min(255u,alpha_+2); }
     }
 }
