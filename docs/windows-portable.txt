@@ -13,8 +13,10 @@ Alternatively, create an assets folder beside dynomite-sdl.exe and copy:
 You may also copy SLOT0.SAV ... SLOT7.SAV and .HS files for saved games and
 scores. The original Dynomite.exe and bass.dll are not needed.
 
-Run dynomite-sdl.exe to open the title screen and menu. Stomped Puzzle is
-playable; the other game modes and Tutorial are still being ported.
+Run dynomite-sdl.exe to open the title screen and menu. Stomped Puzzle and the
+complete Tutorial are available. Select Tutorial, then press Next or click
+the selected item again. Finishing Tutorial returns to the main menu.
+The other standalone game modes are still being ported.
 Alternatively, run:
   dynomite-sdl.exe --data-dir "C:\path to your game data"
 

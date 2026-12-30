@@ -79,10 +79,11 @@ void testNavigation()
     state.release(9); commit(state,IntroPage::Main);
     state.press(12);
     state.release(7);
-    expect(state.mainSelection() == 2 && !state.transitionPending(), "Tutorial takes a New Game route");
+    expect(state.mainSelection() == 2 && state.transitionPending() && state.page() == IntroPage::Main,
+        "Tutorial did not defer its launch on the Main page");
     state.newGame();
     commit(state, IntroPage::Main);
-    expect(state.mainSelection() == 0 && state.mode() == GameMode::Stomped && state.difficulty() == 3,
+    expect(state.mainSelection() == 0 && state.mode() == GameMode::Stomped && state.difficulty() == 3 && !state.takeTutorialRequest(),
         "Sidebar New Game reset unrelated configuration");
     state.press(10);
     commit(state, IntroPage::Modes);
@@ -156,8 +157,36 @@ void testContinueRequest()
     expect(!continueMenu.takeContinueRequest() && continueMenu.mainSelection() == 0,"New Game retained a load request");
 }
 
+void testTutorialRequest()
+{
+    IntroMenuState state;
+    state.press(12);
+    expect(state.mainSelection() == 2 && !state.transitionPending() && !state.takeTutorialRequest(),
+        "Choosing Tutorial launched before confirmation");
+    state.release(12); state.press(7);
+    expect(!state.transitionPending(), "Tutorial launched on a choice release or Next press");
+    state.release(7);
+    expect(state.transitionPending() && state.page() == IntroPage::Main && !state.commitTransition(),
+        "Tutorial created a page transition inside its callback");
+    state.press(10); state.release(9); state.press(11); state.release(7);
+    expect(state.mainSelection() == 2 && state.page() == IntroPage::Main,
+        "Pending Tutorial request accepted stale menu input");
+    expect(state.takeTutorialRequest() && !state.takeTutorialRequest() && !state.transitionPending() &&
+        !state.takeStompedStart() && !state.takeContinueRequest(), "Tutorial request was not isolated and one-shot");
+    state.press(12); state.release(12);
+    expect(state.transitionPending() && state.takeTutorialRequest() && !state.takeTutorialRequest(),
+        "Clicking the active Tutorial option did not confirm exactly once");
+    state.press(12); state.newGame(); commit(state,IntroPage::Main);
+    expect(state.mainSelection() == 0 && !state.takeTutorialRequest() && !state.transitionPending(),
+        "New Game retained a Tutorial request");
+    state.press(10); commit(state,IntroPage::Modes); state.press(12);
+    expect(!state.takeTutorialRequest() && state.mode() == GameMode::Endless && !state.transitionPending(),
+        "A hidden Tutorial control requested a launch from another page");
+}
+
 int main()
 {
-    try { testNavigation(); testStomped(); testContinueRequest(); std::cout << "IntroScreen navigation checks passed\n"; return 0; }
+    try { testNavigation(); testStomped(); testContinueRequest(); testTutorialRequest();
+        std::cout << "IntroScreen navigation and deferred Tutorial request checks passed\n"; return 0; }
     catch (const std::exception& error) { std::cerr << error.what() << '\n'; return 1; }
 }

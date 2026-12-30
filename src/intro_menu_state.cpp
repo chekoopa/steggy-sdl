@@ -19,6 +19,7 @@ int IntroMenuState::selectedButton() const
 void IntroMenuState::next()
 {
     if (page_ == IntroPage::Main && mainSelection_ == 1) { pending_ = IntroPage::SavedGames; }
+    else if (page_ == IntroPage::Main && mainSelection_ == 2) { tutorialRequested_ = true; }
     else if (page_ == IntroPage::SavedGames && saveGame_ >= 0 && std::size_t(saveGame_) < saveCount_) {
         continueRequested_ = true;
     }
@@ -83,7 +84,7 @@ void IntroMenuState::release(int id)
 
 void IntroMenuState::newGame()
 {
-    stompedStart_ = continueRequested_ = false;
+    stompedStart_ = continueRequested_ = tutorialRequested_ = false;
     pending_ = IntroPage::Main;
     resetMain_ = true;
 }

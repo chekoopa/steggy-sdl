@@ -202,12 +202,28 @@ TutorialStep presentation(int state)
 }
 }
 TutorialSession::TutorialSession(std::uint32_t seed, StompedFactory factory, FossilFactory fossilFactory, TimeTrialFactory timeTrialFactory)
-    : runtime_(1,seed,true), stompedFactory_(std::move(factory)), fossilFactory_(std::move(fossilFactory)),timeTrialFactory_(std::move(timeTrialFactory))
+    : TutorialSession(EggRandom(seed>>1,seed),std::move(factory),std::move(fossilFactory),std::move(timeTrialFactory)) {}
+TutorialSession::TutorialSession(EggRandom random, StompedFactory factory, FossilFactory fossilFactory, TimeTrialFactory timeTrialFactory)
+    : runtime_(1,std::move(random),true), stompedFactory_(std::move(factory)), fossilFactory_(std::move(fossilFactory)),timeTrialFactory_(std::move(timeTrialFactory))
 {
     // 0x43A530 sets the initial aim before blocking the game's input.
     runtime_.aimScripted(305,300);
 }
 TutorialSession::~TutorialSession() = default;
+EggRandom TutorialSession::randomState() const
+{
+    if(timeTrial_) { return timeTrial_->randomState(); }
+    if(fossil_) { return fossil_->runtime().randomState(); }
+    if(stomped_) { return stomped_->randomState(); }
+    return runtime_.randomState();
+}
+std::shared_ptr<Sexy::LegacyMTRand> TutorialSession::activeVisualRandom() const
+{
+    if(timeTrial_) { return timeTrial_->visualRandom(); }
+    if(fossil_) { return fossil_->runtime().visualRandom(); }
+    if(stomped_) { return stomped_->visualRandom(); }
+    return runtime_.visualRandom();
+}
 bool TutorialSession::paused() const { return timeTrial_ ? timeTrial_->paused() : fossil_ ? fossil_->paused() : stomped_ ? stomped_->paused() : runtime_.paused(); }
 void TutorialSession::setPaused(bool value)
 {

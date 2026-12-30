@@ -1,5 +1,8 @@
 #include "title_preview.h"
 #include "native_stomped_save.h"
+#include "tutorial_host.h"
+#include "fossil_session.h"
+#include "time_trial_runtime.h"
 
 #include <stdexcept>
 #include <iostream>
@@ -53,11 +56,38 @@ TitlePreview::TitlePreview(SDL_Renderer* renderer, Uint32 windowId, const ImageL
     host_.add(play_);
 }
 
+TitlePreview::~TitlePreview() = default;
+
+const TutorialSession* TitlePreview::tutorial() const { return tutorial_ ? &tutorial_->session() : nullptr; }
+GameMode TitlePreview::gameMode() const
+{
+    if(tutorial_) {
+        const auto& session=tutorial_->session();
+        if(session.timeTrial()) { return GameMode::TimeTrial; }
+        if(session.fossil()) { return GameMode::Fossil; }
+        if(session.stomped()) { return GameMode::Stomped; }
+        return GameMode::Endless;
+    }
+    return board_ ? GameMode::Stomped : menu_->mode();
+}
+int TitlePreview::difficulty() const
+{
+    if(tutorial_) { return gameMode()==GameMode::Endless ? 1 : 2; }
+    return board_ ? activeDifficulty_ : menu_->difficulty();
+}
+bool TitlePreview::paused() const
+{
+    return saveNotice_ || saveDialogPending_ || saveDialog_ || savePending_ || replayPending_ || scoreName_ || newGamePending_ || newGame_ ||
+        optionsPending_ || options_ || exitPending_ || exit_ || (board_ && board_->paused()) ||
+        (tutorial_ && (tutorial_->modalPaused() || tutorial_->session().paused()));
+}
+
 void TitlePreview::setAudio(AudioSink* audio)
 {
     audio_ = audio; host_.setAudio(audio); menu_->setAudio(audio);
     if (audio_) { audio_->music(board_ ? (board_->pressure().phase() == StompedPressure::Phase::GameOver ? MusicCue::GameOver : MusicCue::Stomped) : MusicCue::Intro); }
     if (board_) { board_->setAudio(audio); }
+    if(tutorial_) { tutorial_->setAudio(audio); }
 }
 
 void TitlePreview::handleEvent(const SDL_Event& event, bool focused)
@@ -93,6 +123,13 @@ void TitlePreview::handleEvent(const SDL_Event& event, bool focused)
         if (!endScreen_ && !board_->pressure().lost()) {
             savePending_ = true; board_->setModalPaused(true); menu_->suspendInput();
         } else { status_ = "Cannot save a finished game."; statusTicks_ = 200; }
+        return;
+    }
+    if(tutorial_) {
+        tutorial_->handleEvent(event,focused);
+        if(tutorial_->takeNewGameRequest()) { newGamePending_=true;tutorial_->suspendInput();return; }
+        if(tutorial_->takeExitRequest()) { exitPending_=true;tutorial_->setModalPaused(true);return; }
+        if(tutorial_->takeOptionsRequest()) { optionsPending_=true;tutorial_->setModalPaused(true);return; }
         return;
     }
     if (board_) {
@@ -142,10 +179,25 @@ void TitlePreview::ButtonDepress(int id)
 
 void TitlePreview::returnToMenu()
 {
+    const bool wasTutorial=bool(tutorial_);
+    if(tutorial_) { applicationRandom_=tutorial_->randomState();sidebarRandom_=applicationRandom_.visualRandom();tutorial_->suspendInput(); }
+    else if(board_) { applicationRandom_=board_->randomState();sidebarRandom_=applicationRandom_.visualRandom(); }
     sidebarActor_->hide();
     introTicks_ = 0; introGreeting_ = false;
-    if (audio_) { audio_->music(MusicCue::Intro); }
-    endScreen_.reset(); board_.reset(); menu_->suspendInput(); menu_->returnToMain(); menu_->update();
+    if (audio_ && !wasTutorial) { audio_->music(MusicCue::Intro); }
+    endScreen_.reset(); board_.reset(); tutorial_.reset(); menu_->suspendInput(); menu_->returnToMain(); menu_->update();
+    newGamePending_=false;status_.clear();statusTicks_=0;
+}
+
+void TitlePreview::startTutorial()
+{
+    applicationRandom_.bindVisualRandom(sidebarRandom_);
+    auto tutorial=std::make_unique<TutorialHost>(renderer_,windowId_,resources_,applicationRandom_,sidebarActor_);
+    tutorial->setAudio(audio_);
+    tutorial->handleEvent(SDL_Event{},focused_);
+    menu_->suspendInput();endScreen_.reset();board_.reset();tutorial_=std::move(tutorial);
+    introTicks_=0;introGreeting_=false;gameOverTicks_=0;scoreChecked_=false;
+    status_.clear();statusTicks_=0;
 }
 
 void TitlePreview::startBoard(bool replay)
@@ -198,11 +250,11 @@ void TitlePreview::loadNativeSave(const std::string& resource)
 void TitlePreview::update()
 {
     if (quitRequested_) { return; }
-    if (ready() && showingMenu_ && focused_ && !paused()) {
+    if (ready() && showingMenu_ && !tutorial_ && focused_ && !paused()) {
         sidebarActor_->update([&](unsigned rank) { if (audio_) { audio_->sound(ComboAnnouncements::sound(rank)); } },
             [&] { return sidebarRandom_->Next(); });
     }
-    if (showingMenu_ && !board_ && !paused() && focused_ && introTicks_ < 350) {
+    if (showingMenu_ && !board_ && !tutorial_ && !paused() && focused_ && introTicks_ < 350) {
         ++introTicks_;
         if (audio_ && introTicks_ == 125) { audio_->sound("inchypop"); }
         if (audio_ && introTicks_ == 175 && introGreeting_) { audio_->sound("xwelcometodynomite"); }
@@ -299,6 +351,7 @@ void TitlePreview::update()
         return;
     }
     if (newGamePending_) {
+        if(tutorial_) { returnToMenu();return; } // Native app+4244 bypasses confirmation.
         // 0x41E770 bypasses confirmation only once game+305 is set.
         if (board_->pressure().phase() == StompedPressure::Phase::GameOver) { returnToMenu(); }
         else {
@@ -354,6 +407,7 @@ void TitlePreview::update()
         } catch (const std::exception& e) {
             std::cerr << "Could not open Exit Game: " << e.what() << '\n';
             if (board_) { board_->setModalPaused(false); }
+            if(tutorial_) { tutorial_->setModalPaused(false); }
         }
         exitPending_ = false;
         return;
@@ -364,12 +418,17 @@ void TitlePreview::update()
         else if (exit_->result() == ConfirmationDialog::Result::No) {
             exit_.reset(); menu_->suspendInput();
             if (board_) { board_->setModalPaused(false); }
+            if(tutorial_) { tutorial_->setModalPaused(false); }
         }
         return;
     }
     if (optionsPending_) {
         try { options_ = std::make_unique<OptionsDialog>(renderer_,windowId_,resources_,properties_,settings_); }
-        catch (const std::exception& e) { std::cerr << "Could not open Options: " << e.what() << '\n'; if (board_) { board_->setModalPaused(false); } }
+        catch (const std::exception& e) {
+            std::cerr << "Could not open Options: " << e.what() << '\n';
+            if (board_) { board_->setModalPaused(false); }
+            if(tutorial_) { tutorial_->setModalPaused(false); }
+        }
         optionsPending_ = false;
         return;
     }
@@ -379,6 +438,7 @@ void TitlePreview::update()
             if (options_->cancelled()) {
                 options_.reset(); menu_->suspendInput();
                 if (board_) { board_->setModalPaused(false); }
+                if(tutorial_) { tutorial_->setModalPaused(false); }
                 return;
             }
             try {
@@ -386,7 +446,15 @@ void TitlePreview::update()
                 if (applySettings_ && !applySettings_(options_->settings())) { options_->applyFailed(); return; }
                 settings_ = options_->settings(); options_.reset(); menu_->suspendInput();
                 if (board_) { board_->setDangerLineShake(settings_.dangerLineShake); board_->setModalPaused(false); }
+                if(tutorial_) { tutorial_->setModalPaused(false); }
             } catch (const std::exception& e) { std::cerr << "Could not apply Options: " << e.what() << '\n'; options_->applyFailed(); }
+        }
+        return;
+    }
+    if(tutorial_) {
+        if(focused_) {
+            tutorial_->update();
+            if(tutorial_->completed()) { returnToMenu(); }
         }
         return;
     }
@@ -426,6 +494,11 @@ void TitlePreview::update()
     }
     if (showingMenu_) {
         menu_->update();
+        if(menu_->takeTutorialRequest()) {
+            try { startTutorial(); }
+            catch(const std::exception& error) { menu_->suspendInput();std::cerr<<"Could not start Tutorial: "<<error.what()<<'\n';status_="Could not start Tutorial.";statusTicks_=200; }
+            return;
+        }
         if (menu_->takeContinueRequest()) {
             try {
                 const int index = menu_->saveGame();
@@ -467,7 +540,8 @@ void TitlePreview::update()
 
 void TitlePreview::draw()
 {
-    if (board_) { board_->draw(); }
+    if(tutorial_) { tutorial_->draw([&](SdlUiGraphics& screen) { menu_->drawSidebar(screen,*sidebarActor_); }); }
+    else if (board_) { board_->draw(); }
     else if (showingMenu_) { menu_->draw(introTicks_,introGreeting_); }
     else {
         SdlUiGraphics graphics(renderer_);
@@ -482,7 +556,7 @@ void TitlePreview::draw()
         host_.draw(renderer_);
     }
     if (endScreen_) { endScreen_->drawPanel(board_->fieldDrawOffset()); }
-    if (showingMenu_) {
+    if (showingMenu_ && !tutorial_) {
         if (board_) { board_->drawSidebar(); }
         else { SdlUiGraphics screen(renderer_); menu_->drawSidebar(screen,*sidebarActor_); }
     }
@@ -519,7 +593,7 @@ void TitlePreview::ensureCursors()
 void TitlePreview::drawCursor()
 {
     if (!settings_.customCursors || !focused_ || !pointerInside_) { return; }
-    const int kind = saveNotice_ ? saveNotice_->cursorKind() : saveOverwrite_ ? saveOverwrite_->cursorKind() : saveDescription_ ? saveDescription_->cursorKind() : saveDialog_ ? saveDialog_->cursorKind() : scoreName_ ? scoreName_->cursorKind() : highScores_ ? highScores_->cursorKind() : newGame_ ? newGame_->cursorKind() : credits_ ? credits_->cursorKind() : exit_ ? exit_->cursorKind() : options_ ? options_->cursorKind() : endScreen_ && endScreen_->cursorKind() ? endScreen_->cursorKind() : board_ ? board_->cursorKind() : showingMenu_ ? menu_->cursorKind() : host_.cursorKind();
+    const int kind = saveNotice_ ? saveNotice_->cursorKind() : saveOverwrite_ ? saveOverwrite_->cursorKind() : saveDescription_ ? saveDescription_->cursorKind() : saveDialog_ ? saveDialog_->cursorKind() : scoreName_ ? scoreName_->cursorKind() : highScores_ ? highScores_->cursorKind() : newGame_ ? newGame_->cursorKind() : credits_ ? credits_->cursorKind() : exit_ ? exit_->cursorKind() : options_ ? options_->cursorKind() : endScreen_ && endScreen_->cursorKind() ? endScreen_->cursorKind() : tutorial_ ? tutorial_->cursorKind() : board_ ? board_->cursorKind() : showingMenu_ ? menu_->cursorKind() : host_.cursorKind();
     const auto& cursor = *cursors_[std::size_t(std::clamp(kind,0,2))];
     SdlUiGraphics g(renderer_);
     cursor.draw(g,pointer_.x-cursor.bounds().w/2,pointer_.y-cursor.bounds().h/2);

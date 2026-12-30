@@ -66,6 +66,7 @@ public:
     std::uint64_t eggsBroken() const { return broken_; }
     std::uint64_t eggsDropped() const { return dropped_; }
     EggRandom randomState() const { return random_; }
+    std::shared_ptr<Sexy::LegacyMTRand> visualRandom() const { return random_.visualRandom(); }
     std::pair<unsigned,std::uint32_t> randomPreview() const;
     void clearScriptedGrid();
     void placeScriptedEgg(EggCellPosition,unsigned type,unsigned bonus=0);

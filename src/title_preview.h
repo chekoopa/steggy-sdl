@@ -12,13 +12,17 @@
 #include "save_game_dialog.h"
 #include <functional>
 
-// Title -> IntroScreen -> Stomped, using the original resources.
+class TutorialHost;
+class TutorialSession;
+
+// Title -> IntroScreen -> Stomped or Tutorial, using the original resources.
 class TitlePreview : private Sexy::ButtonListener {
 public:
     using ApplySettings = std::function<bool(const GameSettings&)>;
     using OpenUrl = std::function<bool(const std::string&)>;
     TitlePreview(SDL_Renderer* renderer, Uint32 windowId, const ImageLoader& resources,
         const std::string& propertiesFile, GameSettings settings = {}, ApplySettings applySettings = {}, OpenUrl openUrl = {}, std::filesystem::path scoresDirectory = {}, std::filesystem::path saveFile = {});
+    ~TitlePreview();
     TitlePreview(TitlePreview&&) = delete;
     TitlePreview& operator=(TitlePreview&&) = delete;
     void handleEvent(const SDL_Event& event, bool focused);
@@ -37,14 +41,16 @@ public:
     IntroPage menuPage() const { return menu_->page(); }
     const SaveGameCatalog& saves() const { return menu_->saves(); }
     int selectedSave() const { return menu_->saveGame(); }
-    GameMode gameMode() const { return board_ ? GameMode::Stomped : menu_->mode(); }
-    int difficulty() const { return board_ ? activeDifficulty_ : menu_->difficulty(); }
+    GameMode gameMode() const;
+    int difficulty() const;
     int fossilRule() const { return menu_->fossilRule(); }
     std::size_t stompedCount() const { return menu_->stompedCount(); }
     std::size_t stompedSet() const { return menu_->stompedSet(); }
     std::string stompedResource() const { return board_ ? activeResource_ : menu_->stompedResource(); }
     bool showingBoard() const { return bool(board_); }
-    bool paused() const { return saveNotice_ || saveDialogPending_ || saveDialog_ || savePending_ || replayPending_ || scoreName_ || newGamePending_ || newGame_ || optionsPending_ || options_ || exitPending_ || exit_ || (board_ && board_->paused()); }
+    bool showingTutorial() const { return bool(tutorial_); }
+    const TutorialSession* tutorial() const;
+    bool paused() const;
     const SaveGameDialog* saveDialog() const { return saveDialog_.get(); }
     const ScoreNameDialog* saveDescription() const { return saveDescription_.get(); }
     const ConfirmationDialog* saveOverwrite() const { return saveOverwrite_.get(); }
@@ -78,6 +84,7 @@ private:
     void ensureCursors();
     void returnToMenu();
     void startBoard(bool replay = false);
+    void startTutorial();
     void adoptSidebar();
     void drawCursor();
     void requestSaveDialog();
@@ -98,6 +105,7 @@ private:
     AudioSink* audio_ = nullptr;
     std::shared_ptr<ComboAnnouncements> sidebarActor_ = std::make_shared<ComboAnnouncements>();
     std::shared_ptr<Sexy::LegacyMTRand> sidebarRandom_ = std::make_shared<Sexy::LegacyMTRand>(SDL_GetTicks());
+    EggRandom applicationRandom_{SDL_GetTicks()>>1,0,sidebarRandom_};
     bool savePending_ = false;
     bool saveDialogPending_ = false;
     std::unique_ptr<SaveGameDialog> saveDialog_;
@@ -117,6 +125,7 @@ private:
     WidgetHost host_;
     std::unique_ptr<MenuPreview> menu_;
     std::unique_ptr<StompedBoardPreview> board_;
+    std::unique_ptr<TutorialHost> tutorial_;
     std::unique_ptr<OptionsDialog> options_;
     std::unique_ptr<ConfirmationDialog> exit_, newGame_;
     bool newGamePending_ = false;

@@ -30,6 +30,7 @@ public:
     using FossilFactory = std::function<std::unique_ptr<FossilSession>(EggRandom)>;
     using TimeTrialFactory = std::function<std::unique_ptr<TimeTrialRuntime>(EggRandom)>;
     explicit TutorialSession(std::uint32_t seed = 12345, StompedFactory stompedFactory = {}, FossilFactory fossilFactory = {}, TimeTrialFactory timeTrialFactory = {});
+    TutorialSession(EggRandom random, StompedFactory stompedFactory = {}, FossilFactory fossilFactory = {}, TimeTrialFactory timeTrialFactory = {});
     ~TutorialSession();
     void update();
     bool button(int id); // Call after finishing the current event batch.
@@ -43,6 +44,8 @@ public:
     bool supportsFossil() const { return bool(fossilFactory_); }
     bool supportsTimeTrial() const { return bool(timeTrialFactory_); }
     bool completed() const { return completed_; } // 111 requests owner return to the main menu.
+    EggRandom randomState() const;
+    std::shared_ptr<Sexy::LegacyMTRand> activeVisualRandom() const;
     TimeTrialRuntime* timeTrial() { return timeTrial_.get(); }
     const TimeTrialRuntime* timeTrial() const { return timeTrial_.get(); }
     FossilSession* fossil() { return fossil_.get(); }

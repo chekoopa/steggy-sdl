@@ -21,6 +21,7 @@ struct WhirleyScoreAward { int x, y; unsigned raw = 25; bool allowCombo = true; 
 class EndlessRuntime {
 public:
     explicit EndlessRuntime(int difficulty = 1, std::uint32_t seed = 12345, bool tutorial = false);
+    EndlessRuntime(int difficulty, EggRandom random, bool tutorial);
     void update();
     void aim(int pointerX, int pointerY); // Coordinates local to the 490x480 field.
     EndlessShotRequest click();
@@ -72,6 +73,7 @@ public:
     int takeDrawRecoil(); // Game Over only: applies current Y then halves toward zero.
     std::pair<unsigned,std::uint32_t> randomPreview() const; // Passive test/diagnostic probe.
     EggRandom randomState() const { return random_; } // Continued application streams when replacing the game.
+    std::shared_ptr<Sexy::LegacyMTRand> visualRandom() const { return random_.visualRandom(); }
     void clearScriptedGrid();
     void placeScriptedEgg(EggCellPosition cell, unsigned type, unsigned bonus = 0);
     void setScriptedBonus(EggCellPosition cell, unsigned bonus);
@@ -81,7 +83,6 @@ public:
     void aimScripted(int pointerX, int pointerY);
     bool activeChargeSwap() const { return chargeSwap_.active(); }
 private:
-    EndlessRuntime(int difficulty, EggRandom random, bool tutorial);
     std::optional<QueuedEgg> nextCharge();
     void sampleGrid();
     void removeDynamite(EggCellPosition cell, bool destroyed);
