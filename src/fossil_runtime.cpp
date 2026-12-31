@@ -13,7 +13,7 @@ FossilRuntime::FossilRuntime(const FossilRoundConfig& config,const FossilFragmen
     : FossilRuntime(config,mask,EggRandom(seed>>1,seed),tutorial) {}
 FossilRuntime::FossilRuntime(const FossilRoundConfig& config,const FossilFragmentMask& mask,EggRandom random,bool tutorial)
     : random_(std::move(random)),field_(makeFossilRound(config,mask,[this] { return random_.fallback(); })),
-      motion_(config),queue_(config.pendingBonus),kroney_(config.kroneySeconds),tutorial_(tutorial)
+      motion_(config),queue_(config.pendingBonus),kroney_(config.kroneySeconds),tutorial_(tutorial),targetWidth_(config.width)
 {
     cachedBottom_=int(int(double(field_.grid.lastRow)*33.0-16.0)+double(field_.grid.originY));
     tail(field_.grid,0,std::uint32_t(cachedBottom_)); hatchMarks_.loaded(field_.grid);
@@ -31,13 +31,13 @@ EndlessShotGates FossilRuntime::gates() const
 {
     auto result=gates_;
     if(lost()) { result.lost304=1; }
-    if(phase_==Phase::GameOver) { result.gameOver305=1; }
+    if(phase_==Phase::GameOver || campaignComplete_) { result.gameOver305=1; }
     if(collected_) { result.aimOnly128=1; }
     return result;
 }
 void FossilRuntime::aim(int x,int y)
 {
-    if(paused_||museumActive_||museumRequested_||gates_.inputBlocked580==1||lost()) { return; }
+    if(paused_||museumActive_||museumRequested_||campaignComplete_||gates_.inputBlocked580==1||lost()) { return; }
     aimScripted(x,y);
 }
 void FossilRuntime::aimScripted(int x,int y)
@@ -47,7 +47,49 @@ void FossilRuntime::aimScripted(int x,int y)
 EndlessShotRequest FossilRuntime::click()
 {
     if(paused_||museumActive_||museumRequested_) { return {}; }
-    return shots_.click(gates(),[this](unsigned type) { queue_.fired(type); });
+    const auto request=shots_.click(gates(),[this](unsigned type) { queue_.fired(type); });
+    if(request.accepted) { fragmentStarted_=true; }
+    return request;
+}
+void FossilRuntime::advanceFragment(const FossilRoundConfig& config,const FossilFragmentMask& mask)
+{
+    if(pendingRound_ || campaignComplete_ || config.mode!=field_.config.mode ||
+        config.fossil<1 || config.fossil>15 || config.part<1 || config.part>3 || config.width<57 || config.width>490 ||
+        mask.width<1 || mask.height<1 || mask.width>1024 || mask.height>1024 ||
+        mask.alpha.size()!=std::size_t(mask.width)*std::size_t(mask.height)) {
+        throw std::invalid_argument("Unsupported Fossil fragment transition");
+    }
+    pendingRound_=PendingRound{config,mask};
+    targetWidth_=config.width;
+    field_.grid.cells.fill(0);field_.grid.attachments.clear();field_.dynamites=GridDynamites{};
+    tail(field_.grid,4,0);field_.grid.serializedTail[22]=0;
+    fragmentStarted_=false;titleAlpha_=0;titleDelay_=500;
+    museumRequested_=false;museumRequestPending_=false;
+}
+void FossilRuntime::updateTransition()
+{
+    collectionAlpha_=collectionAlpha_>5 ? collectionAlpha_-5 : 0;
+    const auto& config=pendingRound_->config;
+    if(field_.config.width!=config.width) {
+        field_.config.width+=field_.config.width<config.width ? 1 : -1;
+        grindLoopDesired_=true;
+        return;
+    }
+    if(collectionAlpha_) { return; }
+    grindLoopDesired_=false;
+    auto next=makeFossilRound(config,pendingRound_->mask,[this] { return random_.fallback(); },field_.grid.lastRow);
+    const auto palette=next.grid.eggTypeLimit();
+    next.grid.serializedTail=field_.grid.serializedTail;
+    next.grid.setEggTypeLimit(palette);next.grid.serializedTail[28]=0;next.grid.serializedTail[22]=0;
+    tail(next.grid,4,0);
+    field_=std::move(next);
+    tail(field_.grid,24,field_.hatchPeriodTicks);
+    motion_.configureFragment(config);kroney_.setDuration(config.kroneySeconds);
+    queue_.setPendingBonus(config.pendingBonus);
+    collected_=false;collectionAlpha_=0;collectionBonusAwarded_=false;
+    ready_=false;promptAlpha_=0;pulseAlpha_=128;pulseStep_=2;
+    shots_.resetStartFlag();
+    pendingRound_.reset();++roundGeneration_;
 }
 void FossilRuntime::clearScriptedGrid()
 {
@@ -77,7 +119,7 @@ int FossilRuntime::takeDrawRecoil()
 }
 std::pair<int,int> FossilRuntime::takeDrawOffset()
 {
-    if((bonusMask_&0x70u)||kroney_.soundLoopDesired()) {
+    if((bonusMask_&0x70u)||grindLoopDesired_) {
         const int x=int(random_.nextVisual()%3)-1;
         const int y=int(random_.nextVisual()%3)-1;
         return {x,y}; // Shaking preserves the pending recoil.
@@ -223,9 +265,12 @@ void FossilRuntime::updateCollection()
 {
     // 0x40A410 tests the OLD alpha before changing it. The first hold tick
     // occurs one update after alpha reaches 255.
-    if(collectionAlpha_==0) { collectionTicks_=0; }
+    if(collectionAlpha_==0) {
+        collectionTicks_=0;
+        if(field_.config.part==3) { bonuses_.clearEffects();bonusMask_=0; }
+    }
     if(collectionAlpha_>250) { ++collectionTicks_; }
-    if(collectionTicks_==200) { collectionBonusAwarded_=true; }
+    if(collectionTicks_==200) { collectionBonusAwarded_=true;rawFossilPoints_+=100; }
     collectionAlpha_=std::min(255u,collectionAlpha_+5);
     if(cachedBottom_>-66) { field_.grid.originY-=2.f; }
     if(collectionTicks_==400) {
@@ -255,8 +300,9 @@ std::optional<std::pair<int,int>> FossilRuntime::fragmentDrawAnchor() const
 
 void FossilRuntime::update()
 {
-    if(paused_||gates_.countdown336>0||museumActive_||museumRequested_) { return; }
+    if(paused_||gates_.countdown336>0||museumActive_||museumRequested_||campaignComplete_) { return; }
     validate(field_.grid);
+    grindLoopDesired_=(bonusMask_&0x70u)||field_.config.width!=targetWidth_;
     // 0x40B420 uses the previous common-update mask and cached bottom here.
     if((bonusMask_&16)&&cachedBottom_>-43) {
         field_.grid.originY=float(double(field_.grid.originY)-(field_.grid.originY<0.f?0.05:0.1));
@@ -292,7 +338,7 @@ void FossilRuntime::update()
     pulseAlpha_=unsigned(std::max(0,pulse));
     if(pulse>=255) { pulseAlpha_=255; pulseStep_=-2; }
     if(pulseAlpha_<=128) { pulseStep_=2; }
-    if(shots_.started()) { titleAlpha_=titleAlpha_>5?titleAlpha_-5:0; }
+    if(fragmentStarted_) { titleAlpha_=titleAlpha_>5?titleAlpha_-5:0; }
     else if(--titleDelay_>0) { titleAlpha_=std::min(255u,titleAlpha_+5); }
     else { titleDelay_=0; if(titleAlpha_) { --titleAlpha_; } }
     kroneyEvents_=kroney_.update(shots_.started(),lost()?1:0);
@@ -304,10 +350,11 @@ void FossilRuntime::update()
             field_.grid.originY=496.f; phase_=Phase::GameOver; gameOverAlpha_=0; recoilY_=60;
         }
     }
+    else if(pendingRound_) { updateTransition(); }
     else if(collected_) { updateCollection(); }
     else {
-        motion_.updatePlaying(field_,hatchMarks_,{std::uint8_t(shots_.started()),std::uint8_t(ready_),dangerTicks_,bonusMask_},next);
+        motion_.updatePlaying(field_,hatchMarks_,{std::uint8_t(fragmentStarted_),std::uint8_t(ready_),dangerTicks_,bonusMask_},next);
         // 0x40A8D4: this separate alpha belongs only to the playing branch.
-        promptAlpha_=shots_.started() ? (promptAlpha_>3 ? promptAlpha_-3 : 0) : std::min(255u,promptAlpha_+3);
+        promptAlpha_=fragmentStarted_ ? (promptAlpha_>3 ? promptAlpha_-3 : 0) : std::min(255u,promptAlpha_+3);
     }
 }

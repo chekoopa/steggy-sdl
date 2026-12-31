@@ -410,6 +410,14 @@ if(BUILD_TESTING)
     add_executable(fossil-museum-test tests/fossil_museum_test.cpp)
     target_compile_definitions(fossil-museum-test PRIVATE SDL_MAIN_HANDLED)
     target_link_libraries(fossil-museum-test PRIVATE fossil_museum)
+    add_executable(fossil-campaign-test tests/fossil_campaign_test.cpp)
+    target_compile_definitions(fossil-campaign-test PRIVATE SDL_MAIN_HANDLED)
+    target_link_libraries(fossil-campaign-test PRIVATE fossil_runtime fossil_fragment)
+    add_test(NAME fossil-campaign COMMAND fossil-campaign-test "${CMAKE_CURRENT_BINARY_DIR}")
+    set_tests_properties(fossil-campaign PROPERTIES TIMEOUT 30)
+    add_executable(fossil-campaign-view-test tests/fossil_campaign_view_test.cpp)
+    target_compile_definitions(fossil-campaign-view-test PRIVATE SDL_MAIN_HANDLED)
+    target_link_libraries(fossil-campaign-view-test PRIVATE fossil_session fossil_view)
     add_executable(fossil-session-test tests/fossil_session_test.cpp)
     target_compile_definitions(fossil-session-test PRIVATE SDL_MAIN_HANDLED)
     target_link_libraries(fossil-session-test PRIVATE fossil_session fossil_view)
@@ -739,7 +747,7 @@ get_target_property(SDL2_LIBRARY_TYPE SDL2::SDL2 TYPE)
 if(WIN32 AND SDL2_LIBRARY_TYPE STREQUAL "SHARED_LIBRARY")
     list(APPEND deploymentFiles "$<TARGET_FILE:SDL2::SDL2>")
 endif()
-foreach(runtimeTarget IN ITEMS native-endless-save-test endless-snapshot-test endless-save-menu-test time-trial-audio-test native-time-trial-save-test time-trial-snapshot-test time-trial-save-menu-test time-trial-end-screen-test time-trial-host-test time-trial-menu-test tutorial-menu-full-test tutorial-menu-test dynomite-time-trial-preview time-trial-field-test time-trial-runtime-test time-trial-view-test tutorial-time-trial-test dynomite-fossil-preview fossil-runtime-test fossil-view-test fossil-museum-test fossil-session-test tutorial-fossil-test tutorial-loss-view-test endless-bonus-test endless-bonus-view-test endless-hatch-test endless-effects-view-test tutorial-session-test tutorial-overlay-test endless-view-test dynomite-endless-preview kroney-test endless-runtime-test endless-shots-test tutorial-shot-integration-test endless-motion-test endless-egg-queue-test endless-field-test generated-grid-test endless-descent-test tutorial-flow-test tutorial-scenes-test app-options-test audio-state-test game-audio-test dynomite-sdl save-game-catalog-test image-loader-test text-resources-test platform-loop-test ui-bridge-test intro-menu-state-test stomped-catalog-test stomped-levels-test egg-flight-test egg-resolution-test egg-queue-test stomped-progress-test lightbulb-bonus-test stomped-score-test stomped-pressure-test timed-bonuses-test egg-effects-test slingshot-test egg-feeder-test game-settings-test grid-objects-test round-arrival-test)
+foreach(runtimeTarget IN ITEMS fossil-campaign-test fossil-campaign-view-test native-endless-save-test endless-snapshot-test endless-save-menu-test time-trial-audio-test native-time-trial-save-test time-trial-snapshot-test time-trial-save-menu-test time-trial-end-screen-test time-trial-host-test time-trial-menu-test tutorial-menu-full-test tutorial-menu-test dynomite-time-trial-preview time-trial-field-test time-trial-runtime-test time-trial-view-test tutorial-time-trial-test dynomite-fossil-preview fossil-runtime-test fossil-view-test fossil-museum-test fossil-session-test tutorial-fossil-test tutorial-loss-view-test endless-bonus-test endless-bonus-view-test endless-hatch-test endless-effects-view-test tutorial-session-test tutorial-overlay-test endless-view-test dynomite-endless-preview kroney-test endless-runtime-test endless-shots-test tutorial-shot-integration-test endless-motion-test endless-egg-queue-test endless-field-test generated-grid-test endless-descent-test tutorial-flow-test tutorial-scenes-test app-options-test audio-state-test game-audio-test dynomite-sdl save-game-catalog-test image-loader-test text-resources-test platform-loop-test ui-bridge-test intro-menu-state-test stomped-catalog-test stomped-levels-test egg-flight-test egg-resolution-test egg-queue-test stomped-progress-test lightbulb-bonus-test stomped-score-test stomped-pressure-test timed-bonuses-test egg-effects-test slingshot-test egg-feeder-test game-settings-test grid-objects-test round-arrival-test)
     if(TARGET ${runtimeTarget})
         add_custom_command(TARGET ${runtimeTarget} POST_BUILD
             COMMAND ${CMAKE_COMMAND} -E copy_if_different
@@ -763,5 +771,15 @@ if(WIN32)
             "-DCMAKE_GET_RUNTIME_DEPENDENCIES_COMMAND=${CMAKE_OBJDUMP}"
             -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/package_windows.cmake"
         DEPENDS dynomite-sdl dynomite-sav-export
+        VERBATIM)
+    add_custom_target(package-fossil-preview
+        COMMAND ${CMAKE_COMMAND}
+            "-DBASE_ARCHIVE=${CMAKE_CURRENT_BINARY_DIR}/packages/dynomite-sdl-${PROJECT_VERSION}-windows-x64-$<LOWER_CASE:$<CONFIG>>.zip"
+            "-DPREVIEW_EXE=$<TARGET_FILE:dynomite-fossil-preview>"
+            "-DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}"
+            "-DBUILD_DIR=${CMAKE_CURRENT_BINARY_DIR}"
+            "-DPACKAGE_NAME=dynomite-fossil-preview-${PROJECT_VERSION}-windows-x64-$<LOWER_CASE:$<CONFIG>>"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/package_fossil_preview.cmake"
+        DEPENDS package-windows dynomite-fossil-preview
         VERBATIM)
 endif()

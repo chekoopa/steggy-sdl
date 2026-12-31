@@ -15,8 +15,11 @@ public:
     void setMuseumButtonPose(bool hover,bool pressed) { museumHover_=hover; museumPressed_=pressed; }
     std::optional<EggCellPosition> aimHint(const FossilRuntime&,int pointerY) const;
 private:
+    void syncRound(const FossilRoundConfig&);
     void fragment(SdlUiGraphics&,const FossilRuntime&);
     void captions(SdlUiGraphics&,const FossilRuntime&);
+    SDL_Renderer* renderer_;
+    const ImageLoader& resources_;
     CommonFieldView common_;
     FossilRoundConfig config_;
     FossilFragmentImages images_;

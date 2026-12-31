@@ -31,13 +31,21 @@ Image makeFossilFragmentOutline(const Image& source,SDL_Color color,unsigned rad
     return result;
 }
 FossilView::FossilView(SDL_Renderer* renderer,const ImageLoader& resources,const FossilRoundConfig& config)
-    : common_(renderer,resources),config_(config),images_(loadFossilFragmentImages(resources,config)),
-      selected_(renderer,images_.selected),outline_(renderer,makeFossilFragmentOutline(images_.selected,{255,192,192,255})),
+    : renderer_(renderer),resources_(resources),common_(renderer,resources),config_(config),images_(loadFossilFragmentImages(resources,config)),
+      selected_(renderer,images_.selected),outline_(renderer,makeFossilFragmentOutline(images_.selected,
+          {Uint8(config.outlineRgb>>16),Uint8(config.outlineRgb>>8),Uint8(config.outlineRgb),255})),
       cleared_(renderer,resources.load("images/cleared")),buttons_(renderer,resources.load("images/pausebuttons",false)),
       font_(renderer,BitmapFont::load(resources,"data/AnnounceFont.txt")),
       properties_(Properties::parse(resources.readText("properties/default.xml")))
 {
-    if (config.fossil!=1 || config.part!=1) { throw std::invalid_argument("Fossil view supports the first fragment only"); }
+}
+void FossilView::syncRound(const FossilRoundConfig& config)
+{
+    auto images=loadFossilFragmentImages(resources_,config);
+    UiImage selected(renderer_,images.selected);
+    UiImage outline(renderer_,makeFossilFragmentOutline(images.selected,
+        {Uint8(config.outlineRgb>>16),Uint8(config.outlineRgb>>8),Uint8(config.outlineRgb),255}));
+    images_=std::move(images);selected_=std::move(selected);outline_=std::move(outline);config_=config;
 }
 void FossilView::fragment(SdlUiGraphics& graphics,const FossilRuntime& runtime)
 {
@@ -68,8 +76,9 @@ void FossilView::captions(SdlUiGraphics& graphics,const FossilRuntime& runtime)
         }
     }
     if (!runtime.isTutorial() && runtime.titleAlpha()) {
-        title(properties_.stringArray("gFossilRoundNames").at(std::size_t(config_.fossil)),110,runtime.titleAlpha());
-        title(properties_.string("FRAGMENT_NUM_1"),135,runtime.titleAlpha());
+        const auto& round=runtime.displayRound();
+        title(properties_.stringArray("gFossilRoundNames").at(std::size_t(round.fossil)),110,runtime.titleAlpha());
+        title(properties_.string("FRAGMENT_NUM_"+std::to_string(round.part)),135,runtime.titleAlpha());
     }
 }
 void FossilView::draw(FossilRuntime& runtime,int pointerX,int pointerY)
@@ -77,7 +86,7 @@ void FossilView::draw(FossilRuntime& runtime,int pointerX,int pointerY)
     const auto& config=runtime.field().config;
     if (config.fossil!=config_.fossil || config.part!=config_.part || config.fragmentMask!=config_.fragmentMask ||
         !config.fragmentResource || std::string(config.fragmentResource)!=config_.fragmentResource) {
-        throw std::invalid_argument("Fossil field and fragment presentation disagree");
+        syncRound(config);
     }
     auto frame=makeCommonFieldFrame(runtime,config.width,250,runtime.lost(),runtime.gameOverAlpha());
     frame.menuOverlapAfterClock=true;

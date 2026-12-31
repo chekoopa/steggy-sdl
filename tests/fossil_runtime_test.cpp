@@ -121,11 +121,17 @@ void drawClock()
     game.editKroney().setDuration(4.f);
     for(unsigned tick=0;tick<48;++tick) { game.update(); }
     expect(game.kroney().soundLoopDesired(),"Four-second Kroney fixture did not enter the native loop");
-    auto expected=game.randomState();
+    const auto clockOnly=game.randomPreview();
+    expect(game.takeDrawOffset()==std::make_pair(0,0)&&game.randomPreview()==clockOnly,
+        "Kroney TickTock was incorrectly used as the native Grind draw gate");
+    FossilRuntime moving(initialFossilRound(FossilMode::Strategic),mask(),919,true);
+    moving.advanceFragment(fossilRound(FossilMode::Strategic,1,3),mask());moving.update();
+    expect(moving.grindLoopDesired()&&moving.transitioning(),"Moving width did not retain the native Grind instance state");
+    auto expected=moving.randomState();
     const int x=int(expected.fallback()%3)-1,y=int(expected.fallback()%3)-1;
-    const auto ticks=game.ticks();
-    expect(game.takeDrawOffset()==std::make_pair(x,y)&&game.ticks()==ticks,"Fossil draw shake changed its two MT draws or simulation clock");
-    auto actual=game.randomState();
+    const auto ticks=moving.ticks();
+    expect(moving.takeDrawOffset()==std::make_pair(x,y)&&moving.ticks()==ticks,"Fossil draw shake changed its two MT draws or simulation clock");
+    auto actual=moving.randomState();
     for(unsigned i=0;i<32;++i) {
         expect(actual.range(20)==expected.range(20)&&actual.fallback()==expected.fallback(),"Fossil draw shake used the selection RNG or extra MT draws");
     }

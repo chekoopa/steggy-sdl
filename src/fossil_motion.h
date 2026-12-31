@@ -10,6 +10,7 @@ public:
         unsigned dangerTicks = 0, bonusMask = 0;
     };
     explicit FossilMotion(const FossilRoundConfig& config);
+    void configureFragment(const FossilRoundConfig& config); // Retain impulse584 and shift616.
     void timerElapsed(); // Strategic writes33; Panic raises continuous speed.
     void setImpulse(float value);
     unsigned updatePlaying(FossilField& field, GridHatchMarks& marks, Gates gates,

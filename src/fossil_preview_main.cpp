@@ -25,7 +25,7 @@ int run(int argc,char** argv)
             else { throw std::invalid_argument("Expected --mode strategic|panic"); }
         } else if(argument=="--help") {
             std::cout<<"dynomite-fossil-preview [--data-dir PATH] [--mode strategic|panic] [--smoke-test]\n"
-                "First Fossil fragment with the original Museum. Mouse aims/fires; Space/P pauses, R restarts, Escape exits.\n";
+                "Fossil campaign with the original Museum. Mouse aims/fires; Space/P pauses, R restarts, Escape exits.\n";
             return 0;
         } else { throw std::invalid_argument("Expected --data-dir PATH, --mode strategic|panic, --smoke-test or --help"); }
     }
@@ -35,7 +35,7 @@ int run(int argc,char** argv)
     std::unique_ptr<char,decltype(&SDL_free)> base(SDL_GetBasePath(),SDL_free);
     if(!base) { throw std::runtime_error(SDL_GetError()); }
     const auto directory=resolveDataDirectory(options,std::filesystem::u8path(base.get()),std::filesystem::current_path());
-    const char* title=mode==FossilMode::Strategic?"Dynomite SDL - Fossil Strategic first fragment":"Dynomite SDL - Fossil Panic first fragment";
+    const char* title=mode==FossilMode::Strategic?"Dynomite SDL - Fossil Strategic campaign":"Dynomite SDL - Fossil Panic campaign";
     std::unique_ptr<SDL_Window,decltype(&SDL_DestroyWindow)> window(SDL_CreateWindow(title,SDL_WINDOWPOS_CENTERED,
         SDL_WINDOWPOS_CENTERED,640,480,smoke?SDL_WINDOW_HIDDEN:SDL_WINDOW_RESIZABLE),SDL_DestroyWindow);
     if(!window) { throw std::runtime_error(SDL_GetError()); }
@@ -48,7 +48,8 @@ int run(int argc,char** argv)
     FossilView view(renderer.get(),resources,config); const auto id=SDL_GetWindowID(window.get());
     const auto makeSession=[&] {
         return std::make_unique<FossilSession>(std::make_unique<FossilRuntime>(config,images.footprint,12345),
-            [&](const FossilMuseumCollection& collection) { return std::make_unique<FossilMuseum>(renderer.get(),id,resources,collection); });
+            [&](const FossilMuseumCollection& collection) { return std::make_unique<FossilMuseum>(renderer.get(),id,resources,collection); },
+            [&](const FossilRoundConfig& round) { return loadFossilFragmentImages(resources,round).footprint; });
     };
     auto session=makeSession();
     PlatformState platform(id,SDL_GetWindowFlags(window.get())&SDL_WINDOW_INPUT_FOCUS);
@@ -118,10 +119,10 @@ int run(int argc,char** argv)
             session->update(); auto& game=session->runtime();
             if(game.ticks()!=before) { view.update((game.bonusMask()&1)!=0); }
             if(!game.impacts().empty()) { impact=true; }
-            if(session->nextFragmentUnsupported()&&!boundaryReported) {
+            if(session->campaignComplete()&&!boundaryReported) {
                 boundaryReported=true;
-                SDL_SetWindowTitle(window.get(),"Dynomite SDL - First Fossil fragment complete; R restarts, Escape exits");
-                std::cout<<"First Fossil fragment complete; next-fragment setup is not yet implemented.\n";
+                SDL_SetWindowTitle(window.get(),"Dynomite SDL - Fossil campaign complete; R restarts, Escape exits");
+                std::cout<<"Fossil campaign complete (15 fossils, 45 fragments). Final results presentation is not yet implemented.\n";
             }
             if(session->missingMuseumBackend()) { throw std::runtime_error("Fossil Museum backend unavailable"); }
             if(smoke) {

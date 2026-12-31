@@ -2,10 +2,12 @@
 #include "fossil_museum.h"
 #include <stdexcept>
 
-FossilSession::FossilSession(std::unique_ptr<FossilRuntime> game, MuseumFactory factory)
-    : game_(std::move(game)), museumFactory_(std::move(factory))
+FossilSession::FossilSession(std::unique_ptr<FossilRuntime> game, MuseumFactory factory,RoundMaskFactory roundFactory)
+    : game_(std::move(game)), museumFactory_(std::move(factory)),roundFactory_(std::move(roundFactory))
 {
     if (!game_) { throw std::invalid_argument("Missing Fossil game"); }
+    collection_.currentFossil=game_->field().config.fossil;
+    collection_.currentPart=game_->field().config.part;
 }
 FossilSession::~FossilSession() = default;
 void FossilSession::setPaused(bool value)
@@ -16,9 +18,7 @@ void FossilSession::setPaused(bool value)
 bool FossilSession::createMuseum(bool automatic)
 {
     if (!museumFactory_) { missingMuseumBackend_ = true; return false; }
-    FossilMuseumCollection state;
-    state.firstFossil = state.currentFossil = game_->field().config.fossil;
-    state.currentPart = game_->field().config.part; state.page = savedPage_;
+    const auto state=collectionState();
     // Source masks remain zero until the NEXT round's Init. Automatic
     // 42D000 reveals its newly collected part over that previous image.
     auto window = museumFactory_(state);
@@ -31,8 +31,11 @@ bool FossilSession::createMuseum(bool automatic)
 }
 bool FossilSession::openMuseum()
 {
-    if (nextFragmentUnsupported_) { return false; }
-    if (museum_) { closePending_ = true; return true; }
+    if (nextFragmentUnsupported_ || campaignComplete()) { return false; }
+    if (museum_) {
+        if(museum_->hasRex()) { return false; }
+        closePending_ = true;return true;
+    }
     return createMuseum(false);
 }
 void FossilSession::closeMuseum()
@@ -40,26 +43,46 @@ void FossilSession::closeMuseum()
     if (!museum_) { closePending_ = false; return; }
     savedPage_ = museum_->page();
     const bool advance = museum_->revealing();
+    if(advance) {
+        const auto oldFossil=collection_.currentFossil,oldPart=collection_.currentPart;
+        if(oldFossil==15 && oldPart==3) { game_->finishCampaign(); }
+        else if(roundFactory_) {
+            const int nextFossil=oldPart==3 ? oldFossil+1 : oldFossil;
+            const int nextPart=oldPart==3 ? 1 : oldPart+1;
+            const auto config=fossilRound(game_->field().config.mode,nextFossil,nextPart);
+            const auto mask=roundFactory_(config);
+            game_->advanceFragment(config,mask);
+            pendingMaskCommit_={{oldFossil,(1u<<oldPart)-1u}};
+            collection_.currentFossil=nextFossil;collection_.currentPart=nextPart;
+        } else { nextFragmentUnsupported_=true; }
+    }
     museum_.reset(); game_->setMuseumActive(false); closePending_ = false;
-    // 40A930 would initialize part2 here. Keep this explicit verified boundary
-    // until its configuration/generator is ported; never replay part1 silently.
-    if (advance) { nextFragmentUnsupported_ = true; }
+}
+FossilMuseumCollection FossilSession::collectionState() const
+{
+    auto state=collection_;state.page=museum_ ? museum_->page() : savedPage_;return state;
 }
 void FossilSession::update()
 {
-    if (paused() || nextFragmentUnsupported_ || missingMuseumBackend_) { return; }
+    if (paused() || nextFragmentUnsupported_ || missingMuseumBackend_ || campaignComplete()) { return; }
     if (museum_) {
         museum_->update(game_->scriptGates().countdown336 != 0);
+        if(museum_->takeCompletionBonusRequest()) { game_->awardCompletionBonus(); }
         if (museum_->takeCloseRequest()) { closePending_ = true; }
         if (closePending_) { closeMuseum(); }
     }
-    if (nextFragmentUnsupported_) { return; }
+    if (nextFragmentUnsupported_ || campaignComplete()) { return; }
+    const auto generation=game_->roundGeneration();
     game_->update(); // Museum-active game returns without a simulation tick.
+    if(game_->roundGeneration()!=generation && pendingMaskCommit_) {
+        const auto [fossil,mask]=*pendingMaskCommit_;
+        collection_.collectedMasks[std::size_t(fossil)]=mask;pendingMaskCommit_.reset();
+    }
     if (!museum_ && game_->takeMuseumRequest()) { createMuseum(true); }
 }
 bool FossilSession::handleMuseumEvent(const SDL_Event& event, bool focused)
 {
-    if (!focused || paused() || nextFragmentUnsupported_) {
+    if (!focused || paused() || nextFragmentUnsupported_ || campaignComplete()) {
         museumCaptured_ = museumHover_ = false;
         if (museum_) { museum_->handleEvent(event,false); }
         return false;

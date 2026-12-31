@@ -38,7 +38,8 @@ def verify(archive, assets=None):
     for name, digest in expected.items():
         assert hashlib.sha256((bundle / name).read_bytes()).hexdigest() == digest, f"Hash mismatch: {name}"
         assert (name.startswith("licenses/") or name in {
-            "dynomite-sdl.exe", "dynomite-sav-export.exe", "README.txt", "BUILD.txt"
+            "dynomite-sdl.exe", "dynomite-sav-export.exe", "dynomite-fossil-preview.exe",
+            "README.txt", "BUILD.txt", "FOSSIL.txt"
         } or ("/" not in name and name.lower().endswith(".dll"))), f"Unexpected packaged file: {name}"
     for required in ("runtime/SDL2/LICENSE.txt", "runtime/gcc/COPYING3", "runtime/gcc/COPYING.RUNTIME",
                      "runtime/winpthreads/COPYING", "TinyXML2-LICENSE.txt", "SexyAppFramework-NOTICE.txt",
@@ -62,6 +63,10 @@ def verify(archive, assets=None):
         return log
 
     run(["--help"])
+    fossil_preview = "dynomite-fossil-preview.exe" in files
+    if fossil_preview:
+        assert "FOSSIL.txt" in files, "Missing Fossil preview instructions"
+        assert "Fossil campaign" in run(["--help"], executable="dynomite-fossil-preview.exe")
     assert "Usage: dynomite-sav-export" in run([], 1, "dynomite-sav-export.exe")
     assert "Platform smoke test passed" in run(["--platform-test", "--smoke-test"])
     run(["--smoke-test"], 1)  # No accidental dependency on the repository's data.
@@ -75,6 +80,9 @@ def verify(archive, assets=None):
         assert "Play -> modes -> difficulty -> Back -> Exit No -> Exit Yes" in log, log
         assert str(destination) in log, "Adjacent assets were not selected"
         run(["--verify-images", "--verify-fonts"])
+        if fossil_preview:
+            for mode in ("strategic", "panic"):
+                assert "Museum" in run(["--smoke-test", "--mode", mode], executable="dynomite-fossil-preview.exe")
         # Move only this test's resource copies into the EXE directory. This
         # models a drop-in installation without copying or running Dynomite.exe.
         for entry in list(destination.iterdir()):
@@ -85,6 +93,9 @@ def verify(archive, assets=None):
         selected = [line[len("Game data: "):] for line in log.splitlines() if line.startswith("Game data: ")]
         assert len(selected) == 1 and Path(selected[0]) == bundle, "Drop-in data was not selected"
         run(["--verify-images", "--verify-fonts"])
+        if fossil_preview:
+            for mode in ("strategic", "panic"):
+                assert "Museum" in run(["--smoke-test", "--mode", mode], executable="dynomite-fossil-preview.exe")
     report = {"archive": str(archive), "sha256": hashlib.sha256(archive.read_bytes()).hexdigest(),
               "fileCount": len(files), "dllCount": sum(name.endswith(".dll") for name in files),
               "minimalPath": env["PATH"], "runs": results, "directory": str(check)}

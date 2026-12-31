@@ -55,7 +55,8 @@ struct TutorialHost::Impl : Sexy::ButtonListener {
         },[this](EggRandom continued) {
             const auto config=initialFossilRound(FossilMode::Strategic);const auto images=loadFossilFragmentImages(resources,config);
             return std::make_unique<FossilSession>(std::make_unique<FossilRuntime>(config,images.footprint,std::move(continued),true),
-                [this](const FossilMuseumCollection& collection) { return std::make_unique<FossilMuseum>(renderer,windowId,resources,collection); });
+                [this](const FossilMuseumCollection& collection) { return std::make_unique<FossilMuseum>(renderer,windowId,resources,collection); },
+                [this](const FossilRoundConfig& round) { return loadFossilFragmentImages(resources,round).footprint; });
         },[](EggRandom continued) { return std::make_unique<TimeTrialRuntime>(2,std::move(continued),true); });
         endlessView=std::make_unique<EndlessView>(renderer,resources);overlay.sync(*teaching);
     }

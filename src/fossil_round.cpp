@@ -1,16 +1,22 @@
 #include "fossil_round.h"
+#include "fossil_round_data.h"
+#include <cmath>
 #include <algorithm>
 #include <stdexcept>
 
 namespace {
 void validate(const FossilRoundConfig& c)
 {
-    const bool strategic = c.mode == FossilMode::Strategic;
-    if ((!strategic && c.mode != FossilMode::Panic) || c.fossil != 1 || c.part != 1 ||
-        c.width != 288 || c.colors != (strategic ? 4u : 3u) || c.eggWidth != 4 || c.rows != 5 ||
-        c.fragmentCell.column != 3 || c.fragmentCell.row != 4 || c.fragmentImageX != 104 ||
-        c.fragmentImageY != 112 || c.fragmentMask != 1) {
-        throw std::invalid_argument("Unsupported Fossil round; only the first Strategic/Panic PIPE is verified");
+    if ((c.mode != FossilMode::Strategic && c.mode != FossilMode::Panic) || c.fossil < 1 || c.fossil > fossilCampaignFossils ||
+        c.part < 1 || c.part > fossilPartsPerFossil || c.width < 57 || c.width > 490 || c.colors < 1 || c.colors > 20 ||
+        c.rows < 1 || c.rows >= StompedGrid::rows || unsigned(c.setup) > unsigned(FossilSetup::InvertedTriangle) ||
+        (c.setup != FossilSetup::Fill && (c.eggWidth < 1 || c.eggWidth > 15)) ||
+        c.fragmentCell.column < 0 || c.fragmentCell.column >= StompedGrid::columns || c.fragmentCell.row < 0 || c.fragmentCell.row >= StompedGrid::rows ||
+        c.fragmentImageX < 0 || c.fragmentImageX > 1024 || c.fragmentImageY < 0 || c.fragmentImageY > 1024 ||
+        c.fragmentMask < 1 || c.fragmentMask > 7 || !c.fragmentResource || !*c.fragmentResource || c.pendingBonus > 10 ||
+        !std::isfinite(c.kroneySeconds) || c.kroneySeconds <= 0 || !std::isfinite(c.fallSpeed) || c.fallSpeed < 0 ||
+        !std::isfinite(c.fallSpeedUp) || c.fallSpeedUp < 0 || c.outlineRgb > 0xffffff) {
+        throw std::invalid_argument("Unsupported Fossil round configuration");
     }
 }
 EggCellPosition tile(int x, int y)
@@ -28,36 +34,78 @@ void validateMask(const FossilFragmentMask& mask)
 }
 }
 
-FossilRoundConfig initialFossilRound(FossilMode mode)
+FossilRoundConfig fossilRound(FossilMode mode, int fossil, int part)
 {
-    FossilRoundConfig c; c.mode = mode;
-    if (mode == FossilMode::Panic) { c.colors = 3; c.kroneySeconds = 20; c.fallSpeedUp = 0.04f; }
-    validate(c);
-    return c;
+    if ((mode != FossilMode::Strategic && mode != FossilMode::Panic) || fossil < 1 || fossil > fossilCampaignFossils ||
+        part < 1 || part > fossilPartsPerFossil) { throw std::invalid_argument("Fossil campaign index outside native tables"); }
+    const auto index=(fossil-1)*fossilPartsPerFossil+part-1;
+    const auto& rule=(mode == FossilMode::Strategic ? fossil_round_data::strategic : fossil_round_data::panic)[index];
+    FossilRoundConfig c;c.mode=mode;c.fossil=fossil;c.part=part;c.width=rule.width;c.colors=rule.colors;
+    c.eggWidth=rule.eggWidth;c.rows=rule.rows;c.pendingBonus=rule.bonus;c.kroneySeconds=float(rule.kroney);
+    c.fragmentCell={rule.x,rule.y};c.fragmentMask=1u<<unsigned(part-1);
+    c.fragmentImageX=fossil_round_data::imageOffsets[fossil-1][part-1][0];
+    c.fragmentImageY=fossil_round_data::imageOffsets[fossil-1][part-1][1];
+    c.fragmentResource=fossil_round_data::resources[fossil-1];c.fallSpeed=rule.speed;c.fallSpeedUp=rule.speedUp;c.setup=rule.setup;
+    // 0x4094B0: first, third and fourth fossils have distinct outlines.
+    c.outlineRgb=fossil == 1 ? 0xffc0c0u : fossil == 3 ? 0xc0ffc0u : fossil == 4 ? 0xffc0ffu : 0xc0c0ffu;
+    validate(c);return c;
 }
-FossilField generateFossilPipe(const FossilRoundConfig& config, const GridDynamites::NextRandom& next)
+FossilRoundConfig initialFossilRound(FossilMode mode) { return fossilRound(mode,1,1); }
+FossilField generateFossilField(const FossilRoundConfig& config, const GridDynamites::NextRandom& next, float retainedLastRow)
 {
     validate(config);
     if (!next) { throw std::invalid_argument("Missing Fossil shared random source"); }
-    FossilField field; field.config = config;
-    field.grid.setEggTypeLimit(config.colors);
-    field.grid.serializedTail[23] = 1; // 0x415770: enable temporary baby marks.
-    field.grid.serializedTail[28] = 0; // 0x40B310: disable ceiling placement.
-    field.hatchPeriodTicks = 200u*std::max(1u,8u-config.colors); // 0x40B328..0x40B347.
-    // 0x4086F0 maps (game.center+16,100) through WorldToLocal/PixelToCell.
-    // originY is zero here, and row3's stagger cancels the extra 16 pixels.
-    const int centerColumn = (config.width/2)/33;
-    for (int row = 0; row < config.rows; ++row) {
-        for (int col = centerColumn-config.eggWidth/2; col < centerColumn-config.eggWidth/2+config.eggWidth; ++col) {
-            if (col < 0 || col >= config.width/33) { continue; }
-            const unsigned color = next()%config.colors+1;
-            placeGeneratedEgg(field.grid,field.dynamites,{col,row},color,0,next);
+    if (!std::isfinite(retainedLastRow) || retainedLastRow < -1 || retainedLastRow >= StompedGrid::rows) { throw std::invalid_argument("Invalid retained Fossil last row"); }
+    FossilField field;field.config=config;field.grid.lastRow=retainedLastRow;field.grid.setEggTypeLimit(config.colors);
+    field.grid.serializedTail[23]=1; // 0x415770 temporary baby marks.
+    field.grid.serializedTail[28]=0; // 0x40B310 ceiling placement disabled.
+    field.hatchPeriodTicks=200u*unsigned(std::max(1,8-int(config.colors)));
+    const int columns=config.width/33;
+    const auto placeRow=[&](int row,int first,int count) {
+        for(int column=first;column<first+count;++column) {
+            if(column<0 || column>=columns) { continue; }
+            const unsigned color=next()%config.colors+1;
+            placeGeneratedEgg(field.grid,field.dynamites,{column,row},color,0,next);
         }
+    };
+    switch(config.setup) {
+    case FossilSetup::Pipe: {
+        // 0x4086D0 maps (center+16,100); row3 stagger cancels +16.
+        const int first=(config.width/2)/33-config.eggWidth/2;
+        for(int row=0;row<config.rows;++row) { placeRow(row,first,config.eggWidth); }
+        break;
     }
-    // 0x4159F0 positions the existing lastRow; no second lastRow scan occurs.
-    field.grid.originY = float(-((double(field.grid.lastRow)+1.0)*33.0+16.0));
+    case FossilSetup::Fill:
+        // 0x408680 delegates each row to 0x416B00, with its odd-row margin.
+        for(int row=0;row<config.rows;++row) { generateEggRow(field.grid,field.dynamites,row,config.width,next); }
+        break;
+    case FossilSetup::Triangle: {
+        int first=(config.width/2)/33-config.eggWidth/2;
+        for(int row=0;row<config.rows;++row) {
+            placeRow(row,first,config.eggWidth+row);
+            if(row%2 == 0) { --first; }
+        }
+        break;
+    }
+    case FossilSetup::InvertedTriangle: {
+        int first=(config.width/2-16)/33-config.eggWidth/2;
+        for(int row=config.rows-1,count=config.eggWidth;row>=0;--row,++count) {
+            placeRow(row,first,count);
+            if(row%2 == 0) { --first; }
+        }
+        break;
+    }
+    }
+    // 0x4159F0 uses lastRow without a second scan, including the final round call.
+    field.grid.originY=float(-((double(field.grid.lastRow)+1.0)*33.0+16.0));
     return field;
 }
+FossilField generateFossilPipe(const FossilRoundConfig& config,const GridDynamites::NextRandom& next)
+{
+    if(config.setup != FossilSetup::Pipe) { throw std::invalid_argument("Fossil PIPE entry requires PIPE setup"); }
+    return generateFossilField(config,next);
+}
+
 void placeFossilFragment(FossilField& field, const FossilFragmentMask& mask)
 {
     validate(field.config); validateMask(mask);
@@ -93,10 +141,10 @@ void placeFossilFragment(FossilField& field, const FossilFragmentMask& mask)
     word = (word&~255u)|50u; // 0x413C6F: anchor write alone does not remove its attachment.
 }
 FossilField makeFossilRound(const FossilRoundConfig& config, const FossilFragmentMask& mask,
-    const GridDynamites::NextRandom& next)
+    const GridDynamites::NextRandom& next, float retainedLastRow)
 {
     validateMask(mask);
-    auto field = generateFossilPipe(config,next);
+    auto field = generateFossilField(config,next,retainedLastRow);
     placeFossilFragment(field,mask);
     return field;
 }

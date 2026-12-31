@@ -69,6 +69,7 @@ public:
     std::optional<std::uint64_t> bandFlight() const { return bandFlight_; }
     std::uint32_t acceptedClicks() const { return acceptedClicks_; }
     bool started() const { return started_; }
+    void resetStartFlag() { started_ = false; } // Native per-fragment game+176; retain sling/feeder/flights.
     std::optional<unsigned> lastFired() const { return lastFired_; }
 private:
     friend struct StompedSnapshotCodec;

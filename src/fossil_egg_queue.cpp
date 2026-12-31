@@ -10,6 +10,11 @@ void FossilEggQueue::fired(unsigned type)
     if (type > 19) { throw std::invalid_argument("Unsupported Fossil fired egg"); }
     excluded_ = previous_ = int(type);
 }
+void FossilEggQueue::setPendingBonus(unsigned value)
+{
+    if(value > 20) { throw std::invalid_argument("Unsupported Fossil pending bonus"); }
+    pendingBonus_ = value;
+}
 QueuedEgg FossilEggQueue::next(const StompedGrid& grid, EggRandomSource& random, int cachedBottom)
 {
     const unsigned type = selectGridEggColor(grid,random,excluded_,previous_);

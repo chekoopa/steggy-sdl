@@ -1,0 +1,17 @@
+Dynomite SDL - Fossil campaign preview
+
+This bundle includes dynomite-fossil-preview.exe beside the main SDL game.
+Keep all packaged DLL files beside the executables. Use your own game data
+as described in README.txt; drop-in and adjacent assets/ detection both work.
+
+Double-click dynomite-fossil-preview.exe for Strategic, or run:
+  dynomite-fossil-preview.exe --mode panic
+Use --data-dir "C:\path to your game data" for an explicit resource directory.
+
+Mouse aims/fires. Space/P pauses, R restarts, Escape exits. The Museum button
+opens the gallery. Close automatic collection screens to continue the campaign.
+Both modes include 15 fossils with three fragments each and the final Museum.
+
+This is a diagnostic native SDL executable. Fossil scoring, field audio, save/load, main-menu
+integration and the final results screen are still being ported. Game assets
+are not included. The original Dynomite.exe is not needed or executed.

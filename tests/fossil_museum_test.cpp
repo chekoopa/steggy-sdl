@@ -10,11 +10,13 @@ namespace {
 void expect(bool v,const char* message) { if(!v) { throw std::runtime_error(message); } }
 using Pixels=std::vector<std::uint32_t>;
 struct Snapshot {
-    int page,y,alpha,outline,wait;std::uint64_t clock;bool reveal,capture;
+    int page,y,alpha,outline,wait,delay,pieces,cracks;float frame;std::uint64_t clock;bool reveal,capture,rex,complete,enabled;
     explicit Snapshot(const FossilMuseum& m):page(m.page()),y(m.entranceY()),alpha(m.revealAlpha()),outline(m.outlineAlpha()),
-        wait(m.revealWait()),clock(m.ticks()),reveal(m.revealing()),capture(m.capturing()) {}
+        wait(m.revealWait()),delay(m.rexDelay()),pieces(m.rexPiecesRemaining()),cracks(m.rexCrackTicks()),frame(m.rexFrame()),
+        clock(m.ticks()),reveal(m.revealing()),capture(m.capturing()),rex(m.hasRex()),complete(m.rexComplete()),enabled(m.closeEnabled()) {}
     bool operator==(const Snapshot& b) const { return page==b.page && y==b.y && alpha==b.alpha && outline==b.outline &&
-        wait==b.wait && clock==b.clock && reveal==b.reveal && capture==b.capture; }
+        wait==b.wait && delay==b.delay && pieces==b.pieces && cracks==b.cracks && frame==b.frame && clock==b.clock &&
+        reveal==b.reveal && capture==b.capture && rex==b.rex && complete==b.complete && enabled==b.enabled; }
 };
 }
 int main(int argc,char** argv)
@@ -116,6 +118,83 @@ int main(int argc,char** argv)
         event(automatic,SDL_MOUSEBUTTONDOWN,400,440);event(automatic,SDL_MOUSEBUTTONUP,400,440);
         expect(automatic.takeCloseRequest() && automatic.revealing(),"Automatic close lost owner next-fragment distinction");
         expect(empty.collectedMasks[1]==0 && empty.page==0,"Museum modified supplied collection state");
+        FossilMuseumCollection final;final.currentFossil=15;final.currentPart=3;
+        final.collectedMasks.fill(7);final.collectedMasks[0]=0;final.collectedMasks[15]=3;
+        FossilMuseum terminal(renderer.get(),windowId,resources,final);
+        terminal.revealCollectedFragment();
+        expect(terminal.page()==4869&&!terminal.closeEnabled()&&terminal.closeLabel()=="BEWARE!"&&!terminal.hasRex(),"Final Museum did not enter native disabled BEWARE reveal");
+        event(terminal,SDL_MOUSEBUTTONDOWN,400,440);event(terminal,SDL_MOUSEBUTTONUP,400,440);
+        expect(!terminal.hasRex()&&!terminal.takeCloseRequest(),"Disabled BEWARE created Rex or closed Museum");
+        while(terminal.revealAlpha()<252) { terminal.update(); }
+        expect(terminal.closeEnabled()&&terminal.revealAlpha()==252&&!terminal.hasRex(),"Native alpha252 did not enable the first BEWARE click");
+        terminal.update();expect(terminal.revealAlpha()==255,"Final selected fragment did not finish its ordinary reveal");
+        const auto finalGallery=capture(terminal);save("museum-final-beware.bmp",finalGallery);
+        struct Sounds : AudioSink { std::vector<std::string> events;void sound(const char* name) override { events.push_back(name); } } sounds;
+        terminal.setAudio(&sounds);event(terminal,SDL_MOUSEBUTTONDOWN,400,440);
+        expect(!terminal.hasRex(),"BEWARE activated on mouse-down");
+        terminal.handleEvent(SDL_Event{},false);event(terminal,SDL_MOUSEBUTTONUP,400,440);
+        expect(!terminal.hasRex(),"BEWARE survived a focus-loss cancellation");
+        event(terminal,SDL_MOUSEBUTTONDOWN,400,440);event(terminal,SDL_MOUSEBUTTONUP,400,440);
+        expect(terminal.hasRex()&&terminal.rexActive()&&!terminal.rexComplete()&&!terminal.closeEnabled()&&terminal.rexDelay()==100&&
+            terminal.rexPiecesRemaining()==4&&terminal.rexFrame()==0&&!terminal.takeCloseRequest(),"BEWARE did not create its native delayed controller without closing");
+        expect(terminal.takeRexStartRequest()&&!terminal.takeRexStartRequest()&&!terminal.takeCompletionBonusRequest(),"Rex creation event was lost or repeated");
+        const UiImage rexCrack(renderer.get(),resources.load("images/fossils/rexcrack"));
+        const UiImage rexHole(renderer.get(),resources.load("images/fossils/rexhole"));
+        const UiImage rexAttack(renderer.get(),resources.load("images/fossils/tyrannosaurusattack"));
+        auto expectedRex=[&](int pieces,float frame) {
+            // Recreate only native sprite operations over the captured gallery;
+            // fixture constants are independent of the production state machine.
+            auto* restoreSurface=SDL_CreateRGBSurfaceWithFormatFrom(const_cast<std::uint32_t*>(finalGallery.data()),640,480,32,640*4,SDL_PIXELFORMAT_ARGB8888);
+            expect(restoreSurface!=nullptr,SDL_GetError());auto* restoreTexture=SDL_CreateTextureFromSurface(renderer.get(),restoreSurface);SDL_FreeSurface(restoreSurface);
+            expect(restoreTexture!=nullptr,SDL_GetError());SDL_RenderSetClipRect(renderer.get(),nullptr);SDL_SetTextureBlendMode(restoreTexture,SDL_BLENDMODE_NONE);
+            expect(SDL_RenderCopy(renderer.get(),restoreTexture,nullptr,nullptr)==0,SDL_GetError());SDL_DestroyTexture(restoreTexture);SDL_RenderSetClipRect(renderer.get(),&incoming);
+            SdlUiGraphics field(renderer.get(),150,0);field.ClipRect(0,0,490,480);const int offset=4873-terminal.page();
+            const auto crack=[&](int x,int y) { rexCrack.drawRegion(field,rexCrack.bounds(),offset+x-60,y-69,{255,255,255,200}); };
+            if(pieces<4) { crack(245,210); }if(pieces<3) { crack(215,270); }if(pieces<2) { crack(285,250); }
+            if(pieces==0) {
+                rexHole.draw(field,offset+235-129,240-140);
+                constexpr int atlas[]={0,1,2,3,4,5,6,7,8,9,3,2,1,10,11,12,13,12,11};const int cell=atlas[int(frame)];
+                rexAttack.drawRegion(field,{cell%7*125,cell/7*216,125,216},offset+245-62,240-108);
+            }
+            return read();
+        };
+        int lastAtlasFrame=-1;
+        for(int tick=1;tick<=898;++tick) {
+            if(tick==50 || tick==300 || tick==750) {
+                const auto delay=terminal.rexDelay(),pieces=terminal.rexPiecesRemaining(),cracks=terminal.rexCrackTicks();const float frame=terminal.rexFrame();
+                terminal.update(true);expect(terminal.rexDelay()==delay&&terminal.rexPiecesRemaining()==pieces&&terminal.rexCrackTicks()==cracks&&terminal.rexFrame()==frame,
+                    "Game336 freeze advanced the Rex controller");
+            }
+            terminal.update();
+            const int pieces=tick<=100?4:tick<=260?3:tick<=420?2:tick<=580?1:0;
+            expect(terminal.rexPiecesRemaining()==pieces&&terminal.rexDelay()==std::max(0,100-tick),"Rex native100/160-tick crack boundaries changed");
+            expect(terminal.rexComplete()==(tick==898)&&terminal.closeEnabled()==(tick==898),"Rex completion/enabled END_GAME occurred on the wrong float clock");
+            if(tick!=898) { expect(!terminal.takeCompletionBonusRequest(),"Rex awarded its completion bonus early"); }
+            if(tick==101||tick==261||tick==421||tick==581||tick==760||(tick>581&&tick<898&&int(terminal.rexFrame())!=lastAtlasFrame)) {
+                lastAtlasFrame=int(terminal.rexFrame());
+                const auto actual=capture(terminal);const auto expected=expectedRex(pieces,terminal.rexFrame());
+                for(int row=20;row<400;++row) { for(int col=150;col<640;++col) {
+                    expect(actual[std::size_t(row*640+col)]==expected[std::size_t(row*640+col)],"Rex sprite tint, crack position, native atlas sequence or overlay order changed");
+                } }
+                if(tick==261) { save("museum-final-rex-cracks.bmp",actual); }if(tick==760) { save("museum-final-rex-attack.bmp",actual); }
+            }
+        }
+        expect(terminal.hasRex()&&terminal.rexFrame()==15&&terminal.closeLabel()=="END GAME"&&terminal.takeCompletionBonusRequest()&&!terminal.takeCompletionBonusRequest(),
+            "Rex did not emit exactly one direct bonus and retain its completed controller");
+        expect(sounds.events==std::vector<std::string>({"footstep","footstep","footstep","footstep","roar","chime"}),"Rex native footstep/roar/chime ordering changed");
+        // Original callback dispatch checks BEWARE before the id1 close gate:
+        // an id2 arrow release also creates Rex, even during disabled reveal.
+        FossilMuseum arrowTerminal(renderer.get(),windowId,resources,final);arrowTerminal.revealCollectedFragment();
+        event(arrowTerminal,SDL_MOUSEBUTTONDOWN,610,440);event(arrowTerminal,SDL_MOUSEBUTTONUP,610,440);
+        expect(arrowTerminal.hasRex()&&arrowTerminal.rexDelay()==100&&!arrowTerminal.takeCloseRequest(),"Native id2 BEWARE callback ordering was replaced by an id1-only trigger");
+        const auto ending=capture(terminal);save("museum-final-congratulations.bmp",ending);
+        unsigned yellow=0;for(int row=60;row<100;++row) { for(int col=150;col<640;++col) { yellow+=(ending[std::size_t(row*640+col)]&0xffffff)==0xffff96; } }
+        expect(yellow>100,"Native congratulations header is missing");
+        for(int i=1;i<=133;++i) { terminal.update();expect(!terminal.takeCompletionBonusRequest(),"Completed Rex loop awarded twice"); }
+        expect(terminal.rexFrame()==15&&terminal.hasRex()&&sounds.events.size()==6,"Completed Rex did not use its slower133-tick loop or repeated audio");
+        terminal.setAudio(&sounds);expect(sounds.events.size()==6,"Attaching audio repeated a past Rex event");
+        event(terminal,SDL_MOUSEBUTTONDOWN,400,440);event(terminal,SDL_MOUSEBUTTONUP,400,440);
+        expect(terminal.takeCloseRequest()&&!terminal.takeCloseRequest()&&terminal.hasRex(),"END_GAME did not request exactly one owner close");
         std::cout<<"Native Museum gallery masks, geometry, SDL capture, scrolling, reveal clocks and passive Draw passed\n";return 0;
     } catch(const std::exception& e) { std::cerr<<e.what()<<'\n';return 1; }
 }

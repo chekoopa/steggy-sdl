@@ -9,14 +9,24 @@
 #include "timed_bonuses.h"
 #include <utility>
 
-// First Fossil fragment only. Museum presentation is owned by the host; an
-// exhausted first fragment never silently creates an unverified second part.
+// Fossil simulation; the session owns Museum/campaign progression. Round
+// transitions retain common actors, flights, effects, statistics and both RNGs.
 class FossilRuntime {
 public:
     enum class Phase { Playing, Crushing, GameOver };
     FossilRuntime(const FossilRoundConfig&, const FossilFragmentMask&, std::uint32_t seed = 12345, bool tutorial = false);
     FossilRuntime(const FossilRoundConfig&, const FossilFragmentMask&, EggRandom random, bool tutorial = false);
     void update();
+    void advanceFragment(const FossilRoundConfig&,const FossilFragmentMask&);
+    bool transitioning() const { return bool(pendingRound_); }
+    std::uint64_t roundGeneration() const { return roundGeneration_; }
+    bool fragmentStarted() const { return fragmentStarted_; }
+    bool grindLoopDesired() const { return grindLoopDesired_; }
+    const FossilRoundConfig& displayRound() const { return pendingRound_ ? pendingRound_->config : field_.config; }
+    void finishCampaign() { campaignComplete_=true; }
+    bool campaignComplete() const { return campaignComplete_; }
+    void awardCompletionBonus() { completionBonusScore_=10000; }
+    unsigned completionBonusScore() const { return completionBonusScore_; }
     void aim(int localX, int y);
     void aimScripted(int localX, int y);
     EndlessShotRequest click();
@@ -55,7 +65,7 @@ public:
     unsigned collectionAlpha() const { return collectionAlpha_; }
     unsigned collectionTicks() const { return collectionTicks_; }
     bool collectionBonusAwarded() const { return collectionBonusAwarded_; }
-    unsigned rawFossilPoints() const { return collectionBonusAwarded_?100u:0u; }
+    unsigned rawFossilPoints() const { return rawFossilPoints_; }
     unsigned fragmentPulseAlpha() const { return pulseAlpha_; }
     unsigned titleAlpha() const { return titleAlpha_; }
     unsigned promptAlpha() const { return promptAlpha_; } // Native game+612.
@@ -90,6 +100,7 @@ private:
     void updateEffects();
     void updateCollection();
     void collectedFragment();
+    void updateTransition();
     void destroyEgg(const RemovedEgg&, bool destroyed);
     void removeDynamite(EggCellPosition, bool destroyed);
     void resolveImpact(const EndlessImpact&);
@@ -108,6 +119,14 @@ private:
     bool paused_ = false, tutorial_ = false, ready_ = false, collected_ = false;
     bool museumRequested_ = false, museumRequestPending_ = false, museumActive_ = false;
     bool collectionBonusAwarded_ = false;
+    bool fragmentStarted_ = false, campaignComplete_ = false;
+    int targetWidth_;
+    bool grindLoopDesired_ = false;
+    struct PendingRound { FossilRoundConfig config; FossilFragmentMask mask; };
+    std::optional<PendingRound> pendingRound_;
+    std::uint64_t roundGeneration_ = 0;
+    unsigned rawFossilPoints_ = 0;
+    unsigned completionBonusScore_ = 0;
     std::uint64_t ticks_ = 0, gameTime_ = 0, nextSceneOrder_ = 0, babiesHatched_ = 0, rewardsIssued_ = 0;
     int cachedBottom_ = 0, angle_ = 0, recoilY_ = 0;
     unsigned bonusMask_ = 0, dangerTicks_ = 0, flashTicks_ = 0, gameOverAlpha_ = 0;

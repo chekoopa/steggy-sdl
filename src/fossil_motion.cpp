@@ -19,6 +19,11 @@ void FossilMotion::timerElapsed()
         fallSpeed_ = speed;
     }
 }
+void FossilMotion::configureFragment(const FossilRoundConfig& config)
+{
+    const FossilMotion checked(config);
+    mode_ = checked.mode_; fallSpeed_ = checked.fallSpeed_; fallSpeedUp_ = checked.fallSpeedUp_;
+}
 void FossilMotion::setImpulse(float value)
 {
     if (!std::isfinite(value) || std::abs(value) > 1000) { throw std::invalid_argument("Unsupported Fossil impulse"); }

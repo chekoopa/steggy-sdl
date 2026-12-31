@@ -10,6 +10,7 @@ public:
     QueuedEgg initialCharge(const StompedGrid& grid, EggRandomSource& random, int cachedBottom);
     void fired(unsigned type);
     void reward() { pendingBonus_ = 20; }
+    void setPendingBonus(unsigned value);
     unsigned pendingBonus() const { return pendingBonus_; }
 private:
     int excluded_ = -1, previous_ = -1;

@@ -41,9 +41,11 @@ Image outline(const Image& selected, int fossil)
 }
 struct FossilMuseum::Impl : Sexy::ButtonListener {
     SDL_Renderer* renderer;
+    const ImageLoader& resources;
+    AudioSink* audio=nullptr;
     FossilMuseumCollection collection;
     Properties properties;
-    SdlUiFont font, heading;
+    SdlUiFont font, heading, announcement;
     UiImage buttonImage, arrows, trim;
     DialogButton close;
     AtlasButton left, right;
@@ -57,11 +59,25 @@ struct FossilMuseum::Impl : Sexy::ButtonListener {
     std::vector<std::unique_ptr<Specimen>> specimens;
     std::unique_ptr<UiImage> selected, glow;
     int scroll=0, y=0, alpha=0, glowAlpha=0, wait=0;
-    bool reveal=false, request=false, capture=false;
+    bool reveal=false, request=false, capture=false, rexStartRequest=false, completionBonusRequest=false;
+    struct Rex {
+        UiImage crack,hole,attack;
+        int delay=100,crackTicks=0,pieces=4;
+        float frame=0;
+        bool complete=false;
+        Rex(SDL_Renderer* r,const ImageLoader& assets)
+            : crack(r,assets.load("images/fossils/rexcrack")),hole(r,assets.load("images/fossils/rexhole")),
+              attack(r,assets.load("images/fossils/tyrannosaurusattack")) {
+            if(crack.bounds().w!=121 || crack.bounds().h!=139 || hole.bounds().w!=258 || hole.bounds().h!=281 ||
+                attack.bounds().w!=875 || attack.bounds().h!=432) { throw std::invalid_argument("Unsupported native Rex assets"); }
+        }
+    };
+    std::unique_ptr<Rex> rex;
     std::uint64_t clock=0;
-    Impl(SDL_Renderer* r,Uint32 window,const ImageLoader& resources,FossilMuseumCollection c)
-        : renderer(r),collection(c),properties(Properties::parse(resources.readText("properties/default.xml"))),
+    Impl(SDL_Renderer* r,Uint32 window,const ImageLoader& assets,FossilMuseumCollection c)
+        : renderer(r),resources(assets),collection(c),properties(Properties::parse(resources.readText("properties/default.xml"))),
           font(r,BitmapFont::load(resources,"data/whitefont.txt")), heading(r,BitmapFont::load(resources,"data/WhiteFont2.txt")),
+          announcement(r,BitmapFont::load(resources,"data/AnnounceFont.txt")),
           buttonImage(r,resources.load("images/largedbutton",false)), arrows(r,resources.load("images/scrollbuttons")),
           trim(r,resources.load("images/minidialog",false)),
           close(1,*this,buttonImage,font,properties.string("CLOSE_MUSEUM")),
@@ -88,7 +104,61 @@ struct FossilMuseum::Impl : Sexy::ButtonListener {
             }
         }
     }
-    void ButtonDepress(int id) override { if(id==1) { request=true; } }
+    void ButtonDepress(int id) override {
+        // 0x42CE70 checks BEWARE before its final button-id close gate.
+        if(collection.currentFossil==15 && collection.currentPart==3 && !rex && close.mLabel==properties.string("BEWARE")) {
+            auto controller=std::make_unique<Rex>(renderer,resources);
+            close.mDisabled=true;rex=std::move(controller);rexStartRequest=true;
+        } else if(id==1) { request=true; }
+    }
+    void updateRex() {
+        if(!rex) { return; }auto& r=*rex;
+        if(r.delay>0) { --r.delay;return; }
+        if(r.pieces>0) {
+            if(--r.crackTicks<=0) {
+                if(audio) { audio->sound("footstep"); }
+                r.crackTicks=160;
+                if(--r.pieces==0 && audio) { audio->sound("roar"); }
+            }
+            return;
+        }
+        r.frame=float(double(r.frame)+double(r.complete?.03f:.06f));
+        if(double(r.frame)>18.99) {
+            r.frame=15;
+            if(!r.complete) {
+                if(audio) { audio->sound("chime"); }
+                completionBonusRequest=true;close.mLabel=properties.string("END_GAME");close.mDisabled=false;
+            }
+            r.complete=true;
+        }
+    }
+    void drawRex(SdlUiGraphics& field) {
+        if(!rex) { return; }const auto& r=*rex;const int x=4873-scroll;
+        const SDL_Color white{255,255,255,200};
+        const auto crack=[&](int cx,int cy) { r.crack.drawRegion(field,r.crack.bounds(),x+cx-r.crack.bounds().w/2,cy-r.crack.bounds().h/2,white); };
+        if(r.pieces<4) { crack(245,210); }
+        if(r.pieces<3) { crack(215,270); }
+        if(r.pieces<2) { crack(285,250); }
+        if(r.pieces<1) {
+            r.hole.draw(field,x+235-r.hole.bounds().w/2,240-r.hole.bounds().h/2);
+            constexpr int cells[]={0,1,2,3,4,5,6,7,8,9,3,2,1,10,11,12,13,12,11};
+            const int cell=cells[int(r.frame)];
+            r.attack.drawRegion(field,{cell%7*125,cell/7*216,125,216},x+245-125/2,240-216/2);
+        }
+        if(r.complete) {
+            const auto& title=properties.string("CONGRATULATIONS");const int width=announcement.StringWidth(title);
+            // Legacy image-font coordinates are glyph top-left, not baselines.
+            field.SetFont(&announcement);field.SetColor({0,0,0,255});field.DrawString("Congratulations!",247-width/2,62+announcement.GetAscent());
+            field.SetColor({255,255,150,255});field.DrawString(title,245-width/2,60+announcement.GetAscent());
+            field.SetFont(&font);
+            const auto line=[&](const char* key,int baseline) {
+                const auto& text=properties.string(key);const int left=245-font.StringWidth(text)/2;
+                field.SetColor({0,0,0,255});field.DrawString(text,left+2,baseline+2);
+                field.SetColor({255,255,150,255});field.DrawString(text,left,baseline);
+            };
+            line("YOU_HAVE_BEATEN_THE_FOSSIL_CHALLENGE1",110);line("YOU_HAVE_BEATEN_THE_FOSSIL_CHALLENGE2",132);line("SCORE_TENK_BONUS_POINTS",370);
+        }
+    }
     void draw()
     {
         SdlUiGraphics field(renderer,150,0); field.ClipRect(0,0,490,480);
@@ -126,6 +196,7 @@ struct FossilMuseum::Impl : Sexy::ButtonListener {
             }
             if(reveal && id==collection.currentFossil) { glow->drawRegion(field,glow->bounds(),x,top,{255,255,255,Uint8(glowAlpha)}); }
         }
+        drawRex(field);
         host.draw(renderer);
     }
 };
@@ -150,10 +221,13 @@ void FossilMuseum::update(bool freeze336)
     auto& p=*impl_;++p.clock;
     p.host.update();
     if(!freeze336) {
+        p.updateRex();
         p.y=int(double(p.y)*0.9);
         if(p.reveal) {
             if(p.wait>0) { p.glowAlpha=std::min(255,p.glowAlpha+4); }
-            else { p.alpha=std::min(255,p.alpha+3);p.glowAlpha=std::max(0,p.glowAlpha-3); }
+            else { p.alpha=std::min(255,p.alpha+3);p.glowAlpha=std::max(0,p.glowAlpha-3);
+                if(p.alpha==252 && p.collection.currentPart==3) { p.close.mDisabled=false; }
+            }
         }
         if(p.y==0) { p.wait=std::max(0,p.wait-1); }
     }
@@ -169,12 +243,10 @@ void FossilMuseum::setPage(int value) { impl_->scroll=std::max(0,value); }
 void FossilMuseum::revealCollectedFragment()
 {
     auto& p=*impl_;
-    if(p.collection.currentFossil==15 && p.collection.currentPart==3) {
-        throw std::invalid_argument("Final Museum Rex/BEWARE animation is not implemented");
-    }
     p.scroll=std::max(0,positions[p.collection.currentFossil].x-245+p.specimens[std::size_t(p.collection.currentFossil)]->width/2);
     p.y=480;p.reveal=true;p.alpha=0;p.glowAlpha=0;p.wait=64;
     p.close.mLabel=p.properties.string(p.collection.currentPart<3 ? "CONTINUE_TO_NEXT_FRAGMENT" : "CONTINUE_TO_NEXT_FOSSIL");
+    if(p.collection.currentFossil==15 && p.collection.currentPart==3) { p.close.mLabel=p.properties.string("BEWARE");p.close.mDisabled=true; }
 }
 bool FossilMuseum::revealing() const { return impl_->reveal; }
 int FossilMuseum::entranceY() const { return impl_->y; }
@@ -186,3 +258,16 @@ bool FossilMuseum::capturing() const { return impl_->capture; }
 SDL_Rect FossilMuseum::closeBounds() const { return bounds(impl_->close); }
 SDL_Rect FossilMuseum::leftBounds() const { return bounds(impl_->left); }
 SDL_Rect FossilMuseum::rightBounds() const { return bounds(impl_->right); }
+
+bool FossilMuseum::takeRexStartRequest() { const bool value=impl_->rexStartRequest;impl_->rexStartRequest=false;return value; }
+bool FossilMuseum::takeCompletionBonusRequest() { const bool value=impl_->completionBonusRequest;impl_->completionBonusRequest=false;return value; }
+void FossilMuseum::setAudio(AudioSink* audio) { impl_->audio=audio; }
+bool FossilMuseum::closeEnabled() const { return !impl_->close.mDisabled; }
+const std::string& FossilMuseum::closeLabel() const { return impl_->close.mLabel; }
+bool FossilMuseum::hasRex() const { return bool(impl_->rex); }
+bool FossilMuseum::rexActive() const { return bool(impl_->rex); }
+bool FossilMuseum::rexComplete() const { return impl_->rex && impl_->rex->complete; }
+int FossilMuseum::rexDelay() const { return impl_->rex ? impl_->rex->delay : 0; }
+int FossilMuseum::rexPiecesRemaining() const { return impl_->rex ? impl_->rex->pieces : 0; }
+int FossilMuseum::rexCrackTicks() const { return impl_->rex ? impl_->rex->crackTicks : 0; }
+float FossilMuseum::rexFrame() const { return impl_->rex ? impl_->rex->frame : 0; }

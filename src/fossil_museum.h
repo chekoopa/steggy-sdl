@@ -24,6 +24,19 @@ public:
     void update(bool freeze336 = false);
     void draw();
     bool takeCloseRequest();
+    // Native terminal BEWARE creates a Rex controller; only END_GAME closes.
+    bool takeRexStartRequest();
+    bool takeCompletionBonusRequest();
+    void setAudio(AudioSink* audio); // Transient; attaching never replays events.
+    bool closeEnabled() const;
+    const std::string& closeLabel() const;
+    bool hasRex() const; // Remains true after the ending animation completes.
+    bool rexActive() const;
+    bool rexComplete() const;
+    int rexDelay() const;
+    int rexPiecesRemaining() const;
+    int rexCrackTicks() const;
+    float rexFrame() const;
     int page() const;
     void setPage(int value); // 0x42C050: clamp negative offsets to zero.
     void revealCollectedFragment(); // Automatic collection entry 0x42D000.
