@@ -47,6 +47,7 @@ def verify(archive, assets=None):
     # Restrict only the child processes' PATH. DLLs must come from the ZIP or
     # Windows; the compiler and MSYS2 SDK are unavailable through PATH here.
     env = os.environ.copy()
+    env["SDL_AUDIODRIVER"] = "dummy"
     windows = Path(os.environ["SystemRoot"])
     env["PATH"] = str(windows / "System32") + os.pathsep + str(windows)
     results = []

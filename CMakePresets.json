@@ -26,6 +26,7 @@
     {
       "name": "windows-x64-debug",
       "configurePreset": "windows-x64-debug",
+      "environment": { "SDL_AUDIODRIVER": "dummy" },
       "output": { "outputOnFailure": true }
     }
   ]

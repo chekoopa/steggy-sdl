@@ -11,6 +11,7 @@
 #include "endless_score.h"
 #include <functional>
 #include <utility>
+struct AudioSink;
 
 struct WhirleyScoreAward { int x, y; unsigned raw = 25; bool allowCombo = true; };
 
@@ -26,7 +27,10 @@ public:
     void update();
     void aim(int pointerX, int pointerY); // Coordinates local to the 490x480 field.
     EndlessShotRequest click();
-    void setPaused(bool value) { paused_ = value; }
+    void setPaused(bool value) { paused_ = value; syncAudioLoops(); }
+    void setAudio(AudioSink*);
+    void suspendAudio(bool value) { audioSuspended_ = value; syncAudioLoops(); }
+    void setResultsAudio(bool value) { audioResults_ = value; syncAudioLoops(); }
     bool paused() const { return paused_; }
     bool isTutorial() const { return tutorial_; }
     void resetForTutorialSection(); // Replaces the game, retaining application RNG and width phase.
@@ -36,7 +40,7 @@ public:
     std::uint64_t whirleysShot() const { return whirleysShot_; }
     const std::vector<WhirleyScoreAward>& whirleyAwards() const { return whirleyAwards_; }
     int whirleySpeedRank() const { return whirleySpeedRank_; }
-    void setGates(EndlessShotGates value) { gates_ = value; }
+    void setGates(EndlessShotGates value) { gates_ = value; syncAudioLoops(); }
     EndlessShotGates gates() const;
     const EndlessShotGates& scriptGates() const { return gates_; } // Excludes derived swap/loss gates.
     unsigned bonusMask() const { return bonusMask_; }
@@ -104,7 +108,10 @@ private:
     void destroyEgg(const RemovedEgg& egg, bool destroyed);
     void destroyAirborneEgg(int x, int y, unsigned type);
     void resolveImpact(const EndlessImpact& impact);
-    void updateEffects();
+    unsigned updateEffects();
+    void sound(const char*) const;
+    void reactTank(unsigned);
+    void syncAudioLoops();
     void addScorePopups(const EggResolution* resolution = nullptr, std::optional<std::pair<int,int>> origin = {});
     EggRandom random_;
     EndlessField field_;
@@ -143,4 +150,7 @@ private:
     std::vector<FallingDynamite> fallingDynamites_;
     std::vector<EndlessImpact> impacts_;
     std::vector<RemovedEgg> crushed_;
+    AudioSink* audio_ = nullptr;
+    bool audioSuspended_ = false, audioResults_ = false;
+    std::optional<bool> publishedGrind_,publishedTickTock_;
 };

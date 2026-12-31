@@ -94,6 +94,26 @@ void bombDrawAndOrder() {
     expect(a.randomPreview()==std::make_pair(selection,fallback),"Bomb failed mandatory Tank draw after two idle-eye MT draws");
     expect(audio.events==std::vector<std::string>{"explosion","kaboom"}&&a.tank().wordFrame()==3,"Bomb sound order or forced native kaboom phrase differs");
 }
+void occupiedBombTargets() {
+    TimeTrialRuntime a(2,819),b(2,819);Audio audio;a.setAudio(&audio);
+    for(auto* game:{&a,&b}) {
+        field(*game);game->placeScriptedEgg({6,0},1);game->placeScriptedEgg({7,0},2);game->placeScriptedEgg({5,0},4);
+        for(const auto p:{EggCellPosition{6,0},EggCellPosition{7,0}}) {
+            expect(game->editField().hatchMarks.mark(game->editField().grid,p,1400),"Occupied bomb fixture could not mark a real target");
+        }
+        game->shots().reset(QueuedEgg{0,0},QueuedEgg{2,0});game->aim(250,30);
+        expect(game->click().flightId.has_value(),"Occupied bomb fixture did not launch");stageBeforeImpact(*game,0);
+    }
+    const auto original=a.field().grid;a.update();b.update();same(a,b);
+    expect(a.impacts().size()==1&&a.impacts()[0].resolution.bombHits>=2,"Bomb fixture missed occupied targets");
+    const auto& resolution=a.impacts()[0].resolution;std::vector<std::string> expected{"explosion","kaboom"};unsigned marked=0;
+    for(const auto p:resolution.bombTargets) { expected.emplace_back("explosion");if(original.cell(p.column,p.row)&0x100u) { expected.emplace_back("mama1");++marked; } }
+    expect(marked==2&&audio.events==expected,"Occupied bomb target explosion did not precede its own mama/debris callback");
+    expect(a.explosions().size()==resolution.bombTargets.size()+1&&a.shells().size()>=8,"Bomb target fixture lost its actual flashes/shells");
+    expect(a.explosions()[1].drawOrder<a.shells()[0].drawOrder&&a.explosions()[2].drawOrder>a.shells()[3].drawOrder,"Bomb target scene order batches all flashes ahead of target debris");
+    const auto count=audio.events.size();a.setPaused(true);b.setPaused(true);a.update();b.update();same(a,b);
+    expect(audio.events.size()==count,"Paused bomb impact repeated occupied-target sounds");
+}
 void simultaneousImpacts() {
     TimeTrialRuntime a(2,941),b(2,941);Audio audio;a.setAudio(&audio);
     for(auto* game:{&a,&b}) {
@@ -142,7 +162,7 @@ void importedAlert(const std::filesystem::path& data) {
 }
 int main(int argc,char** argv) {
     try { expect(argc==1||argc==2,"Expected optional original data directory");
-        variantsAndRestore();dangerSpeech();bombDrawAndOrder();simultaneousImpacts();markedRewardOrder();
+        variantsAndRestore();dangerSpeech();bombDrawAndOrder();occupiedBombTargets();simultaneousImpacts();markedRewardOrder();
         if(argc==2) { importedAlert(std::filesystem::u8path(argv[1])); }
         std::cout<<"Time Trial callback SFX order, four Tank voices, bomb RNG, simultaneous impacts and transient audio restore passed\n";return 0;
     } catch(const std::exception& e) { std::cerr<<e.what()<<'\n';return 1; }

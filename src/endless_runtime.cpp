@@ -1,4 +1,5 @@
 #include "endless_runtime.h"
+#include "audio_sink.h"
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
@@ -34,9 +35,12 @@ void EndlessRuntime::resetForTutorialSection()
     const auto phase = widthPhase_;
     const auto generation = sectionResetCount_+1;
     auto measure = std::move(scoreMeasure_);
+    auto* audio = audio_;const bool suspended = audioSuspended_;
+    setAudio(nullptr);
     *this = EndlessRuntime(1,random_,true);
     widthPhase_ = phase; sectionResetCount_ = generation;
     scoreMeasure_ = std::move(measure);
+    audioSuspended_ = suspended;setAudio(audio);
 }
 std::optional<QueuedEgg> EndlessRuntime::nextCharge()
 {
@@ -129,7 +133,9 @@ void EndlessRuntime::destroyEgg(const RemovedEgg& egg, bool destroyed)
     debris_.destroy(x,y,egg.cell,bonusMask_,[this] { return random_.fallback(); },[this] { return nextSceneOrder_++; },[&] {
         const auto target = bonusTarget();
         bonuses_.collectTo(egg,field_.grid,field_.width,target.first,target.second,nextSceneOrder_++);
+        sound("popbonus");
     });
+    if (egg.cell&0x100u) { sound("mama1"); }
     const auto type = egg.cell&255;
     if (type >= 1 && type <= 20) {
         for (unsigned piece = 0; piece < 4; ++piece) {
@@ -142,13 +148,13 @@ void EndlessRuntime::destroyEgg(const RemovedEgg& egg, bool destroyed)
 void EndlessRuntime::resolveImpact(const EndlessImpact& impact)
 {
     if (impact.state == EggFlight::State::Intercepted) {
+        sound("breakegg");
         destroyAirborneEgg(impact.worldX,impact.worldY,impact.type);
         return;
     }
-    const auto next = [this] { return random_.fallback(); };
     const bool bomb = impact.type == 0 && impact.state == EggFlight::State::Detonated;
     if (bomb) {
-        tank_.react(100,dangerTicks_ != 0,next);
+        sound("explosion");reactTank(100);
         const auto explode = [&](EggCellPosition p, bool large) {
             const int x = 250-field_.width/2+p.column*33+(p.row%2 ? 16 : 0)+16;
             const int y = int(double(field_.grid.originY)+p.row*33)+16;
@@ -156,10 +162,21 @@ void EndlessRuntime::resolveImpact(const EndlessImpact& impact)
             explosions_.back().update();
         };
         explode(impact.cell,true);
-        for (const auto p : impact.resolution.bombTargets) { explode(p,false); }
+        for (const auto p : impact.resolution.bombTargets) {
+            explode(p,false);sound("explosion");
+            const auto egg=std::find_if(impact.resolution.matched.begin(),impact.resolution.matched.end(),[&](const auto& value) {
+                return value.position.column==p.column && value.position.row==p.row;
+            });
+            if (egg!=impact.resolution.matched.end()) { destroyEgg(*egg,true); }
+        }
+    } else {
+        if (impact.state==EggFlight::State::Attached && impact.resolution.matched.size()>=3) {
+            sound("breakegg");sound("explosion");
+            if (bonusMask_&14) { sound("scoremultiplier"); }
+        }
+        for (const auto& egg : impact.resolution.matched) { destroyEgg(egg,true); }
     }
-    for (const auto& egg : impact.resolution.matched) { destroyEgg(egg,true); }
-    if (!bomb && !impact.resolution.matched.empty()) { tank_.react(unsigned(impact.resolution.matched.size()),dangerTicks_ != 0,next); }
+    if (!bomb && !impact.resolution.matched.empty()) { reactTank(unsigned(impact.resolution.matched.size())); }
     for (const auto& egg : impact.resolution.detached) {
         falling_.emplace_back(egg,field_.grid,field_.width); falling_.back().sceneOrder = nextSceneOrder_++;
         removeDynamite(egg.position,false);
@@ -211,7 +228,7 @@ void EndlessRuntime::destroyAirborneEgg(int x, int y, unsigned type)
         if (!shells_.back().update()) { shells_.pop_back(); }
     }
 }
-void EndlessRuntime::updateEffects()
+unsigned EndlessRuntime::updateEffects()
 {
     // The carrier requests its next egg before expired hatchlings grant a
     // coalesced game+264=20 reward. It becomes eligible on a later request.
@@ -221,6 +238,7 @@ void EndlessRuntime::updateEffects()
         list.erase(std::remove_if(list.begin(),list.end(),[](auto& item) { return !item.update(); }),list.end());
     };
     update(explosions_); update(shells_); update(fallingDynamites_); update(falling_);
+    return rewards;
 }
 void EndlessRuntime::sampleGrid()
 {
@@ -229,7 +247,7 @@ void EndlessRuntime::sampleGrid()
     cachedBottom_ = int(int(double(grid.lastRow)*33.0-16.0)+double(grid.originY));
     if (cachedBottom_ <= 352) { dangerTicks_ = 0; }
     else {
-        if (dangerTicks_ == 0) { flash_ = true; flashTicks_ = 0; }
+        if (dangerTicks_ == 0) { flash_ = true; flashTicks_ = 0; grid.serializedTail[21] = 1; }
         ++dangerTicks_;
     }
     if (++flashTicks_ > 25) { flashTicks_ = 0; flash_ = !flash_; }
@@ -248,6 +266,7 @@ void EndlessRuntime::sampleGrid()
         }
         // 0x416F16 masks the baby/bonus bits before crushing effects.
         for (const auto& egg : crushed_) { destroyEgg({egg.position,egg.cell&255},false); }
+        if (!crushed_.empty()) { sound("breakegg"); }
         return;
     }
     // 0x4174C0 counts ordinary cells in the last eleven rows, trims the
@@ -280,10 +299,15 @@ void EndlessRuntime::update()
     ++ticks_; impacts_.clear(); crushed_.clear(); whirleyAwards_.clear(); comboAnnouncements_.clear();
     // The existing game+324 controller is updated before the mode stage.
     // Endless creates it only after reaching GameOver, with initial tick zero.
-    if (!tutorial_ && motion_.phase() == EndlessMotion::Phase::GameOver) { ++gameOverTicks_; }
+    if (!tutorial_ && motion_.phase() == EndlessMotion::Phase::GameOver) {
+        ++gameOverTicks_;
+        if(gameOverTicks_==125) { sound("inchypop"); }
+        if(gameOverTicks_==175) { sound("xgameover"); }
+    }
     const auto next = [this] { return random_.fallback(); };
     pointAwards_ = bonuses_.updateActive(65); bonusMask_ = bonuses_.mask();
     for (const auto& award : pointAwards_) {
+        sound("scoremultiplier");
         scoring_.awardPointBonus(award.type,award.multiplierMask);
         addScorePopups();
         const auto target = bonusTarget();
@@ -296,19 +320,22 @@ void EndlessRuntime::update()
     shots_.beginTick();
     shots_.updateFeeder([this] { return nextCharge(); },motion_.phase() == EndlessMotion::Phase::GameOver,
         motion_.phase() != EndlessMotion::Phase::Playing,shots_.started());
+    if (shots_.feeder().alertSound()) { sound("alert"); }
     tank_.update(next);
-    updateEffects();
+    const auto rewards=updateEffects();
     field_.hatchMarks.updateWithPeriod(field_.grid,field_.width,field_.hatchPeriodTicks,next);
     field_.dynamites.update();
     sampleGrid();
     motion_.updateEntrance(field_.grid);
     if (shots_.started() && motion_.phase() != EndlessMotion::Phase::GameOver) { ++gameTime_; }
     impacts_ = shots_.updateFlights(field_.grid,field_.width,[&](StompedGrid& grid, const EggFlight& egg) {
+        sound("egglands");
         placeGeneratedEgg(grid,field_.dynamites,egg.landing(),egg.type(),egg.bonus(),next);
     },[this](const EndlessImpact& impact) { resolveImpact(impact); },[this](int x, int y, bool preview) {
         for (auto& bird : whirleys_) { const int kind = int(bird.probe(x,y,!preview)); if (kind) { return kind; } }
         return 0;
     });
+    for (unsigned pending=rewards;pending;--pending) { sound("reward"); }
     // Common game+232 follows projectile callbacks. Whirley runs later in
     // Endless Update, so its newborn popup waits until the next common tick.
     scorePopups_.erase(std::remove_if(scorePopups_.begin(),scorePopups_.end(),
@@ -318,6 +345,7 @@ void EndlessRuntime::update()
     if (!tutorial_ && gameOverTicks_ == 350 && !resultScore_) { resultScore_ = score(); }
     whirleySpeedRank_ = std::max(1,whirleySpeedRank_);
     field_.descent.update(field_.grid.originY,cachedBottom_);
+    syncAudioLoops(); // Native Grind check precedes the mode's geometry/birds.
     // Native 0x40D7B0 alternates this geometry stage even before the first shot.
     // Widen and Narrow are independent tests, in that order, with /2 truncation
     // coming from the current width rather than a separate moved center.
@@ -331,6 +359,7 @@ void EndlessRuntime::update()
         const auto events = bird.update(field_.center,field_.width/2);
         if (events.shot) {
             destroyAirborneEgg(events.shotEggCenter.x,events.shotEggCenter.y,bird.eggType());
+            sound("whirleyhit");
             whirleyAwards_.push_back({events.shotEggCenter.x,events.shotEggCenter.y-50,25,true});
             scoring_.awardWhirley(bonusMask_);
             addScorePopups(nullptr,std::make_pair(events.shotEggCenter.x,events.shotEggCenter.y-50));
@@ -347,15 +376,54 @@ void EndlessRuntime::update()
     }
     whirleys_.erase(std::remove_if(whirleys_.begin(),whirleys_.end(),[](const auto& bird) { return !bird.alive(); }),whirleys_.end());
     kroneyEvents_ = kroney_.update(shots_.started(),motion_.phase() == EndlessMotion::Phase::Playing ? 0 : 1);
+    if (kroneyEvents_.threeSecondWarning) { sound("whirleysiren"); }
+    if (kroneyEvents_.alarm==Kroney::Alarm::First) { sound("xwhirleyscoming1"); }
+    else if (kroneyEvents_.alarm==Kroney::Alarm::Second) { sound("xwhirleyscoming2"); }
+    else if (kroneyEvents_.alarm==Kroney::Alarm::Alternate) { sound("xtimesrunningout"); }
+    syncAudioLoops(); // Kroney's clock loop follows its warning/alarm callbacks.
     if (kroneyEvents_.elapsed) {
         ++kroneyElapsedEvents_;
         whirleys_.push_back(Whirley::spawn(field_.center,field_.width/2,whirleySpeedRank_,field_.grid.eggTypeLimit()+1,next));
+    }
+    if (shots_.started() && motion_.phase()==EndlessMotion::Phase::Playing && field_.grid.serializedTail[21]) {
+        field_.grid.serializedTail[21]=0;sound("aooga");
     }
     const auto move = motion_.finishTick(field_,shots_.started(),dangerTicks_,next);
     if (move.beganGameOver) { recoilY_ = 60; }
     // Collection icons live in game+208, after projectile-created effects.
     // A just-created icon consumes its first of 20 updates on this same tick.
     bonuses_.updateScene();
+    syncAudioLoops();
+}
+void EndlessRuntime::sound(const char* name) const
+{
+    if (audio_ && !audioSuspended_) { audio_->sound(name); }
+}
+void EndlessRuntime::reactTank(unsigned count)
+{
+    tank_.react(count,dangerTicks_!=0,[this] { return random_.fallback(); });
+    if (tank_.pose()==Tank::Pose::Speaking) {
+        constexpr const char* names[]={"","fireinthehole","charge","kaboom","blastit"};
+        sound(names[tank_.wordFrame()]);
+    }
+}
+void EndlessRuntime::setAudio(AudioSink* audio)
+{
+    if (audio_!=audio) {
+        if (audio_) { audio_->loop(SoundLoop::Grind,false);audio_->loop(SoundLoop::TickTock,false); }
+        audio_=audio;publishedGrind_.reset();publishedTickTock_.reset();
+    }
+    syncAudioLoops();
+}
+void EndlessRuntime::syncAudioLoops()
+{
+    if (!audio_) { return; }
+    const bool running=!audioSuspended_ && (audioResults_ || (!paused_ && gates_.countdown336<=0 && !gates_.dialog340));
+    const auto publish=[&](SoundLoop kind,bool active,std::optional<bool>& previous) {
+        if (!previous || *previous!=active) { audio_->loop(kind,active);previous=active; }
+    };
+    publish(SoundLoop::Grind,running && (bonusMask_&0x70u),publishedGrind_);
+    publish(SoundLoop::TickTock,running && kroney_.soundLoopDesired(),publishedTickTock_);
 }
 int EndlessRuntime::takeDrawRecoil()
 {

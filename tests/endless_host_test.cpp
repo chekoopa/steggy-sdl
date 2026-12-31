@@ -14,8 +14,11 @@ SDL_Event key(SDL_Keycode k) { SDL_Event e{};e.type=SDL_KEYDOWN;e.key.windowID=1
 bool sameRandom(EggRandom a,EggRandom b) { for(unsigned i=0;i<64;++i) { if(a.range(20)!=b.range(20) || a.fallback()!=b.fallback()) { return false; } }return true; }
 struct Audio : AudioSink {
     std::vector<std::string> sounds;std::vector<MusicCue> musicEvents;
+    std::vector<std::pair<SoundLoop,bool>> loops;
     void sound(const char* name) override { sounds.emplace_back(name); }
     void music(MusicCue cue) override { musicEvents.push_back(cue); }
+    void loop(SoundLoop which,bool active) override { loops.emplace_back(which,active); }
+    bool active(SoundLoop which) const { for(auto i=loops.rbegin();i!=loops.rend();++i) { if(i->first==which) { return i->second; } }return false; }
     unsigned count(const char* name) const { return unsigned(std::count(sounds.begin(),sounds.end(),name)); }
     unsigned count(MusicCue cue) const { return unsigned(std::count(musicEvents.begin(),musicEvents.end(),cue)); }
 };
@@ -43,7 +46,7 @@ int main(int argc,char** argv) {
         const auto output=std::filesystem::u8path(argv[2]);std::filesystem::create_directories(output);
         EggRandom continued(51,31671);for(unsigned i=0;i<23;++i) { continued.range(20);continued.fallback(); }
         auto actor=std::make_shared<ComboAnnouncements>();actor->enableBlink();auto scores=HighScoreTable::defaults(HighScoreMode::Endless);
-        EndlessRuntime reference(2,continued,false);EndlessHost host(renderer.get(),1,resources,continued,2,actor,scores);ComboAnnouncements expectedActor=*actor;Audio audio;host.setAudio(&audio);
+        Audio audio;EndlessRuntime reference(2,continued,false);EndlessHost host(renderer.get(),1,resources,continued,2,actor,scores);ComboAnnouncements expectedActor=*actor;host.setAudio(&audio);
         expect(host.gameMode()==GameMode::Endless && host.difficulty()==2 && !host.game().isTutorial() && sameRandom(host.randomState(),reference.randomState()),"Endless host reseeded or selected the wrong mode/difficulty");
         for(unsigned i=0;i<120;++i) {
             expectedActor.update([](unsigned) {},[&] { return reference.visualRandom()->Next(); });reference.update();host.update();
@@ -147,6 +150,27 @@ int main(int argc,char** argv) {
         expect(!replay.results() && replay.game().score()==0 && replay.game().comboIndex()==-1 && replay.game().gameTime()==0 && !replay.game().started() &&
             replay.game().field().grid.cells==replayReference.field().grid.cells && sameRandom(replay.randomState(),replayReference.randomState()),"Fresh Replay did not continue app RNG into a new native Endless game");
         expect(audio.count(MusicCue::GameStart)==0,"Host invented constructor/Replay GameStart music");
+        Audio loopAudio,replacement;
+        {
+            EndlessHost loops(renderer.get(),1,resources,EggRandom(19,751),2);loops.setAudio(&loopAudio);loops.handleEvent(key(SDLK_UNKNOWN),true);
+            loops.game().editKroney().setDuration(4);for(unsigned i=0;i<49;++i) { loops.update(); }
+            expect(loopAudio.active(SoundLoop::TickTock),"Host did not forward unstarted Kroney TickTock");
+            const auto time=loops.game().ticks();const auto rng=loops.randomState();loops.setModalPaused(true);
+            expect(!loopAudio.active(SoundLoop::TickTock),"Owner modal did not silence host loops");loops.update();
+            expect(loops.game().ticks()==time && sameRandom(loops.randomState(),rng),"Modal loop suppression advanced game/MT");
+            loops.setModalPaused(false);expect(loopAudio.active(SoundLoop::TickTock),"Closing owner modal lost native loop state");
+            loops.handleEvent(key(SDLK_UNKNOWN),false);expect(!loopAudio.active(SoundLoop::TickTock),"Focus loss leaked host loops");
+            loops.handleEvent(key(SDLK_UNKNOWN),true);expect(loopAudio.active(SoundLoop::TickTock),"Focus regain did not restore host loops");
+            loops.suspendInput();expect(!loopAudio.active(SoundLoop::TickTock),"Capture suspension leaked loops");loops.handleEvent(key(SDLK_UNKNOWN),true);
+            loops.handleEvent(key(SDLK_SPACE),true);expect(!loopAudio.active(SoundLoop::TickTock),"Manual pause did not silence host loops");
+            loops.handleEvent(key(SDLK_SPACE),true);expect(loopAudio.active(SoundLoop::TickTock),"Manual unpause lost native loop state");
+            loops.setAudio(&replacement);expect(!loopAudio.active(SoundLoop::TickTock) && replacement.active(SoundLoop::TickTock) && replacement.sounds.empty(),"Host sink replacement leaked old audio or replayed one-shots");
+            loops.handleEvent(mouse(SDL_MOUSEBUTTONDOWN,{24,148,104,54}),true);loops.handleEvent(mouse(SDL_MOUSEBUTTONUP,{24,148,104,54}),true);
+            expect(loops.takeNewGameRequest() && !replacement.active(SoundLoop::TickTock),"Pending owner request did not silence native loops");
+            loops.handleEvent(key(SDLK_UNKNOWN),true);expect(replacement.active(SoundLoop::TickTock),"Canceled owner request failed to restore loops");
+            expect(loops.game().ticks()==time && sameRandom(loops.randomState(),rng),"Host audio-only lifecycle changed simulation/RNG");
+        }
+        expect(!replacement.active(SoundLoop::TickTock) && !replacement.active(SoundLoop::Grind),"Host destruction leaked bound loops");
         std::cout<<"Endless host native input, shared MT, real combo/baby, natural loss, Inchy/results clocks, modal/input cancellation and fresh Replay passed\n";return 0;
     } catch(const std::exception& e) { std::cerr<<e.what()<<'\n';return 1; }
 }

@@ -59,13 +59,17 @@ struct TutorialHost::Impl : Sexy::ButtonListener {
         },[](EggRandom continued) { return std::make_unique<TimeTrialRuntime>(2,std::move(continued),true); });
         endlessView=std::make_unique<EndlessView>(renderer,resources);overlay.sync(*teaching);
     }
-    ~Impl() { if(audio) { audio->loop(SoundLoop::Grind,false);audio->loop(SoundLoop::Rumble,false); } }
+    ~Impl() {
+        teaching->runtime().setAudio(nullptr);
+        if(audio) { audio->loop(SoundLoop::Grind,false);audio->loop(SoundLoop::Rumble,false);audio->loop(SoundLoop::TickTock,false); }
+    }
     bool pending() const { return newGameRequest || exitRequest || optionsRequest; }
     void ButtonDepress(int id) override {
         if(id==0) { newGameRequest=true; }else if(id==1) { optionsRequest=true; }else if(id==2) { exitRequest=true; }
     }
     void cancelInput() {
         inputActive=false;
+        teaching->runtime().suspendAudio(true);
         controls.setFocused(false);overlay.handleEvent(SDL_Event{},false);
         if(teaching->fossil() && !teaching->timeTrial()) { teaching->fossil()->handleMuseumEvent(SDL_Event{},false); }
     }
@@ -89,7 +93,7 @@ struct TutorialHost::Impl : Sexy::ButtonListener {
     bool event(const SDL_Event& e,bool focused) {
         controls.setFocused(focused && !modal);
         if(!focused || modal) { cancelInput();return false; }
-        inputActive=true;
+        inputActive=true;teaching->runtime().suspendAudio(false);
         if(teaching->completed() || pending()) { return true; }
         if(e.type==SDL_MOUSEMOTION && e.motion.windowID==windowId) { screenX=e.motion.x;screenY=e.motion.y; }
         else if((e.type==SDL_MOUSEBUTTONDOWN || e.type==SDL_MOUSEBUTTONUP) && e.button.windowID==windowId) { screenX=e.button.x;screenY=e.button.y; }
@@ -104,7 +108,9 @@ struct TutorialHost::Impl : Sexy::ButtonListener {
         }
         if(e.type==SDL_MOUSEBUTTONDOWN && e.button.windowID==windowId && e.button.button==SDL_BUTTON_LEFT &&
             e.button.x>=150 && e.button.x<640 && e.button.y>=0 && e.button.y<480) {
-            pointerX=e.button.x-150;pointerY=e.button.y;teaching->aim(pointerX,pointerY);teaching->click();return true;
+            pointerX=e.button.x-150;pointerY=e.button.y;teaching->aim(pointerX,pointerY);
+            if(teaching->click() && audio && !teaching->stomped()) { audio->sound("rubbershot"); }
+            return true;
         }
         if(e.type==SDL_MOUSEBUTTONUP && e.button.windowID==windowId && e.button.x>=150 && e.button.x<640) { return true; }
         return controls.cursorKind()!=0;
@@ -122,6 +128,11 @@ struct TutorialHost::Impl : Sexy::ButtonListener {
         const auto visual=teaching->activeVisualRandom();
         actor->update([this](unsigned rank) { if(audio) { audio->sound(ComboAnnouncements::sound(rank)); } },[&] { return visual->Next(); });
         teaching->update();overlay.sync(*teaching);controls.update();
+        if(teaching->stomped() || teaching->fossil() || teaching->timeTrial()) {
+            teaching->runtime().setAudio(nullptr);
+        } else {
+            teaching->runtime().setAudio(audio ? &gameAudio : nullptr);
+        }
         if(generation!=teaching->gameGeneration()) {
             // Stomped's native Init already calls show(100). The headless
             // game constructors have no Sidebar owner, so supply that call.
@@ -172,7 +183,11 @@ void TutorialHost::update() { impl_->update(); }
 void TutorialHost::draw(const SidebarPainter& painter) { impl_->draw(painter); }
 void TutorialHost::suspendInput() { impl_->cancelInput(); }
 void TutorialHost::setAudio(AudioSink* audio) {
+    impl_->teaching->runtime().setAudio(nullptr);
     impl_->audio=audio;impl_->gameAudio.target=audio;impl_->controls.setAudio(audio);
+    if(!impl_->teaching->stomped() && !impl_->teaching->fossil() && !impl_->teaching->timeTrial()) {
+        impl_->teaching->runtime().setAudio(audio ? &impl_->gameAudio : nullptr);
+    }
     if(impl_->teaching->stomped() && !impl_->teaching->fossil() && !impl_->teaching->timeTrial()) {
         impl_->teaching->stomped()->setAudio(audio ? &impl_->gameAudio : nullptr);
     }
@@ -180,12 +195,13 @@ void TutorialHost::setAudio(AudioSink* audio) {
 void TutorialHost::setModalPaused(bool value)
 {
     impl_->modal=value;
+    impl_->teaching->runtime().suspendAudio(value);
     if(impl_->teaching->stomped() && !impl_->teaching->fossil() && !impl_->teaching->timeTrial()) {
         impl_->teaching->stomped()->setModalPaused(value);
     }
     if(value) {
         impl_->cancelInput();
-        if(impl_->audio) { impl_->audio->loop(SoundLoop::Grind,false);impl_->audio->loop(SoundLoop::Rumble,false); }
+        if(impl_->audio) { impl_->audio->loop(SoundLoop::Grind,false);impl_->audio->loop(SoundLoop::Rumble,false);impl_->audio->loop(SoundLoop::TickTock,false); }
     }
 }
 bool TutorialHost::modalPaused() const { return impl_->modal; }

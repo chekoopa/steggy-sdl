@@ -38,7 +38,7 @@ int main(int argc, char** argv)
         expect(argc == 2 || argc == 3,"Expected build directory and optional original data");
         SDL_SetMainReady(); SDL_setenv("SDL_AUDIODRIVER","dummy",1);
         Directory directory(std::filesystem::u8path(argv[1]));
-        for (const char* name : {"click.wav","cached_grind.wav","footfallrumble.wav"}) { silentWave(directory.path/"sounds"/name); }
+        for (const char* name : {"click.wav","cached_grind.wav","footfallrumble.wav","ticktock.wav"}) { silentWave(directory.path/"sounds"/name); }
         const ImageLoader resources(directory.path);
         {
             GameAudio audio(resources); expect(audio.available(),"Dummy audio device did not open");
@@ -55,6 +55,10 @@ int main(int argc, char** argv)
             settings.musicVolume = settings.soundVolume = 0; audio.volume(settings);
             expect(Mix_VolumeMusic(-1) == 0 && Mix_Volume(1,-1) == 0,"Mute did not apply to current voices");
             audio.loop(SoundLoop::Grind,false); expect(!Mix_Playing(0) && Mix_Playing(1),"Stopping one loop stopped its neighbor");
+            audio.loop(SoundLoop::TickTock,true);
+            expect(Mix_Playing(2) && Mix_Playing(1),"TickTock did not use an independent reserved channel");
+            audio.loop(SoundLoop::TickTock,false);
+            expect(!Mix_Playing(2) && Mix_Playing(1),"Stopping TickTock stopped another loop");
             audio.music(MusicCue::Silent); expect(!Mix_Playing(-1),"Scene change leaked effect channels");
         }
         SDL_setenv("SDL_AUDIODRIVER","dynomite-test-unavailable",1);
@@ -156,9 +160,18 @@ int main(int argc, char** argv)
             output.nonzero=false;SDL_Delay(100);
             expect(audio.musicOrder()==71 && output.nonzero && std::abs(audio.musicGain(MusicCue::Endless)-.05)<1e-10,
                 "Endless did not decode original Amazonas order71 with its native fade-in");
+            audio.loop(SoundLoop::Grind,true);audio.loop(SoundLoop::TickTock,true);audio.sound("footlands");
             audio.music(MusicCue::GameOver);
             expect(audio.musicGain(MusicCue::Endless)==0 && audio.musicGain(MusicCue::GameOver)==1,
                 "Endless loss retained the gameplay song");
+            expect(Mix_Playing(0) && Mix_Playing(2) && Mix_Playing(-1)>=3,
+                "GameOver music stopped the native field loops or footlands effect");
+            audio.loop(SoundLoop::Grind,false);audio.loop(SoundLoop::TickTock,false);
+            audio.loop(SoundLoop::TickTock,true);
+            expect(Mix_Playing(2),"User TickTock did not decode on its own channel");
+            audio.loop(SoundLoop::TickTock,false);
+            for(const auto* name:{"aooga","whirleysiren","xwhirleyscoming1","xwhirleyscoming2","whirleyhit","xtimesrunningout"}) { audio.sound(name); }
+            expect(audio.loadedEffects()==28,"Endless loop/alarm/hit user assets did not decode");
         }
         SDL_Quit(); std::cout << "Audio device, WAV/cache decode, loops, independent volume and pause passed\n";
         return 0;

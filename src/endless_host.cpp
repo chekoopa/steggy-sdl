@@ -20,7 +20,7 @@ struct EndlessHost::Impl : Sexy::ButtonListener {
     std::unique_ptr<EndlessEndScreen> end;
     AudioSink* audio=nullptr;
     int pointerX=250,pointerY=0,skill;
-    bool modal=false,inputActive=false,newRequest=false,exitRequest=false,optionsRequest=false,replayRequest=false,resultsRequest=false;
+    bool modal=false,inputActive=false,focused=false,newRequest=false,exitRequest=false,optionsRequest=false,replayRequest=false,resultsRequest=false;
     Impl(SDL_Renderer* r,Uint32 id,const ImageLoader& source,EggRandom random,int difficulty,std::shared_ptr<ComboAnnouncements> sharedActor,HighScoreTable table)
         : renderer(r),windowId(id),resources(source),properties(Properties::parse(source.readText("properties/default.xml"))),scores(std::move(table)),
           actor(sharedActor ? sharedActor : std::make_shared<ComboAnnouncements>()),actorView(r,source),runtime(difficulty,std::move(random),false),view(r,source),
@@ -38,26 +38,31 @@ struct EndlessHost::Impl : Sexy::ButtonListener {
         pause.Resize(98,285,26,25);
         controls.add(newGame);controls.add(options);controls.add(exit);controls.add(pause);
     }
+    ~Impl() { runtime.setAudio(nullptr); }
     bool pending() const { return newRequest || exitRequest || optionsRequest || replayRequest; }
-    void cancelInput() { inputActive=false;controls.setFocused(false);if(end) { end->suspendInput(); } }
+    void cancelInput(bool suspend=true) {
+        inputActive=false;controls.setFocused(false);if(end) { end->suspendInput(); }
+        if(suspend) { runtime.suspendAudio(true); }
+    }
     void togglePause() {
         runtime.setPaused(!runtime.paused());
-        pause.setCrops({runtime.paused()?50:0,0,25,24},{runtime.paused()?75:25,0,25,24});cancelInput();
+        pause.setCrops({runtime.paused()?50:0,0,25,24},{runtime.paused()?75:25,0,25,24});cancelInput(false);
     }
     void ButtonDepress(int id) override {
         if(id==0) { newRequest=true; }else if(id==1) { optionsRequest=true; }else if(id==2) { exitRequest=true; }
         else if(id==3) { togglePause(); }
 
     }
-    bool event(const SDL_Event& e,bool focused) {
+    bool event(const SDL_Event& e,bool active) {
+        focused=active;
         controls.setFocused(focused && !modal);
         if(!focused || modal) { cancelInput();return false; }
-        inputActive=true;if(pending()) { return true; }
+        inputActive=true;runtime.suspendAudio(pending());if(pending()) { return true; }
         if(e.type==SDL_KEYDOWN && e.key.windowID==windowId && !e.key.repeat &&
             (e.key.keysym.sym==SDLK_ESCAPE || e.key.keysym.sym==SDLK_SPACE || e.key.keysym.sym==SDLK_p)) { togglePause();return true; }
-        controls.handleEvent(e);if(pending()) { return true; }
+        controls.handleEvent(e);if(pending()) { runtime.suspendAudio(true);return true; }
         if(end) {
-            end->handleEvent(e,true);if(end->takeReplayRequest()) { replayRequest=true; }return true;
+            end->handleEvent(e,true);if(end->takeReplayRequest()) { replayRequest=true;runtime.suspendAudio(true); }return true;
         }
         if(e.type==SDL_MOUSEMOTION && e.motion.windowID==windowId && e.motion.x>=150 && e.motion.x<640) {
             pointerX=e.motion.x-150;pointerY=e.motion.y;runtime.aim(pointerX,pointerY);return true;
@@ -93,12 +98,10 @@ void EndlessHost::Impl::update()
         audio->sound("footlands");audio->music(MusicCue::GameOver);
     }
     if(runtime.motion().phase()==EndlessMotion::Phase::GameOver) {
-        if(audio && runtime.gameOverTicks()==125) { audio->sound("inchypop"); }
-        if(audio && runtime.gameOverTicks()==175) { audio->sound("xgameover"); }
         if(runtime.gameOverTicks()>=350) {
             end=std::make_unique<EndlessEndScreen>(renderer,windowId,resources,properties,
                 EndlessEndStats{runtime.gameTime(),runtime.babiesHatched(),runtime.whirleysShot(),runtime.score(),runtime.bestCombo(),std::size_t(runtime.scoreRank())},scores);
-            end->setAudio(audio);resultsRequest=true;
+            end->setAudio(audio);resultsRequest=true;runtime.setResultsAudio(true);
         }
     }
 }
@@ -120,8 +123,11 @@ bool EndlessHost::handleEvent(const SDL_Event& e,bool focused) { return impl_->e
 void EndlessHost::update() { impl_->update(); }
 void EndlessHost::draw(const SidebarPainter& painter) { impl_->draw(painter); }
 void EndlessHost::suspendInput() { impl_->cancelInput(); }
-void EndlessHost::setAudio(AudioSink* audio) { impl_->audio=audio;impl_->controls.setAudio(audio);if(impl_->end) { impl_->end->setAudio(audio); } }
-void EndlessHost::setModalPaused(bool value) { impl_->modal=value;if(value) { impl_->cancelInput(); } }
+void EndlessHost::setAudio(AudioSink* audio) { impl_->runtime.setAudio(audio);impl_->audio=audio;impl_->controls.setAudio(audio);if(impl_->end) { impl_->end->setAudio(audio); } }
+void EndlessHost::setModalPaused(bool value) {
+    impl_->modal=value;impl_->runtime.suspendAudio(value || !impl_->focused || impl_->pending());
+    if(value) { impl_->cancelInput(); }
+}
 bool EndlessHost::paused() const { return impl_->modal || (impl_->runtime.paused() && !impl_->end); }
 EndlessRuntime& EndlessHost::game() { return impl_->runtime; }
 const EndlessRuntime& EndlessHost::game() const { return impl_->runtime; }

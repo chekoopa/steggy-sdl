@@ -128,11 +128,19 @@ void TimeTrialRuntime::resolveImpact(const EndlessImpact& impact)
             explosions_.back().update();
         };
         explode(impact.cell,true);
-        for (const auto p : impact.resolution.bombTargets) { explode(p,false); }
+        for (const auto p : impact.resolution.bombTargets) {
+            // 0x417020: each occupied target's flash and explosion sound
+            // precede its own 0x415A20 debris/baby callback.
+            explode(p,false);sound("explosion");
+            const auto egg=std::find_if(impact.resolution.matched.begin(),impact.resolution.matched.end(),[&](const auto& item) {
+                return item.position.column==p.column&&item.position.row==p.row;
+            });
+            if(egg!=impact.resolution.matched.end()) { destroyEgg(*egg,true); }
+        }
     } else if(impact.state==EggFlight::State::Attached) {
         if(impact.resolution.matched.size()>=3) { sound("breakegg");sound("explosion"); }
     }
-    for (const auto& egg : impact.resolution.matched) { destroyEgg(egg,true); }
+    if(!bomb) { for (const auto& egg : impact.resolution.matched) { destroyEgg(egg,true); } }
     if (!bomb && !impact.resolution.matched.empty()) { reactTank(unsigned(impact.resolution.matched.size())); }
     for (const auto& egg : impact.resolution.detached) {
         falling_.emplace_back(egg,field_.grid,field_.width); falling_.back().sceneOrder = nextSceneOrder_++;

@@ -1609,8 +1609,43 @@ void testNativeExport(SDL_Renderer* renderer, const ImageLoader& resources, cons
     std::cout << "Native SAV wire encoding, stable projection, reseeding, live-state preservation and create-only export passed\n";
 }
 
+void testOccupiedBombTargets(SDL_Renderer* renderer,const ImageLoader& resources,const StompedLevels& bombLevels)
+{
+    // Native 0x417020 interleaves each occupied target's explosion with its
+    // own baby/debris callback rather than batching all target flashes first.
+    auto markedBombLevels=bombLevels;auto& markedBombGrid=markedBombLevels.rounds[0].grid;
+    markedBombGrid.cells[400]=1u|0x100u;markedBombGrid.cells[501]=2u|0x100u;
+    auto markedBombBoard=settledBoard(renderer,7,resources,markedBombLevels,1,24690);RecordedAudio markedBombAudio;
+    markedBombBoard.setAudio(&markedBombAudio);const auto originalBombGrid=markedBombBoard.grid();
+    markedBombBoard.handleEvent(pointer(SDL_MOUSEMOTION,400,0),true);markedBombBoard.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,400,0),true);
+    expect(markedBombBoard.shotInFlight(),"Marked bomb audio fixture did not launch through SDL");markedBombAudio.sounds.clear();
+    for(unsigned i=0;i<200&&markedBombBoard.shotInFlight();++i) { markedBombBoard.update(); }
+    std::vector<std::string> expectedBombSounds{"explosion","kaboom"};unsigned markedBombTargets=0;
+    for(const auto p:markedBombBoard.lastResolution().bombTargets) {
+        expectedBombSounds.emplace_back("explosion");
+        if(originalBombGrid.cell(p.column,p.row)&0x100u) { expectedBombSounds.emplace_back("mama1");++markedBombTargets; }
+    }
+    std::vector<std::string> targetSounds;
+    for(const auto& s:markedBombAudio.sounds) { if(s=="explosion"||s=="kaboom"||s=="mama1") { targetSounds.push_back(s); } }
+    // The independently running grid warning may sound while this bomb flies.
+    // Compare the complete relevant callback stream without that ambient cue.
+    if(markedBombTargets!=2||markedBombBoard.lastResolution().bombHits!=3||targetSounds!=expectedBombSounds) {
+        std::cerr<<"occupied bomb: marked="<<markedBombTargets<<" hits="<<markedBombBoard.lastResolution().bombHits<<" got:";
+        for(const auto& s:markedBombAudio.sounds) { std::cerr<<' '<<s; }std::cerr<<" expected:";
+        for(const auto& s:expectedBombSounds) { std::cerr<<' '<<s; }std::cerr<<'\n';
+    }
+    expect(markedBombTargets==2&&markedBombBoard.lastResolution().bombHits==3&&targetSounds==expectedBombSounds,
+        "Stomped bomb target explosion did not precede its own mama/debris callback");
+    expect(markedBombBoard.debris().hatchlings.size()==2&&markedBombBoard.shellEffects().size()==12,
+        "Marked bomb fixture lost actual hatchlings or target shell pieces");
+}
+
 void testTankVoices(SDL_Renderer* renderer, const ImageLoader& resources, const StompedLevels& original)
 {
+    auto bomb=original;auto& r=bomb.rounds[0];r.intervalParameter=3;r.grid={};r.grid.originY=25;r.grid.lastRow=4;r.grid.setEggTypeLimit(5);
+    r.grid.cells[0]=5;r.grid.cells[400]=18;r.grid.cells[501]=19;r.grid.cells[602]=3;r.grid.cells[603]=2;r.grid.cells[604]=2;
+    r.eggSequence.fill(20);r.eggSequence[0]=0;r.eggSequence[1]=1;r.extraSequence.fill(0);
+    testOccupiedBombTargets(renderer,resources,bomb);
     constexpr const char* voices[] = {"","fireinthehole","charge","kaboom","blastit"};
     const auto shot = [&](bool danger, bool bomb, unsigned seed) {
         auto levels = original; auto& round = levels.rounds[levels.startingRound(1)];
@@ -3927,6 +3962,7 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
     bombRound.eggSequence[1] = 1;
     bombRound.extraSequence.fill(0);
     bombRound.extraSequence[0] = 8; // A bonus on the bomb itself is not collected by insertion.
+    testOccupiedBombTargets(renderer.get(),resources,bombLevels);
     auto bombBoard = settledBoard(renderer.get(),7,resources,bombLevels,1,24690);
     expect(bombBoard.hasLoadedEgg() && bombBoard.loadedType() == 0,"Scripted type zero did not charge a bomb");
     bombBoard.draw();

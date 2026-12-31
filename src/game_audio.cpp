@@ -32,7 +32,7 @@ struct GameAudio::Impl {
     std::array<std::unique_ptr<Player>,4> players;
     MusicFades fades;
     MusicCue cue = MusicCue::Silent;
-    std::array<bool,2> loops{};
+    std::array<bool,3> loops{};
     explicit Impl(const ImageLoader& r) : resources(r) {}
     ~Impl() {
         if (device) { stopMusic(); Mix_HaltChannel(-1); }
@@ -99,7 +99,7 @@ GameAudio::GameAudio(const ImageLoader& resources, const GameSettings& settings)
     }
     Mix_Init(MIX_INIT_OGG); impl_->mixerInitialized = true;
     if (Mix_OpenAudioDevice(48000,AUDIO_S16SYS,2,1024,nullptr,0) != 0) { std::cerr << "Audio unavailable: " << Mix_GetError() << '\n'; return; }
-    impl_->device = true; Mix_AllocateChannels(32); Mix_ReserveChannels(2); volume(settings);
+    impl_->device = true; Mix_AllocateChannels(32); Mix_ReserveChannels(3); volume(settings);
 }
 GameAudio::~GameAudio() = default;
 bool GameAudio::available() const { return impl_->device; }
@@ -154,7 +154,8 @@ void GameAudio::loop(SoundLoop which, bool enabled)
     const auto index = unsigned(which); if (index >= impl_->loops.size() || impl_->loops[index] == enabled) { return; }
     impl_->loops[index] = enabled;
     if (!enabled) { Mix_HaltChannel(int(index)); return; }
-    if (auto* chunk = impl_->chunk(index == 0 ? "grind" : "footfallrumble")) {
+    constexpr const char* names[]={"grind","footfallrumble","ticktock"};
+    if (auto* chunk = impl_->chunk(names[index])) {
         Mix_PlayChannel(int(index),chunk,-1); if (impl_->effectsPaused) { Mix_Pause(int(index)); }
     }
 }
@@ -184,7 +185,7 @@ void GameAudio::music(MusicCue cue)
     } catch (const std::exception& e) { std::cerr << "Music unavailable: " << e.what() << '\n'; }
     // Detaching synchronizes with the mixer thread before changing player ownership.
     Mix_HookMusic(nullptr,nullptr);
-    if (cue != MusicCue::TimeTrialWin && !((cue == MusicCue::Stomped || cue == MusicCue::TimeTrial || cue == MusicCue::Endless) &&
+    if (cue != MusicCue::TimeTrialWin && cue != MusicCue::GameOver && !((cue == MusicCue::Stomped || cue == MusicCue::TimeTrial || cue == MusicCue::Endless) &&
         (impl_->cue == MusicCue::StompedReady || impl_->cue == MusicCue::GameStart))) {
         Mix_HaltChannel(-1); impl_->loops.fill(false);
     }

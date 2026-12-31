@@ -655,7 +655,15 @@ void StompedBoardPreview::addDestructionEffects(std::optional<EggCellPosition> b
     };
     if (bombImpact) {
         explode(*bombImpact,true);
-        for (const auto p : resolution_.bombTargets) { explode(p,false); }
+        for (const auto p : resolution_.bombTargets) {
+            // 0x417020 emits each target flash/sound before its own debris.
+            explode(p,false);playSound("explosion");
+            const auto egg=std::find_if(resolution_.matched.begin(),resolution_.matched.end(),[&](const auto& item) {
+                return item.position.column==p.column&&item.position.row==p.row;
+            });
+            if(egg!=resolution_.matched.end()) { addEggEffects(egg->position,egg->cell,true); }
+        }
+        return;
     }
     for (const auto& egg : resolution_.matched) { addEggEffects(egg.position,egg.cell,true); }
 }

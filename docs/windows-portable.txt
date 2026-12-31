@@ -15,8 +15,9 @@ scores. The original Dynomite.exe and bass.dll are not needed.
 
 Run dynomite-sdl.exe to open the title screen and menu. Stomped Puzzle,
 Endless Puzzle and Time Trial (Easy/Normal/Hard), and the complete Tutorial are available.
-Endless includes Inchy, results, score records and replay; its game saves and
-full field sound effects are still being ported.
+Endless includes Inchy, results, score records, replay, field sounds and
+character loops. Its game saves and the special Thunderbolt reward are still
+being ported.
 Time Trial includes results, time records, replay and save/load. Continue
 can read the supplied original Time Trial SAV. F5 saves quickly; F6 or the
 disk opens the eight shared port slots. Space/P/Escape toggle its pause.
@@ -35,6 +36,9 @@ it contains Images/, data/ and properties/default.xml (case-insensitive),
 then assets beside the executable, data-original beside it, then
 data-original in the working directory.
 An explicit --data-dir never falls back to another installation.
+
+Automated tests use SDL_AUDIODRIVER=dummy for silent output. For manual
+checks in PowerShell, first set $env:SDL_AUDIODRIVER = 'dummy'.
 
 Diagnostics (from a terminal):
   dynomite-sdl.exe --help
