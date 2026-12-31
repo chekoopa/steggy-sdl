@@ -149,6 +149,16 @@ int main(int argc, char** argv)
             audio.music(MusicCue::StompedReady);
             for(unsigned tick=0;tick<250;++tick) { audio.update(); }
             expect(!audio.musicPlaying(),"Time Trial replay did not fade out the win song");
+            audio.music(MusicCue::GameStart);audio.music(MusicCue::Endless);
+            expect(audio.musicStreams()==2 && audio.musicGain(MusicCue::GameStart)==1,
+                "Endless first shot stopped the separate jingle");
+            for(unsigned tick=0;tick<25;++tick) { audio.update(); }
+            output.nonzero=false;SDL_Delay(100);
+            expect(audio.musicOrder()==71 && output.nonzero && std::abs(audio.musicGain(MusicCue::Endless)-.05)<1e-10,
+                "Endless did not decode original Amazonas order71 with its native fade-in");
+            audio.music(MusicCue::GameOver);
+            expect(audio.musicGain(MusicCue::Endless)==0 && audio.musicGain(MusicCue::GameOver)==1,
+                "Endless loss retained the gameplay song");
         }
         SDL_Quit(); std::cout << "Audio device, WAV/cache decode, loops, independent volume and pause passed\n";
         return 0;

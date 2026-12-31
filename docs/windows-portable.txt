@@ -14,12 +14,14 @@ You may also copy SLOT0.SAV ... SLOT7.SAV and .HS files for saved games and
 scores. The original Dynomite.exe and bass.dll are not needed.
 
 Run dynomite-sdl.exe to open the title screen and menu. Stomped Puzzle,
-Time Trial (Easy/Normal/Hard) and the complete Tutorial are available.
+Endless Puzzle and Time Trial (Easy/Normal/Hard), and the complete Tutorial are available.
+Endless includes Inchy, results, score records and replay; its game saves and
+full field sound effects are still being ported.
 Time Trial includes results, time records, replay and save/load. Continue
 can read the supplied original Time Trial SAV. F5 saves quickly; F6 or the
 disk opens the eight shared port slots. Space/P/Escape toggle its pause.
 Select Tutorial, then press Next or click the selected item again. Finishing
-Tutorial returns to the main menu. Endless and Fossil are still being ported.
+Tutorial returns to the main menu. Fossil is still being ported.
 Alternatively, run:
   dynomite-sdl.exe --data-dir "C:\path to your game data"
 

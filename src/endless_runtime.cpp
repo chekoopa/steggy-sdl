@@ -278,6 +278,9 @@ void EndlessRuntime::update()
     if (paused_ || gates_.countdown336 > 0 || gates_.dialog340) { return; }
     validate(field_.grid);
     ++ticks_; impacts_.clear(); crushed_.clear(); whirleyAwards_.clear(); comboAnnouncements_.clear();
+    // The existing game+324 controller is updated before the mode stage.
+    // Endless creates it only after reaching GameOver, with initial tick zero.
+    if (!tutorial_ && motion_.phase() == EndlessMotion::Phase::GameOver) { ++gameOverTicks_; }
     const auto next = [this] { return random_.fallback(); };
     pointAwards_ = bonuses_.updateActive(65); bonusMask_ = bonuses_.mask();
     for (const auto& award : pointAwards_) {
@@ -310,6 +313,9 @@ void EndlessRuntime::update()
     // Endless Update, so its newborn popup waits until the next common tick.
     scorePopups_.erase(std::remove_if(scorePopups_.begin(),scorePopups_.end(),
         [](auto& popup) { return !popup.update(); }),scorePopups_.end());
+    // Qualification at the common result boundary precedes this update's
+    // mode-specific Whirley awards. Keep that value for the app's check.
+    if (!tutorial_ && gameOverTicks_ == 350 && !resultScore_) { resultScore_ = score(); }
     whirleySpeedRank_ = std::max(1,whirleySpeedRank_);
     field_.descent.update(field_.grid.originY,cachedBottom_);
     // Native 0x40D7B0 alternates this geometry stage even before the first shot.
@@ -355,6 +361,16 @@ int EndlessRuntime::takeDrawRecoil()
 {
     if (motion_.phase() != EndlessMotion::Phase::GameOver) { return 0; }
     const int value = recoilY_; recoilY_ /= 2; return value;
+}
+std::pair<int,int> EndlessRuntime::takeDrawOffset()
+{
+    // 0x40D2A6 checks Raise/Widen/Narrow before any loss/result gate.
+    if (bonusMask_&0x70u) {
+        const int x=int(random_.fallback()%9)-4;
+        const int y=int(random_.fallback()%9)-4;
+        return {x,y};
+    }
+    const int y=recoilY_;recoilY_/=2;return {0,y};
 }
 std::pair<unsigned,std::uint32_t> EndlessRuntime::randomPreview() const
 {

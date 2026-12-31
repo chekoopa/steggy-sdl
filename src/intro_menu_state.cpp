@@ -44,6 +44,8 @@ void IntroMenuState::next()
         stompedStart_ = true;
     } else if (page_ == IntroPage::Difficulty && mode_ == GameMode::TimeTrial && difficultyEnabled(difficulty_)) {
         timeTrialStart_ = true;
+    } else if (page_ == IntroPage::Difficulty && mode_ == GameMode::Endless && difficultyEnabled(difficulty_)) {
+        endlessStart_ = true;
     }
 }
 
@@ -86,7 +88,7 @@ void IntroMenuState::release(int id)
 
 void IntroMenuState::newGame()
 {
-    stompedStart_ = timeTrialStart_ = continueRequested_ = tutorialRequested_ = false;
+    stompedStart_ = timeTrialStart_ = endlessStart_ = continueRequested_ = tutorialRequested_ = false;
     pending_ = IntroPage::Main;
     resetMain_ = true;
 }

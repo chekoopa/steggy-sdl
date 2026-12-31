@@ -163,7 +163,7 @@ void GameAudio::music(MusicCue cue)
     if (!available()) { return; }
     if (cue == MusicCue::Silent) { impl_->stopMusic(); Mix_HaltChannel(-1); impl_->loops.fill(false); return; }
     if (cue != MusicCue::Intro && cue != MusicCue::Stomped && cue != MusicCue::GameOver &&
-        cue != MusicCue::StompedReady && cue != MusicCue::GameStart && cue != MusicCue::TimeTrialWin && cue != MusicCue::TimeTrial) { return; }
+        cue != MusicCue::StompedReady && cue != MusicCue::GameStart && cue != MusicCue::TimeTrialWin && cue != MusicCue::TimeTrial && cue != MusicCue::Endless) { return; }
     // Keep outgoing audio running while the incoming module is read and decoded.
     std::unique_ptr<Impl::Player> incoming;
     try {
@@ -176,7 +176,7 @@ void GameAudio::music(MusicCue cue)
             player->loaded = true;
             if (xmp_start_player(player->context,48000,0) != 0) { throw std::runtime_error("Cannot start IT player"); }
             player->started = true;
-            const int order = cue == MusicCue::Intro ? 22 : cue == MusicCue::GameOver ? 35 : cue == MusicCue::GameStart ? 41 : cue == MusicCue::TimeTrialWin ? 39 : cue == MusicCue::TimeTrial ? 43 : 0;
+            const int order = cue == MusicCue::Intro ? 22 : cue == MusicCue::GameOver ? 35 : cue == MusicCue::GameStart ? 41 : cue == MusicCue::TimeTrialWin ? 39 : cue == MusicCue::TimeTrial ? 43 : cue == MusicCue::Endless ? 71 : 0;
             const int position = xmp_set_position(player->context,order);
             if (position < 0 && !(order == 0 && position == -1)) { throw std::runtime_error("Cannot select IT order"); }
             incoming = std::move(player);
@@ -184,7 +184,7 @@ void GameAudio::music(MusicCue cue)
     } catch (const std::exception& e) { std::cerr << "Music unavailable: " << e.what() << '\n'; }
     // Detaching synchronizes with the mixer thread before changing player ownership.
     Mix_HookMusic(nullptr,nullptr);
-    if (cue != MusicCue::TimeTrialWin && !((cue == MusicCue::Stomped || cue == MusicCue::TimeTrial) &&
+    if (cue != MusicCue::TimeTrialWin && !((cue == MusicCue::Stomped || cue == MusicCue::TimeTrial || cue == MusicCue::Endless) &&
         (impl_->cue == MusicCue::StompedReady || impl_->cue == MusicCue::GameStart))) {
         Mix_HaltChannel(-1); impl_->loops.fill(false);
     }

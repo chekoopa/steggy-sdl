@@ -96,7 +96,11 @@ int main(int argc, char** argv)
         const auto ordinaryPixels = capture(regularView,regular); save("endless-loss-caption.bmp",ordinaryPixels);
         capture(tutorView,tutor);
         UiImage caption(renderer.get(),resources.load("images/gameover"));
+        InchyIntroView nativeInchy(renderer.get(),resources);
         { SdlUiGraphics field(renderer.get(),150,0); field.ClipRect(0,0,490,480);
+            // Ordinary Endless now owns the native game+324 controller.
+            // Tutor suppresses it; the outer GameOver label follows it.
+            nativeInchy.draw(field,40,60,InchyIntroKind::GameOver,regular.gameOverTicks());
             const int x = 250-caption.bounds().w/2, y = 240-caption.bounds().h/2;
             const auto alpha = Uint8(tutor.motion().gameOverAlpha());
             caption.drawRegion(field,caption.bounds(),x+3,y+3,{0,0,0,alpha}); caption.drawRegion(field,caption.bounds(),x,y,{255,255,255,alpha});

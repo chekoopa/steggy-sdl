@@ -74,12 +74,18 @@ public:
     std::uint64_t babiesHatched() const { return babiesHatched_; }
     std::uint64_t ticks() const { return ticks_; }
     std::uint64_t gameTime() const { return gameTime_; }
+    bool started() const { return shots_.started(); }
+    unsigned gameOverTicks() const { return gameOverTicks_; }
+    bool widthPhase() const { return widthPhase_; }
+    void continueWidthPhase(bool value) { widthPhase_ = value; } // Application-owned alternating clock.
+    std::int32_t resultScore() const { return resultScore_.value_or(score()); }
     int cachedBottom() const { return cachedBottom_; }
     unsigned dangerTicks() const { return dangerTicks_; }
     bool flash() const { return flash_; }
     int aimAngle() const { return angle_; }
     int recoilY() const { return recoilY_; }
     int takeDrawRecoil(); // Game Over only: applies current Y then halves toward zero.
+    std::pair<int,int> takeDrawOffset(); // Native bonus shake or recoil; advances only its Draw-owned state.
     std::pair<unsigned,std::uint32_t> randomPreview() const; // Passive test/diagnostic probe.
     EggRandom randomState() const { return random_; } // Continued application streams when replacing the game.
     std::shared_ptr<Sexy::LegacyMTRand> visualRandom() const { return random_.visualRandom(); }
@@ -120,6 +126,8 @@ private:
     ChargeSwap chargeSwap_;
     std::optional<QueuedEgg> pendingSwap_;
     unsigned bonusMask_ = 0, dangerTicks_ = 0, flashTicks_ = 0;
+    unsigned gameOverTicks_ = 0;
+    std::optional<std::int32_t> resultScore_;
     int cachedBottom_ = 0, angle_ = 0, recoilY_ = 0;
     bool paused_ = false, flash_ = false, tutorial_ = false;
     std::uint64_t ticks_ = 0, gameTime_ = 0;

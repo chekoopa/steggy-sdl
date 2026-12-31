@@ -40,6 +40,7 @@ public:
     std::string stompedResource() const;
     bool takeStompedStart() { return state_.takeStompedStart(); }
     bool takeTimeTrialStart() { return state_.takeTimeTrialStart(); }
+    bool takeEndlessStart() { return state_.takeEndlessStart(); }
     bool takeContinueRequest() { return state_.takeContinueRequest(); }
     bool takeTutorialRequest() { return state_.takeTutorialRequest(); }
     const SaveGameCatalog& saves() const { return saves_; }

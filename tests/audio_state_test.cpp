@@ -62,6 +62,14 @@ void testFades() {
     fades.transition(MusicCue::StompedReady);
     for (unsigned i = 0; i < 250; ++i) { fades.update(); }
     expect(!fades.track(3).active,"Time Trial replay retained the finished song");
+    fades.transition(MusicCue::Silent);fades.transition(MusicCue::GameStart);
+    fades.transition(MusicCue::Endless);fades.update();
+    expect(MusicFades::index(MusicCue::Endless)==MusicFades::index(MusicCue::TimeTrial) &&
+        fades.track(0).gain==1 && near(fades.track(3).gain,.002),
+        "Endless did not fade native song0 independently of the song2 jingle");
+    fades.transition(MusicCue::GameOver);
+    expect(!fades.track(3).active && fades.track(2).gain==1,
+        "Endless loss did not stop its own song before starting GameOver");
 }
 void testCombos() {
     ComboAnnouncements queue; std::vector<unsigned> played;

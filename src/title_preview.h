@@ -18,6 +18,9 @@ class TutorialSession;
 class TimeTrialHost;
 class TimeTrialRuntime;
 class TimeTrialEndScreen;
+class EndlessHost;
+class EndlessRuntime;
+class EndlessEndScreen;
 
 // Title -> IntroScreen -> native gameplay hosts, using the original resources.
 class TitlePreview : private Sexy::ButtonListener {
@@ -57,6 +60,9 @@ public:
     bool showingTimeTrial() const { return bool(timeTrial_); }
     const TimeTrialRuntime* timeTrial() const;
     const TimeTrialEndScreen* timeTrialEndScreen() const;
+    bool showingEndless() const { return bool(endless_); }
+    const EndlessRuntime* endless() const;
+    const EndlessEndScreen* endlessEndScreen() const;
     bool paused() const;
     const SaveGameDialog* saveDialog() const { return saveDialog_.get(); }
     const ScoreNameDialog* saveDescription() const { return saveDescription_.get(); }
@@ -93,6 +99,7 @@ private:
     void startBoard(bool replay = false);
     void startTutorial();
     void startTimeTrial(bool replay = false);
+    void startEndless(bool replay = false);
     void adoptTimeTrial(RestoredTimeTrial);
     void setGameModalPaused(bool);
     bool canSaveGame() const;
@@ -140,6 +147,9 @@ private:
     std::unique_ptr<TutorialHost> tutorial_;
     std::unique_ptr<TimeTrialHost> timeTrial_;
     std::int32_t timeTrialScoreTag_ = 0;
+    std::unique_ptr<EndlessHost> endless_;
+    std::int32_t endlessScoreTag_ = 0;
+    bool endlessWidthPhase_ = false;
     std::unique_ptr<OptionsDialog> options_;
     std::unique_ptr<ConfirmationDialog> exit_, newGame_;
     bool newGamePending_ = false;
