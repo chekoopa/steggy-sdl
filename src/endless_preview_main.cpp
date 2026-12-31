@@ -69,7 +69,7 @@ int run(int argc, char** argv)
     std::unique_ptr<EndlessRuntime> standalone;
     std::unique_ptr<TutorialSession> session;
     if (tutorial) { session = makeTutorial(); }
-    else { standalone = std::make_unique<EndlessRuntime>(); }
+    else { standalone = std::make_unique<EndlessRuntime>(); view.configureScore(*standalone); }
     std::unique_ptr<TutorialOverlay> overlay;
     if (tutorial) {
         overlay = std::make_unique<TutorialOverlay>(renderer.get(),id,resources);
@@ -88,7 +88,7 @@ int run(int argc, char** argv)
     const auto reset = [&] {
         view.reset(); fossilView.reset(); timeTrialView.reset();
         if (tutorial) { session = makeTutorial(); overlay->takeRequest(); overlay->sync(*session); }
-        else { standalone = std::make_unique<EndlessRuntime>(); }
+        else { standalone = std::make_unique<EndlessRuntime>(); view.configureScore(*standalone); }
         boundaryReported = false;
         if (tutorial) { SDL_SetWindowTitle(window.get(),"Dynomite SDL - Tutorial preview"); }
         clock.beginFrame(SDL_GetTicks64(),true); captured = -1;

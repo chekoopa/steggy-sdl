@@ -35,8 +35,15 @@ void CommonFieldView::drawSidebar(const CommonFieldFrame& runtime)
 {
     SdlUiGraphics screen(renderer_);
     image("sidebar").draw(screen,0,0);
-    // Score is not advanced by this diagnostic runtime.
     if (runtime.sidebarScore) { runtime.sidebarScore(screen); }
+    else if (runtime.genericScore) {
+        // 0x434F49 uses signed decimal, 17px glyphs and 15px advance.
+        const auto digits=std::to_string(*runtime.genericScore);int x=124-int(digits.size())*15;
+        for(const char digit:digits) {
+            if(digit>='0'&&digit<='9') { screen.DrawImage(image("scorefont").texture(),{(digit-'0')*17,0,17,39},x,62); }
+            x+=15;
+        }
+    }
     else { screen.DrawImage(image("scorefont").texture(),{0,0,17,39},109,62); }
     screen.DrawImage(image("sidebarbuttons").texture(),{0,0,102,52},24,148);
     screen.DrawImage(image("sidebarbuttons").texture(),{0,53,97,29},26,414);
@@ -224,6 +231,15 @@ void CommonFieldView::draw(CommonFieldFrame& runtime, int pointerX, int pointerY
     // Generic game+208 list follows the entire game-specific foreground,
     // including Kroney and MenuOverlap; it precedes GameOver and pause text.
     drawSceneEffects(runtime,field);
+    // 0x404DD5 appends common score text to game+232. 0x406D60 draws
+    // this list after every game+208 particle and before Pause/GameOver.
+    if(runtime.scorePopups) {
+        for(const auto& popup:*runtime.scorePopups) {
+            const auto layout=font_.layout(popup.text);
+            text_.draw(layout,int(double(popup.x)+3.0)+150+dx,int(double(popup.y)+3.0)+recoil,{0,0,0,255});
+            text_.draw(layout,int(popup.x)+150+dx,int(popup.y)+recoil,popup.yellow?SDL_Color{255,255,0,255}:SDL_Color{150,150,255,255});
+        }
+    }
     // 0x40D2A0 suppresses the GameOver label while app+4244 is set.
     // The alpha clock still advances so Tutor can wait for alpha > 50.
     if ((!runtime.tutorial || !runtime.hideTutorialGameOver) && runtime.gameOverAlpha) {

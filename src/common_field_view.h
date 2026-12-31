@@ -36,6 +36,8 @@ struct CommonFieldFrame {
     bool menuOverlapAfterClock=false;
     bool hideTutorialGameOver=true;
     bool hideTutorialPause=false;
+    std::optional<std::int32_t> genericScore={};
+    const std::vector<ScorePopup>* scorePopups=nullptr;
     std::function<void(SdlUiGraphics&)> beforeWalls{}, afterClock{}, sidebar{}, sidebarScore{}, afterCommon{};
     const std::vector<Whirley>& carriers() const {
         static const std::vector<Whirley> empty;
@@ -61,6 +63,7 @@ public:
     void reset() { aim_=AimGuide{}; }
     void draw(CommonFieldFrame&,int pointerX,int pointerY);
     void drawSidebar(const CommonFieldFrame&);
+    std::pair<int,int> measureScoreText(const std::string& text) const { return {font_.layout(text).width,font_.height()}; }
     std::optional<EggCellPosition> aimHint(const CommonFieldFrame&,int pointerY) const;
 private:
     void drawSceneEffects(const CommonFieldFrame&,SdlUiGraphics&);

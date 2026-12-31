@@ -18,7 +18,7 @@ EndlessRuntime::EndlessRuntime(int difficulty, std::uint32_t seed, bool tutorial
     : EndlessRuntime(difficulty,EggRandom(seed>>1,seed),tutorial) {}
 EndlessRuntime::EndlessRuntime(int difficulty, EggRandom random, bool tutorial)
     : random_(std::move(random)), field_(makeEndlessField(difficulty,[this] { return random_.fallback(); },tutorial)),
-      queue_(field_.pendingBonus), shots_(field_.center), kroney_(field_.kroneySeconds)
+      queue_(field_.pendingBonus), shots_(field_.center), scoring_(difficulty,tutorial), kroney_(field_.kroneySeconds)
 {
     cachedBottom_ = int(int(double(field_.grid.lastRow)*33.0-16.0)+double(field_.grid.originY));
     tail(field_.grid,0,std::uint32_t(cachedBottom_));
@@ -33,8 +33,10 @@ void EndlessRuntime::resetForTutorialSection()
 {
     const auto phase = widthPhase_;
     const auto generation = sectionResetCount_+1;
+    auto measure = std::move(scoreMeasure_);
     *this = EndlessRuntime(1,random_,true);
     widthPhase_ = phase; sectionResetCount_ = generation;
+    scoreMeasure_ = std::move(measure);
 }
 std::optional<QueuedEgg> EndlessRuntime::nextCharge()
 {
@@ -162,7 +164,44 @@ void EndlessRuntime::resolveImpact(const EndlessImpact& impact)
         falling_.emplace_back(egg,field_.grid,field_.width); falling_.back().sceneOrder = nextSceneOrder_++;
         removeDynamite(egg.position,false);
     }
+    const int oldCombo = scoring_.comboIndex();
+    if (bomb) { scoring_.resolveBomb(impact.resolution,bonusMask_); }
+    else {
+        scoring_.resolveShot(impact.resolution,impact.type,bonusMask_);
+        // Common 0x404F40 announces the old index before increment/wrap.
+        if (impact.type > 0 && impact.type < 18 && impact.resolution.matched.size() >= 3 && oldCombo >= 1 && oldCombo <= 7) {
+            comboAnnouncements_.push_back(unsigned(oldCombo));
+        }
+    }
+    addScorePopups(&impact.resolution);
     if (impact.recoilY) { recoilY_ = *impact.recoilY; }
+}
+void EndlessRuntime::addScorePopups(const EggResolution* resolution, std::optional<std::pair<int,int>> origin)
+{
+    const auto world = [&](EggCellPosition p) {
+        return std::pair<int,int>{250-field_.width/2+p.column*33+(p.row%2 ? 16 : 0),
+            int(double(field_.grid.originY)+p.row*33)};
+    };
+    for (const auto& award : scoring_.lastAwards()) {
+        using Kind = ScoreAward::Kind;
+        auto xy = origin.value_or(bonusTarget());
+        if (award.kind == Kind::Baby) {
+            xy = world(award.cell); xy.first += 16; xy.second += 6;
+        } else if (award.kind == Kind::Match || award.kind == Kind::Bomb) {
+            if (!resolution) { continue; }
+            std::int64_t x = 0, y = 0, count = 0;
+            const auto collect = [&](EggCellPosition p) {
+                const auto point = world(p); x += point.first; y += point.second; ++count;
+            };
+            if (award.kind == Kind::Bomb) { for (const auto p : resolution->bombTargets) { collect(p); } }
+            else { for (const auto& egg : resolution->matched) { collect(egg.position); } }
+            if (!count) { continue; }
+            xy = {int(x/count),int(y/count)};
+        }
+        const auto text = award.text();
+        const auto size = scoreMeasure_ ? scoreMeasure_(text) : std::pair<int,int>{0,0};
+        scorePopups_.emplace_back(xy.first,xy.second,text,size.first,size.second);
+    }
 }
 void EndlessRuntime::destroyAirborneEgg(int x, int y, unsigned type)
 {
@@ -238,11 +277,12 @@ void EndlessRuntime::update()
 {
     if (paused_ || gates_.countdown336 > 0 || gates_.dialog340) { return; }
     validate(field_.grid);
-    ++ticks_; impacts_.clear(); crushed_.clear(); whirleyAwards_.clear();
+    ++ticks_; impacts_.clear(); crushed_.clear(); whirleyAwards_.clear(); comboAnnouncements_.clear();
     const auto next = [this] { return random_.fallback(); };
     pointAwards_ = bonuses_.updateActive(65); bonusMask_ = bonuses_.mask();
     for (const auto& award : pointAwards_) {
-        (void)award;
+        scoring_.awardPointBonus(award.type,award.multiplierMask);
+        addScorePopups();
         const auto target = bonusTarget();
         // Born before the common effect stage: that stage supplies their
         // first update. Projectile-created stars instead update immediately.
@@ -266,6 +306,10 @@ void EndlessRuntime::update()
         for (auto& bird : whirleys_) { const int kind = int(bird.probe(x,y,!preview)); if (kind) { return kind; } }
         return 0;
     });
+    // Common game+232 follows projectile callbacks. Whirley runs later in
+    // Endless Update, so its newborn popup waits until the next common tick.
+    scorePopups_.erase(std::remove_if(scorePopups_.begin(),scorePopups_.end(),
+        [](auto& popup) { return !popup.update(); }),scorePopups_.end());
     whirleySpeedRank_ = std::max(1,whirleySpeedRank_);
     field_.descent.update(field_.grid.originY,cachedBottom_);
     // Native 0x40D7B0 alternates this geometry stage even before the first shot.
@@ -282,6 +326,8 @@ void EndlessRuntime::update()
         if (events.shot) {
             destroyAirborneEgg(events.shotEggCenter.x,events.shotEggCenter.y,bird.eggType());
             whirleyAwards_.push_back({events.shotEggCenter.x,events.shotEggCenter.y-50,25,true});
+            scoring_.awardWhirley(bonusMask_);
+            addScorePopups(nullptr,std::make_pair(events.shotEggCenter.x,events.shotEggCenter.y-50));
             ++whirleysShot_; field_.descent.whirleyShot();
         }
         if (events.escaped) {

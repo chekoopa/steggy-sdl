@@ -9,6 +9,8 @@ public:
     void update(bool lightbulb) { common_.update(lightbulb); }
     void reset() { common_.reset(); }
     void draw(EndlessRuntime&,int pointerX,int pointerY);
+    // Bind before Update; the borrowed view must outlive the configured runtime.
+    void configureScore(EndlessRuntime&);
     std::optional<EggCellPosition> aimHint(const EndlessRuntime&,int pointerY) const;
 private:
     CommonFieldView common_;

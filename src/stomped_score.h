@@ -6,7 +6,7 @@ struct StompedSnapshotCodec;
 #include <string>
 
 struct ScoreAward {
-    enum class Kind { Match, Baby, Bomb, Point, Clear };
+    enum class Kind { Match, Baby, Bomb, Point, Clear, Whirley };
     Kind kind;
     EggCellPosition cell;
     std::uint64_t basePoints;

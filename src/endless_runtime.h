@@ -8,13 +8,14 @@
 #include "egg_effects.h"
 #include "timed_bonuses.h"
 #include "whirley.h"
+#include "endless_score.h"
+#include <functional>
 #include <utility>
 
 struct WhirleyScoreAward { int x, y; unsigned raw = 25; bool allowCombo = true; };
 
 // Diagnostic runtime for the verified Endless field/shot stages. This does
-// not yet implement scoring,
-// charge-flash timers, results or native/DSV saves. Initialization
+// not yet implement charge-flash timers, results or native/DSV saves. Initialization
 // starts at field generation; whole-application constructor RNG equivalence is
 // not claimed. Draw must not call update(); takeDrawRecoil is the explicit
 // native per-draw clock and legacy sling drawing may retain its hand state.
@@ -39,9 +40,17 @@ public:
     EndlessShotGates gates() const;
     const EndlessShotGates& scriptGates() const { return gates_; } // Excludes derived swap/loss gates.
     unsigned bonusMask() const { return bonusMask_; }
+    std::int32_t score() const { return scoring_.total(); }
+    int comboIndex() const { return scoring_.comboIndex(); }
+    int bestCombo() const { return scoring_.bestCombo(); }
+    int scoreRank() const { return scoring_.rank(); }
+    const std::vector<unsigned>& comboAnnouncements() const { return comboAnnouncements_; }
+    const std::vector<ScorePopup>& scorePopups() const { return scorePopups_; }
+    // Presentation metrics are borrowed; the provider must outlive the runtime.
+    void setScoreMeasure(std::function<std::pair<int,int>(const std::string&)> measure) { scoreMeasure_ = std::move(measure); }
     const TimedBonuses& bonuses() const { return bonuses_; }
     std::pair<int,int> bonusTarget() const { return {field_.center+field_.width/2-12,int(double(kroney_.bodyY())-4.0)}; }
-    const std::vector<BonusScoreAward>& pointAwards() const { return pointAwards_; } // Scoring owner remains separate.
+    const std::vector<BonusScoreAward>& pointAwards() const { return pointAwards_; }
     const EndlessField& field() const { return field_; }
     EndlessField& editField() { return field_; } // Explicit script setup, not an ordinary player command.
     const EndlessMotion& motion() const { return motion_; }
@@ -90,11 +99,16 @@ private:
     void destroyAirborneEgg(int x, int y, unsigned type);
     void resolveImpact(const EndlessImpact& impact);
     void updateEffects();
+    void addScorePopups(const EggResolution* resolution = nullptr, std::optional<std::pair<int,int>> origin = {});
     EggRandom random_;
     EndlessField field_;
     EndlessEggQueue queue_;
     EndlessShots shots_;
     EndlessMotion motion_;
+    EndlessScore scoring_;
+    std::vector<ScorePopup> scorePopups_;
+    std::vector<unsigned> comboAnnouncements_;
+    std::function<std::pair<int,int>(const std::string&)> scoreMeasure_;
     Tank tank_;
     Kroney kroney_;
     Kroney::Events kroneyEvents_;
