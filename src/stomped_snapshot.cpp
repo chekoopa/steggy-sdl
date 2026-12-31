@@ -226,6 +226,8 @@ struct StompedSnapshotCodec {
     template<class A> static void visit(A& a, ComboAnnouncements& t) {
         a(t.pending_,t.phase_,t.phaseTicks_,t.rank_,t.mouthRank_,t.mouthTicks_,t.balloon_);
         if (a.version >= 10) { a(t.blinkTicks_,t.blinkEnabled_); }
+        if (a.version >= 12) { a(t.mouthFinished_); }
+        else { check(!t.mouthFinished_,"Finished announcer mouth needs version 12"); }
         check(t.blinkTicks_ >= -50 && t.blinkTicks_ <= 349 && (t.blinkEnabled_ || t.blinkTicks_ == 0),"Announcer blink clock");
         check(t.phase_ <= 5 && t.phaseTicks_ <= 3 &&
             ((t.phase_ == 0 || t.phase_ == 5) ? t.phaseTicks_ == 0 : t.phaseTicks_ != 0),"Announcer body clock");
@@ -237,6 +239,7 @@ struct StompedSnapshotCodec {
         if (a.version >= 5) { a(t.chargeFlash_); }
         else { check(!t.chargeFlash_,"Charge flash needs version 5"); }
         // Versions 1..7 predate the sidebar presenter and retain its fresh default.
+        if (a.version < 12) { check(!t.announcements_->mouthFinished_,"Finished announcer mouth needs version 12"); }
         if (a.version < 10) { check(!t.announcements_->blinkEnabled_,"App sidebar needs version 10"); }
         if (a.version >= 8) { a(*t.announcements_); }
         if (a.version >= 11) { a(t.recoilX_,t.recoilY_); }
@@ -251,11 +254,12 @@ struct StompedSnapshotCodec {
         check(t.description.size() <= 19,"Save description length");
         if (t.thumbnail) { check(t.thumbnail->width == 60 && t.thumbnail->height == 60 && t.thumbnail->pixels.size() == 3600,"Save thumbnail"); }
         check(t.difficulty >= 1 && t.difficulty <= 3 && !t.resource.empty() && t.resource.size() <= 512,"Save metadata");
-        check(t.stateVersion >= 1 && t.stateVersion <= 11,"Unsupported version");
+        check(t.stateVersion >= 1 && t.stateVersion <= 12,"Unsupported version");
     }
     template<class A> static void visit(A& a, Image& t) { a(t.width,t.height,t.pixels); }
     template<class A> static void visit(A& a, TimeTrialSnapshot& t) {
         a(t.difficulty,t.state,t.description,t.thumbnail);
+        check(t.stateVersion >= 1 && t.stateVersion <= 2,"Unsupported Time Trial version");
         check(t.difficulty >= 1 && t.difficulty <= 3,"Time Trial difficulty");
         check(t.description.size() <= 19,"Save description length");
         if(t.thumbnail) { check(t.thumbnail->width == 60 && t.thumbnail->height == 60 && t.thumbnail->pixels.size() == 3600,"Save thumbnail"); }
@@ -322,7 +326,7 @@ template<> FallingEgg makeValue() { return FallingEgg({{0,0},1},StompedGrid{},49
 
 struct WriteArchive {
     std::vector<std::uint8_t> bytes;
-    unsigned version = 11;
+    unsigned version = 12;
     void word(std::uint64_t value, unsigned size = 8) { for (unsigned i = 0; i < size; ++i) { bytes.push_back(std::uint8_t(value>>(i*8))); } }
     template<class... T> void operator()(const T&... values) { (one(values),...); }
     void one(bool value) { word(value,1); }
@@ -342,7 +346,7 @@ struct WriteArchive {
 struct ReadArchive {
     const std::vector<std::uint8_t>& bytes;
     std::size_t offset = 0;
-    unsigned version = 11;
+    unsigned version = 12;
     std::uint64_t word(unsigned size = 8) {
         check(size <= bytes.size()-offset,"Truncated field"); std::uint64_t value = 0;
         for (unsigned i = 0; i < size; ++i) { value |= std::uint64_t(bytes[offset++])<<(i*8); } return value;
@@ -876,7 +880,7 @@ ImportedStompedGame importNativeStomped(SDL_Renderer* renderer, Uint32 windowId,
 
 StompedSnapshot captureStomped(const StompedBoardPreview& board, const ImageLoader& resources, const std::string& resource, int difficulty, unsigned stateVersion)
 {
-    check(stateVersion >= 1 && stateVersion <= 11,"Unsupported version");
+    check(stateVersion >= 1 && stateVersion <= 12,"Unsupported version");
     check(!board.pressure().lost(),"Finished game");
     validateStompedSource(board,resources,resource,difficulty);
     WriteArchive writer; writer.version = stateVersion; writer.one(board);
@@ -885,7 +889,7 @@ StompedSnapshot captureStomped(const StompedBoardPreview& board, const ImageLoad
 std::unique_ptr<StompedBoardPreview> restoreStomped(SDL_Renderer* renderer, Uint32 windowId, const ImageLoader& resources, const StompedSnapshot& snapshot)
 {
     check(snapshot.difficulty >= 1 && snapshot.difficulty <= 3,"Difficulty");
-    check(snapshot.stateVersion >= 1 && snapshot.stateVersion <= 11,"Unsupported version");
+    check(snapshot.stateVersion >= 1 && snapshot.stateVersion <= 12,"Unsupported version");
     check(stamp(resources.readBinary(snapshot.resource,32*1024*1024)) == snapshot.resourceStamp,"The EGG data changed");
     auto board = std::make_unique<StompedBoardPreview>(renderer,windowId,resources,StompedLevels::load(resources,snapshot.resource),snapshot.difficulty,0);
     ReadArchive reader{snapshot.state,0,snapshot.stateVersion}; reader.one(*board); check(reader.offset == snapshot.state.size(),"Trailing simulation data");
@@ -901,7 +905,7 @@ void saveStomped(const std::filesystem::path& path, const StompedSnapshot& snaps
 StompedSnapshot readStomped(const std::filesystem::path& path)
 {
     auto bytes = readSaveBytes(path,"DYNSTP01");
-    ReadArchive reader{bytes,8}; const auto version = reader.word(); check(version >= 1 && version <= 11,"Unsupported version");
+    ReadArchive reader{bytes,8}; const auto version = reader.word(); check(version >= 1 && version <= 12,"Unsupported version");
     StompedSnapshot snapshot; snapshot.stateVersion = unsigned(version); reader.version = unsigned(version); reader.one(snapshot);
     check(reader.offset == bytes.size(),"Trailing save data"); return snapshot;
 }
@@ -974,17 +978,19 @@ RestoredTimeTrial importNativeTimeTrial(const NativeTimeTrialSave& save)
     captureTimeTrial(*result.game,result.sidebarActor,result.scoreTag);return result;
 }
 TimeTrialSnapshot captureTimeTrial(const TimeTrialRuntime& game,
-    const std::shared_ptr<ComboAnnouncements>& sidebarActor,std::int32_t scoreTag)
+    const std::shared_ptr<ComboAnnouncements>& sidebarActor,std::int32_t scoreTag,unsigned stateVersion)
 {
     check(bool(sidebarActor),"Missing Time Trial sidebar actor");
-    WriteArchive writer; writer(game,*sidebarActor,scoreTag);
-    return {game.field().difficulty,std::move(writer.bytes),{}, {}};
+    check(stateVersion>=1&&stateVersion<=2,"Unsupported Time Trial version");
+    WriteArchive writer;writer.version=stateVersion==1?11:12;writer(game,*sidebarActor,scoreTag);
+    return {game.field().difficulty,std::move(writer.bytes),{}, {},stateVersion};
 }
 RestoredTimeTrial restoreTimeTrial(const TimeTrialSnapshot& snapshot)
 {
     check(snapshot.difficulty >= 1 && snapshot.difficulty <= 3,"Time Trial difficulty");
+    check(snapshot.stateVersion>=1&&snapshot.stateVersion<=2,"Unsupported Time Trial version");
     RestoredTimeTrial result{std::make_unique<TimeTrialRuntime>(snapshot.difficulty,0),std::make_shared<ComboAnnouncements>(),0};
-    ReadArchive reader{snapshot.state}; reader(*result.game,*result.sidebarActor,result.scoreTag);
+    ReadArchive reader{snapshot.state,0,snapshot.stateVersion==1?11u:12u}; reader(*result.game,*result.sidebarActor,result.scoreTag);
     check(reader.offset == snapshot.state.size(),"Trailing simulation data");
     check(result.game->field().difficulty == snapshot.difficulty,"Time Trial difficulty metadata");
     return result;
@@ -993,13 +999,13 @@ void saveTimeTrial(const std::filesystem::path& path,const TimeTrialSnapshot& sn
 {
     // Validate the complete payload before touching an existing slot.
     restoreTimeTrial(snapshot);
-    WriteArchive writer; writer.bytes = {'D','Y','N','T','T','R','0','1'}; writer.word(1); writer.one(snapshot);
+    WriteArchive writer; writer.bytes = {'D','Y','N','T','T','R','0','1'}; writer.word(snapshot.stateVersion); writer.one(snapshot);
     writeSaveBytes(path,writer);
 }
 TimeTrialSnapshot readTimeTrial(const std::filesystem::path& path)
 {
     auto bytes=readSaveBytes(path,"DYNTTR01"); ReadArchive reader{bytes,8};
-    check(reader.word() == 1,"Unsupported Time Trial version");
-    TimeTrialSnapshot snapshot; reader.one(snapshot); check(reader.offset == bytes.size(),"Trailing save data");
+    const auto version=reader.word();check(version>=1&&version<=2,"Unsupported Time Trial version");
+    TimeTrialSnapshot snapshot;snapshot.stateVersion=unsigned(version);reader.one(snapshot);check(reader.offset == bytes.size(),"Trailing save data");
     restoreTimeTrial(snapshot); return snapshot;
 }

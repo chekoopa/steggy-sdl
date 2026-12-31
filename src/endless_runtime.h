@@ -9,6 +9,7 @@
 #include "timed_bonuses.h"
 #include "whirley.h"
 #include "endless_score.h"
+#include "bomb_flash.h"
 #include <functional>
 #include <utility>
 struct AudioSink;
@@ -101,6 +102,10 @@ public:
     void beginScriptedCharge(unsigned type, std::optional<unsigned> bonus = {});
     void aimScripted(int pointerX, int pointerY);
     bool activeChargeSwap() const { return chargeSwap_.active(); }
+    bool beginThunderbolt(); // Sidebar reward; false keeps its pending completion latch.
+    void cancelThunderbolt();
+    const BombFlash* bombFlash() const { return bombFlash_ ? &*bombFlash_ : nullptr; }
+    bool activeBombFlash() const { return bool(bombFlash_); }
 private:
     std::optional<QueuedEgg> nextCharge();
     void sampleGrid();
@@ -131,6 +136,7 @@ private:
     std::uint64_t whirleysShot_ = 0, sectionResetCount_ = 0;
     EndlessShotGates gates_;
     ChargeSwap chargeSwap_;
+    std::optional<BombFlash> bombFlash_;
     std::optional<QueuedEgg> pendingSwap_;
     unsigned bonusMask_ = 0, dangerTicks_ = 0, flashTicks_ = 0;
     unsigned gameOverTicks_ = 0;

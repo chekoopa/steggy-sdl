@@ -63,7 +63,8 @@ void CommonFieldView::draw(CommonFieldFrame& runtime, int pointerX, int pointerY
     const auto offset=runtime.drawOffset ? runtime.drawOffset() : std::make_pair(0,runtime.drawRecoil());
     const int dx=offset.first,recoil=offset.second;
     SdlUiGraphics field(renderer_,150+dx,recoil); field.ClipRect(-dx,-recoil,490,480);
-    image("jungleback").draw(field,0,0);
+    if(runtime.whiteBackground) { field.SetColor({255,255,255,255});field.FillRect(0,0,490,480); }
+    else { image("jungleback").draw(field,0,0); }
     const auto& grid = runtime.grid;
     const int width = runtime.width, left = 250-width/2;
     const bool lost = runtime.lost;
@@ -185,6 +186,7 @@ void CommonFieldView::draw(CommonFieldFrame& runtime, int pointerX, int pointerY
             field.DrawImage(image("bonus(view)sheet").texture(),{int(effect.type-1)*33,0,33,34},point.first,point.second);
         }
     }
+    if(runtime.beforeMenuOverlap) { runtime.beforeMenuOverlap(field); }
     if (!runtime.menuOverlapAfterClock) { image("menuoverlap").draw(screen,150,0); }
     // Endless::Draw 0x40D0A0 draws Kroney after the common field foreground.
     if (runtime.kroney) {

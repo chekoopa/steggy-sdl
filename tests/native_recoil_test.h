@@ -23,7 +23,7 @@ void testNativeRecoil(SDL_Renderer* renderer, NativeStompedSave base, const std:
     active.game.words[312] = std::uint32_t(-7); active.game.words[316] = std::uint32_t(-50);
     auto latent = import(active);
     const auto snapshot = captureStomped(*latent.board,resources,latent.resource,latent.difficulty);
-    expect(snapshot.stateVersion == 11,"Recoil was written using the old DSV schema");
+    expect(snapshot.stateVersion == 12,"Recoil was written using the old DSV schema");
     saveStomped(directory/"recoil.dsv",snapshot);
     auto restored = restoreStomped(renderer,7,resources,readStomped(directory/"recoil.dsv"));
     expect(restored->gameOverRecoil().x == -7 && restored->gameOverRecoil().y == -50,"Latent recoil did not survive DSV 11");

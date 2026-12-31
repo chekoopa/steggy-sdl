@@ -29,6 +29,7 @@ struct CommonFieldFrame {
     unsigned dangerTicks=0, gameOverAlpha=0;
     bool flash=false, lost=false, paused=false, tutorial=false, chargeSwap=false;
     bool panicEnabled=true; // Native game+329, separate from the grid's danger counter.
+    bool whiteBackground=false;
     std::pair<int,int> bonusTarget{};
     std::function<int()> drawRecoil{};
     std::function<std::pair<int,int>()> drawOffset{};
@@ -39,6 +40,7 @@ struct CommonFieldFrame {
     std::optional<std::int32_t> genericScore={};
     const std::vector<ScorePopup>* scorePopups=nullptr;
     std::function<void(SdlUiGraphics&)> beforeWalls{}, afterClock{}, sidebar{}, sidebarScore{}, afterCommon{};
+    std::function<void(SdlUiGraphics&)> beforeMenuOverlap{};
     const std::vector<Whirley>& carriers() const {
         static const std::vector<Whirley> empty;
         return whirleys ? *whirleys : empty;

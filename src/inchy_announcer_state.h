@@ -17,17 +17,25 @@ public:
     void enableBlink() { blinkEnabled_ = true; }
     int blinkClock() const { return blinkTicks_; }
     bool blinking() const { return phase_ == 5 && ((blinkTicks_ > 20 && blinkTicks_ < 30) || (blinkTicks_ > 0 && blinkTicks_ < 10)); }
-    template<class Emit> void update(const Emit& emit) { update(emit,[] { return 0u; }); }
-    template<class Emit, class Next> void update(const Emit& emit, const Next& next) {
+    bool mouthFinished() const { return mouthFinished_; }
+    template<class Emit> void update(const Emit& emit) { update(emit,[] { return 0u; },[] { return false; }); }
+    template<class Emit, class Next> void update(const Emit& emit, const Next& next) { update(emit,next,[] { return false; }); }
+    // Completion is consumed before blink/pending work. A missing loaded egg
+    // defers the highest combo reward without retaining its visible caption.
+    template<class Emit, class Next, class Reward> void update(const Emit& emit, const Next& next, const Reward& reward) {
         if (phase_ && phase_ != 5 && --phaseTicks_ == 0) {
             if (phase_ == 1) { phase_ = 2; phaseTicks_ = 3; }
             else if (phase_ == 2) { phase_ = 5; }
             else if (phase_ == 3) { phase_ = 4; phaseTicks_ = 3; }
             else { phase_ = 0; }
         }
-        if (phase_ == 5 && mouthRank_ && !speaking()) { balloon_ = false; }
+        if (phase_ == 5 && mouthFinished_) {
+            balloon_ = false;
+            if (rank_ != 7 || reward()) { mouthFinished_ = false; }
+        }
         if (blinkEnabled_ && --blinkTicks_ < -50) { blinkTicks_ = int(next()%100)+250; }
-        if (speaking()) { ++mouthTicks_; }
+        bool completed=false;
+        if (speaking()) { ++mouthTicks_;completed=!speaking(); }
         for (auto i = pending_.begin(); i != pending_.end();) {
             if (i->ticks) { --i->ticks; }
             if (!i->ticks) {
@@ -35,12 +43,14 @@ public:
                 rank_ = 0;
                 if (action < 2) { phase_ = action ? 3 : 1; phaseTicks_ = 3; }
                 else {
-                    rank_ = mouthRank_ = action-1; mouthTicks_ = 0; balloon_ = true;
+                    rank_ = mouthRank_ = action-1; mouthTicks_ = 0; balloon_ = true;mouthFinished_=false;
                     emit(rank_);
                 }
                 i = pending_.erase(i);
             } else { ++i; }
         }
+        // The native lip controller runs last, so this is seen next update.
+        if (completed && mouthRank_ && mouthTicks_ == duration(mouthRank_)) { mouthFinished_=true; }
     }
     int body() const { return phase_ == 5 ? 2 : phase_ == 1 || phase_ == 4 ? 0 : phase_ == 2 || phase_ == 3 ? 1 : -1; }
     int mouth() const {
@@ -82,6 +92,7 @@ private:
     unsigned phase_ = 0, phaseTicks_ = 0;
     unsigned rank_ = 0, mouthRank_ = 0, mouthTicks_ = 0;
     bool balloon_ = false;
+    bool mouthFinished_ = false; // Native actor+89, independent of caption visibility.
     int blinkTicks_ = 0;
     bool blinkEnabled_ = false; // Standalone diagnostics omit the app sidebar consumer.
 };

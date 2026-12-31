@@ -22,6 +22,13 @@ void EndlessShots::load(QueuedEgg egg)
     loaded_ = EggFlight::launch(center_,angle_,egg.type,egg.bonus);
     loadedSpark_ = 0;
 }
+void EndlessShots::transformLoaded(unsigned type,std::optional<unsigned> bonus)
+{
+    if(type>20 || (bonus && *bonus>10)) { throw std::invalid_argument("Unsupported flash egg"); }
+    if(!loaded_) { return; }
+    loaded_->type_=type;
+    if(bonus) { loaded_->bonus_=*bonus; }
+}
 void EndlessShots::aim(int angle)
 {
     // Validate before changing the retained direction.

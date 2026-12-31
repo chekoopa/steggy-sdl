@@ -85,7 +85,8 @@ void EndlessHost::Impl::update()
 {
     if(modal || pending() || (runtime.paused() && !end)) { return; }
     const auto random=runtime.visualRandom();
-    actor->update([this](unsigned rank) { if(audio) { audio->sound(ComboAnnouncements::sound(rank)); } },[&] { return random->Next(); });
+    actor->update([this](unsigned rank) { if(audio) { audio->sound(ComboAnnouncements::sound(rank)); } },
+        [&] { return random->Next(); },[this] { return runtime.beginThunderbolt(); });
     controls.update();
     // Native game306 branches before the manual-pause test.
     if(end) { end->update();if(end->takeReplayRequest()) { replayRequest=true; }return; }

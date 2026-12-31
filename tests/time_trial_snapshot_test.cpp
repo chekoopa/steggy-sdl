@@ -58,13 +58,40 @@ void matchEffects() {
     game.clearScriptedGrid();game.editField().grid.lastRow=0;game.update();expect(game.won(),"No real empty-field win");
     reject([&] { captureTimeTrial(game,actor,0); },"Won Time Trial was saved");
 }
+void pendingMouth(const std::filesystem::path& directory) {
+    TimeTrialRuntime game(2,819);auto actor=std::make_shared<ComboAnnouncements>();actor->show(1);
+    for(int i=0;i<7;++i) { actor->update([](unsigned) {}); }expect(actor->request(7),"Could not queue highest actor speech");
+    for(unsigned i=0;i<50+ComboAnnouncements::duration(7)-1;++i) { actor->update([](unsigned) {}); }
+    expect(actor->speaking()&&!actor->mouthFinished(),"Legacy mouth fixture did not stop before completion");
+    const auto legacy=captureTimeTrial(game,actor,74,1);const auto path=directory/"actor-legacy.dsv";saveTimeTrial(path,legacy);
+    const auto loaded=readTimeTrial(path);auto old=restoreTimeTrial(loaded);
+    expect(loaded.stateVersion==1&&read(path)[8]==1&&!old.sidebarActor->mouthFinished()&&old.sidebarActor->speaking(),"Time Trial version1 did not restore old ongoing mouth state");
+    old.sidebarActor->update([](unsigned) {});actor->update([](unsigned) {});
+    expect(old.sidebarActor->mouthFinished()&&actor->mouthFinished(),"Legacy ongoing mouth failed to complete on a future update");
+    const auto snapshot=captureTimeTrial(game,actor,74);saveTimeTrial(path,snapshot);auto current=readTimeTrial(path);auto restored=restoreTimeTrial(current);
+    expect(current.stateVersion==2&&read(path)[8]==2&&current.state.size()==legacy.state.size()+1&&restored.sidebarActor->mouthFinished()&&restored.sidebarActor->caption()==7,
+        "Time Trial version2 lost completion latch or changed unrelated legacy fields");
+    reject([&] { captureTimeTrial(game,actor,74,1); },"Time Trial version1 silently discarded a pending completion");
+    unsigned rewards=0,voices=0;
+    for(int i=0;i<3;++i) { restored.sidebarActor->update([&](unsigned) { ++voices; },[] { return 0u; },[&] { ++rewards;return false; }); }
+    expect(rewards==3&&voices==0&&restored.sidebarActor->mouthFinished()&&restored.sidebarActor->caption()==0,"Restored completion did not retry deferred reward without repeating voice");
+    restored=restoreTimeTrial(captureTimeTrial(*restored.game,restored.sidebarActor,restored.scoreTag));
+    restored.sidebarActor->update([&](unsigned) { ++voices; },[] { return 0u; },[&] { ++rewards;return true; });
+    restored.sidebarActor->update([&](unsigned) { ++voices; },[] { return 0u; },[&] { ++rewards;return true; });
+    expect(rewards==4&&voices==0&&!restored.sidebarActor->mouthFinished(),"Successful restored reward was repeated or latch survived");
+    actor=std::make_shared<ComboAnnouncements>();actor->show(1);for(int i=0;i<7;++i) { actor->update([](unsigned) {}); }actor->request(1);
+    for(unsigned i=0;i<50+ComboAnnouncements::duration(1);++i) { actor->update([](unsigned) {}); }
+    restored=restoreTimeTrial(captureTimeTrial(game,actor,75));expect(restored.sidebarActor->mouthFinished(),"Lower-rank completion latch was not serialized");
+    restored.sidebarActor->update([](unsigned) {},[] { return 0u; },[&] { ++rewards;return true; });
+    expect(!restored.sidebarActor->mouthFinished()&&restored.sidebarActor->caption()==0&&rewards==4,"Lower-rank completion called the reward or failed to hide");
+}
 }
 int main(int argc,char** argv) {
     try {
         expect(argc==2 || argc==3,"Expected build directory and optional original data directory");
         const auto directory=std::filesystem::u8path(argv[1])/("time-trial-snapshot-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
         std::filesystem::create_directories(directory);struct Cleanup { std::filesystem::path path;~Cleanup() { std::error_code e;std::filesystem::remove_all(path,e); } } cleanup{directory};
-        for(int skill=1;skill<=3;++skill) { for(unsigned elapsed:{0u,1u,137u}) { roundtrip(skill,elapsed); } }matchEffects();
+        for(int skill=1;skill<=3;++skill) { for(unsigned elapsed:{0u,1u,137u}) { roundtrip(skill,elapsed); } }matchEffects();pendingMouth(directory);
         TimeTrialRuntime game(2,819);auto actor=std::make_shared<ComboAnnouncements>();actor->enableBlink();actor->show();
         expect(game.aimPoint()==std::make_pair(250,0),"Fresh Time Trial aim point changed");
         game.aim(250,123);game.setPaused(true);
@@ -75,7 +102,7 @@ int main(int argc,char** argv) {
             !restored.game->scriptGates().dialog340 && !restored.game->scriptGates().inputBlocked580,"Manual pause or unsaved modal gates were restored incorrectly");
         const auto path=directory/"slot.dsv";snapshot.description="Time Trial test";snapshot.thumbnail=Image{60,60,std::vector<std::uint32_t>(3600,0xff198753u)};
         saveTimeTrial(path,snapshot);auto loaded=readTimeTrial(path);auto valid=read(path);
-        expect(std::string(valid.begin(),valid.begin()+8)=="DYNTTR01" && loaded.state==snapshot.state && loaded.description==snapshot.description &&
+        expect(std::string(valid.begin(),valid.begin()+8)=="DYNTTR01" && valid[8]==2&&loaded.stateVersion==2&&loaded.state==snapshot.state && loaded.description==snapshot.description &&
             loaded.thumbnail->pixels==snapshot.thumbnail->pixels,"Time Trial envelope/preview did not round-trip");
         reject([&] { readStomped(path); },"Time Trial was accepted as a Stomped snapshot");
         auto stomped=directory/"stomped.dsv";saveStomped(stomped,{"default.egg",2,0,{1},11,{}, {}});
@@ -84,7 +111,7 @@ int main(int argc,char** argv) {
             auto damaged=valid;
             if(kind==0) { damaged.resize(10); }
             if(kind==1) { damaged[40]^=1; }
-            if(kind==2) { damaged[8]=2;restamp(damaged); }
+            if(kind==2) { damaged[8]=3;restamp(damaged); }
             if(kind==3) { damaged[0]='X';restamp(damaged); }
             if(kind==4) { damaged.insert(damaged.end()-8,0);restamp(damaged); }
             write(path,damaged);reject([&] { readTimeTrial(path); },"Malformed Time Trial envelope accepted");

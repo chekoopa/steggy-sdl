@@ -18,6 +18,7 @@ struct EggAimTrace {
 // Coordinates are local to the 490x480 game field. One update is 10 ms.
 class EggFlight {
     friend struct StompedSnapshotCodec;
+    friend class EndlessShots;
 public:
     enum class State { Flying, Attached, Detonated, Stopped, Intercepted };
     using DynamicCollision = std::function<int(int x, int y, bool preview)>;

@@ -16,5 +16,5 @@ public:
 private:
     CommonFieldView common_;
     InchyIntroView inchy_;
-    UiImage gameOver_;
+    UiImage gameOver_,bolt_;
 };

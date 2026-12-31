@@ -43,6 +43,7 @@ public:
     explicit EndlessShots(int centerX = 250);
     void reset(std::optional<QueuedEgg> loaded, std::optional<QueuedEgg> held);
     void load(QueuedEgg egg);
+    void transformLoaded(unsigned type,std::optional<unsigned> bonus={}); // In-place native flash fields only.
     void aim(int angle);
     void positionLoaded();
     void setChargeOffset(int offset);

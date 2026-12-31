@@ -7,13 +7,15 @@ CommonFieldFrame frame(EndlessRuntime& r)
         r.motion().phase()!=EndlessMotion::Phase::Playing,r.motion().gameOverAlpha());
     f.chargeSwap=r.activeChargeSwap(); f.whirleys=&r.whirleys();
     f.genericScore=r.score();f.scorePopups=&r.scorePopups();
+    f.whiteBackground=r.bombFlash() && r.bombFlash()->bomb();
     // Endless paints the outer GameOver label after the common controller.
     f.gameOverAlpha=0;
     return f;
 }
 }
 EndlessView::EndlessView(SDL_Renderer* renderer,const ImageLoader& resources)
-    : common_(renderer,resources),inchy_(renderer,resources),gameOver_(renderer,resources.load("images/gameover")) {}
+    : common_(renderer,resources),inchy_(renderer,resources),gameOver_(renderer,resources.load("images/gameover")),
+      bolt_(renderer,resources.load("images/bolt")) {}
 void EndlessView::configureScore(EndlessRuntime& r) {
     r.setScoreMeasure([this](const std::string& text) { return common_.measureScoreText(text); });
 }
@@ -21,6 +23,11 @@ void EndlessView::draw(EndlessRuntime& r,int x,int y,const std::function<void(SD
 {
     auto f=frame(r);SDL_Point recoil{};
     f.drawOffset=[&] { const auto xy=r.takeDrawOffset();recoil={xy.first,xy.second};return xy; };
+    f.beforeMenuOverlap=[&](SdlUiGraphics& g) {
+        if(r.bombFlash() && r.bombFlash()->visible()) {
+            const auto size=bolt_.bounds();bolt_.draw(g,255-size.w/2,350-size.h/2);
+        }
+    };
     f.afterCommon=[&](SdlUiGraphics& g) {
         if(drawResults) { drawResults(recoil); }
         if(r.isTutorial() || r.motion().phase()!=EndlessMotion::Phase::GameOver) { return; }

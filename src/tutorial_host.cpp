@@ -126,7 +126,10 @@ struct TutorialHost::Impl : Sexy::ButtonListener {
         const bool wasTime=teaching->timeTrial()!=nullptr,wasFossil=teaching->fossil()!=nullptr,wasStomped=teaching->stomped()!=nullptr;
         const int beforeState=teaching->flow().enteredState();
         const auto visual=teaching->activeVisualRandom();
-        actor->update([this](unsigned rank) { if(audio) { audio->sound(ComboAnnouncements::sound(rank)); } },[&] { return visual->Next(); });
+        actor->update([this](unsigned rank) { if(audio) { audio->sound(ComboAnnouncements::sound(rank)); } },
+            [&] { return visual->Next(); },[this] {
+                return !teaching->stomped() && !teaching->fossil() && !teaching->timeTrial() && teaching->runtime().beginThunderbolt();
+            });
         teaching->update();overlay.sync(*teaching);controls.update();
         if(teaching->stomped() || teaching->fossil() || teaching->timeTrial()) {
             teaching->runtime().setAudio(nullptr);

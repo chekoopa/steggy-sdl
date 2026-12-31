@@ -52,6 +52,7 @@ std::optional<QueuedEgg> EndlessRuntime::nextCharge()
 EndlessShotGates EndlessRuntime::gates() const
 {
     auto result = gates_;
+    if (bombFlash_) { result.dialog340=true; }
     if (chargeSwap_.active()) { result.chargeFlash2724 = 1; }
     if (motion_.phase() != EndlessMotion::Phase::Playing) { result.lost304 = 1; }
     if (motion_.phase() == EndlessMotion::Phase::GameOver) { result.gameOver305 = 1; }
@@ -59,7 +60,7 @@ EndlessShotGates EndlessRuntime::gates() const
 }
 void EndlessRuntime::aim(int pointerX, int pointerY)
 {
-    if (paused_ || gates_.inputBlocked580 == 1 || motion_.phase() != EndlessMotion::Phase::Playing) { return; }
+    if (paused_ || gates_.countdown336 > 0 || gates_.inputBlocked580 == 1) { return; }
     aimScripted(pointerX,pointerY);
 }
 void EndlessRuntime::aimScripted(int pointerX, int pointerY)
@@ -106,6 +107,20 @@ EndlessShotRequest EndlessRuntime::click()
 {
     if (paused_) { return {}; }
     return shots_.click(gates(),[this](unsigned type) { queue_.fired(type); });
+}
+bool EndlessRuntime::beginThunderbolt()
+{
+    if(!shots_.loaded()) { return false; }
+    sound("thunderbolt");
+    // Replacement does not finalize an older controller's loaded type.
+    bombFlash_.emplace(shots_.loaded()->type());
+    shots_.transformLoaded(0,0);
+    return true;
+}
+void EndlessRuntime::cancelThunderbolt()
+{
+    if(!bombFlash_) { return; }
+    shots_.transformLoaded(0);bombFlash_.reset();
 }
 void EndlessRuntime::removeDynamite(EggCellPosition cell, bool destroyed)
 {
@@ -295,6 +310,14 @@ void EndlessRuntime::sampleGrid()
 void EndlessRuntime::update()
 {
     if (paused_ || gates_.countdown336 > 0 || gates_.dialog340) { return; }
+    if(bombFlash_) {
+        // Endless's outer Update returns through this branch even on expiry.
+        // Common actors, flights, clocks and the mode all resume next update.
+        const auto event=bombFlash_->update();
+        if(event.loadedType) { shots_.transformLoaded(*event.loadedType); }
+        if(!event.active) { bombFlash_.reset(); }
+        return;
+    }
     validate(field_.grid);
     ++ticks_; impacts_.clear(); crushed_.clear(); whirleyAwards_.clear(); comboAnnouncements_.clear();
     // The existing game+324 controller is updated before the mode stage.
