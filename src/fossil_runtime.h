@@ -7,6 +7,8 @@
 #include "tank.h"
 #include "kroney.h"
 #include "timed_bonuses.h"
+#include "fossil_score.h"
+#include <functional>
 #include <utility>
 
 // Fossil simulation; the session owns Museum/campaign progression. Round
@@ -25,8 +27,17 @@ public:
     const FossilRoundConfig& displayRound() const { return pendingRound_ ? pendingRound_->config : field_.config; }
     void finishCampaign() { campaignComplete_=true; }
     bool campaignComplete() const { return campaignComplete_; }
-    void awardCompletionBonus() { completionBonusScore_=10000; }
+    void awardCompletionBonus();
     unsigned completionBonusScore() const { return completionBonusScore_; }
+    std::int32_t score() const { return scoring_.total(); }
+    int comboIndex() const { return scoring_.comboIndex(); }
+    int bestCombo() const { return scoring_.bestCombo(); }
+    int scoreRank() const { return scoring_.rank(); }
+    const std::vector<ScorePopup>& scorePopups() const { return scorePopups_; }
+    const std::vector<unsigned>& comboAnnouncements() const { return comboAnnouncements_; }
+    void setScoreMeasure(std::function<std::pair<int,int>(const std::string&)> measure) { scoreMeasure_=std::move(measure); }
+    unsigned fossilsAssembled() const { return fossilsAssembled_; } // Native raw counter792, no terminal +1.
+    unsigned fragmentOrdinal() const { return fragmentOrdinal_; } // Native counter700 starts1.
     void aim(int localX, int y);
     void aimScripted(int localX, int y);
     EndlessShotRequest click();
@@ -104,11 +115,16 @@ private:
     void destroyEgg(const RemovedEgg&, bool destroyed);
     void removeDynamite(EggCellPosition, bool destroyed);
     void resolveImpact(const EndlessImpact&);
+    void addScorePopups(const EggResolution* = nullptr,std::optional<std::pair<int,int>> origin = {});
     EggRandom random_;
     FossilField field_;
     FossilMotion motion_;
     FossilEggQueue queue_;
     EndlessShots shots_{250};
+    FossilScore scoring_;
+    std::vector<ScorePopup> scorePopups_;
+    std::vector<unsigned> comboAnnouncements_;
+    std::function<std::pair<int,int>(const std::string&)> scoreMeasure_;
     Tank tank_;
     Kroney kroney_;
     Kroney::Events kroneyEvents_;
@@ -127,6 +143,7 @@ private:
     std::uint64_t roundGeneration_ = 0;
     unsigned rawFossilPoints_ = 0;
     unsigned completionBonusScore_ = 0;
+    unsigned fossilsAssembled_ = 0, fragmentOrdinal_ = 1;
     std::uint64_t ticks_ = 0, gameTime_ = 0, nextSceneOrder_ = 0, babiesHatched_ = 0, rewardsIssued_ = 0;
     int cachedBottom_ = 0, angle_ = 0, recoilY_ = 0;
     unsigned bonusMask_ = 0, dangerTicks_ = 0, flashTicks_ = 0, gameOverAlpha_ = 0;

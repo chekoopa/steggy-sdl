@@ -51,9 +51,12 @@ void progress(FossilMode mode) {
     constexpr unsigned fragments=fossilCampaignFossils*fossilPartsPerFossil;
     for(unsigned fragment=0;fragment<fragments;++fragment) {
         const auto completed=game.field().config;
+        expect(game.fragmentOrdinal()==fragment+1&&game.fossilsAssembled()==fragment/3,
+            "Native campaign ordinal or raw assembled statistic diverged");
         expect(completed.fossil==int(fragment/3+1)&&completed.part==int(fragment%3+1)&&game.roundGeneration()==fragment,
             "Campaign skipped or repeated a native table entry");
-        collect(game);expect(game.rawFossilPoints()==(fragment+1)*100,"Campaign collection bonus reset cumulative raw points");
+        const auto collected=fragment+1;const auto rawPoints=(collected/3)*400+(collected%3)*100;
+        collect(game);expect(game.rawFossilPoints()==rawPoints,"Campaign collection bonus reset cumulative raw points");
         if(fragment+1==fragments) {
             expect(completed.fossil==15&&completed.part==3&&game.roundGeneration()==44&&!game.transitioning()&&game.fragmentCollected(),
                 "Final collection created a non-native round46 or lost its terminal fragment");
@@ -95,7 +98,7 @@ void progress(FossilMode mode) {
             game.pendingBonus()==next.pendingBonus && game.babiesHatched()==babies,"Deferred setup reselected charges, missed table reward or reset statistics");
         expect(sameSelection(game.randomState(),random),"Field setup reseeded/consumed selection RNG or requested another initial charge");
         expect(completed.part==3 ? game.bonuses().effects().empty() : game.bonuses().active(2),"Fragment setup cleared an active bonus independently of native third-part collection");
-        expect(game.rawFossilPoints()==(fragment+1)*100,"Native field setup reset cumulative collection points");
+        expect(game.rawFossilPoints()==rawPoints,"Native field setup reset cumulative collection points");
         FossilRuntime fresh(next,mask(),seed,false);expect(!sameRandom(game.randomState(),fresh.randomState()),"Campaign reseeded instead of continuing existing application streams");
         const auto after=game.gameTime();game.update();expect(game.gameTime()==after,"New round time ran before its next accepted shot");
     }

@@ -151,6 +151,7 @@ struct TutorialHost::Impl : Sexy::ButtonListener {
             if(!wasTime) { timeTrialView->reset(); }else if(teaching->activeTicks()!=beforeTicks) { timeTrialView->update(false); }
         } else if(teaching->fossil()) {
             if(!fossilView) { fossilView=std::make_unique<FossilView>(renderer,resources); }
+            fossilView->configureScore(teaching->fossil()->runtime());
             if(!wasFossil) { fossilView->reset(); }else if(teaching->activeTicks()!=beforeTicks) { fossilView->update((teaching->fossil()->runtime().bonusMask()&1)!=0); }
         } else if(!teaching->stomped()) {
             if(generation!=teaching->gameGeneration()) { endlessView->reset(); }

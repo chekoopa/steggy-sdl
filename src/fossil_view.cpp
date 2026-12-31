@@ -81,6 +81,10 @@ void FossilView::captions(SdlUiGraphics& graphics,const FossilRuntime& runtime)
         title(properties_.string("FRAGMENT_NUM_"+std::to_string(round.part)),135,runtime.titleAlpha());
     }
 }
+void FossilView::configureScore(FossilRuntime& runtime)
+{
+    runtime.setScoreMeasure([this](const std::string& text) { return common_.measureScoreText(text); });
+}
 void FossilView::draw(FossilRuntime& runtime,int pointerX,int pointerY)
 {
     const auto& config=runtime.field().config;
@@ -89,6 +93,7 @@ void FossilView::draw(FossilRuntime& runtime,int pointerX,int pointerY)
         syncRound(config);
     }
     auto frame=makeCommonFieldFrame(runtime,config.width,250,runtime.lost(),runtime.gameOverAlpha());
+    frame.genericScore=runtime.score();frame.scorePopups=&runtime.scorePopups();
     frame.menuOverlapAfterClock=true;
     frame.hideTutorialGameOver=false;
     frame.drawOffset=[&] { return runtime.takeDrawOffset(); };

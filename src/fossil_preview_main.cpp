@@ -51,7 +51,7 @@ int run(int argc,char** argv)
             [&](const FossilMuseumCollection& collection) { return std::make_unique<FossilMuseum>(renderer.get(),id,resources,collection); },
             [&](const FossilRoundConfig& round) { return loadFossilFragmentImages(resources,round).footprint; });
     };
-    auto session=makeSession();
+    auto session=makeSession();view.configureScore(session->runtime());
     PlatformState platform(id,SDL_GetWindowFlags(window.get())&SDL_WINDOW_INPUT_FOCUS);
     UpdateClock clock(SDL_GetTicks64());
     int captured=-1,pointerX=250,pointerY=0; bool boundaryReported=false;
@@ -60,7 +60,7 @@ int run(int argc,char** argv)
         const SDL_Point p{x,y}; for(int i=0;i<3;++i) { if(SDL_PointInRect(&p,&buttons[i])) { return i; } } return -1;
     };
     const auto reset=[&] {
-        session=makeSession(); view.reset(); boundaryReported=false;
+        session=makeSession(); view.reset();view.configureScore(session->runtime()); boundaryReported=false;
         SDL_SetWindowTitle(window.get(),title); captured=-1; clock.beginFrame(SDL_GetTicks64(),true);
     };
     const auto pause=[&] {

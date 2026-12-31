@@ -13,7 +13,7 @@ FossilRuntime::FossilRuntime(const FossilRoundConfig& config,const FossilFragmen
     : FossilRuntime(config,mask,EggRandom(seed>>1,seed),tutorial) {}
 FossilRuntime::FossilRuntime(const FossilRoundConfig& config,const FossilFragmentMask& mask,EggRandom random,bool tutorial)
     : random_(std::move(random)),field_(makeFossilRound(config,mask,[this] { return random_.fallback(); })),
-      motion_(config),queue_(config.pendingBonus),kroney_(config.kroneySeconds),tutorial_(tutorial),targetWidth_(config.width)
+      motion_(config),queue_(config.pendingBonus),scoring_(2,tutorial),kroney_(config.kroneySeconds),tutorial_(tutorial),targetWidth_(config.width)
 {
     cachedBottom_=int(int(double(field_.grid.lastRow)*33.0-16.0)+double(field_.grid.originY));
     tail(field_.grid,0,std::uint32_t(cachedBottom_)); hatchMarks_.loaded(field_.grid);
@@ -60,6 +60,8 @@ void FossilRuntime::advanceFragment(const FossilRoundConfig& config,const Fossil
         throw std::invalid_argument("Unsupported Fossil fragment transition");
     }
     pendingRound_=PendingRound{config,mask};
+    ++fragmentOrdinal_;
+    if(field_.config.part==3) { ++fossilsAssembled_; }
     targetWidth_=config.width;
     field_.grid.cells.fill(0);field_.grid.attachments.clear();field_.dynamites=GridDynamites{};
     tail(field_.grid,4,0);field_.grid.serializedTail[22]=0;
@@ -189,8 +191,47 @@ void FossilRuntime::resolveImpact(const EndlessImpact& impact)
         falling_.emplace_back(egg,field_.grid,field_.config.width); falling_.back().sceneOrder = nextSceneOrder_++;
         removeDynamite(egg.position,false);
     }
+    const int oldCombo=scoring_.comboIndex();
+    if(bomb) { scoring_.resolveBomb(impact.resolution,bonusMask_); }
+    else {
+        scoring_.resolveShot(impact.resolution,impact.type,bonusMask_);
+        if(impact.type>0 && impact.type<18 && impact.resolution.matched.size()>=3 && oldCombo>=1 && oldCombo<=7) {
+            comboAnnouncements_.push_back(unsigned(oldCombo));
+        }
+    }
+    addScorePopups(&impact.resolution);
     if (impact.recoilY) { recoilY_ = *impact.recoilY; }
     if (bomb) { motion_.setImpulse(3.f); } //0x407FA0.
+}
+void FossilRuntime::addScorePopups(const EggResolution* resolution,std::optional<std::pair<int,int>> origin)
+{
+    const auto world=[&](EggCellPosition p) {
+        return std::pair<int,int>{250-field_.config.width/2+p.column*33+(p.row%2?16:0),
+            int(double(field_.grid.originY)+p.row*33)};
+    };
+    for(const auto& award:scoring_.lastAwards()) {
+        using Kind=ScoreAward::Kind;
+        auto xy=origin.value_or(bonusTarget());
+        if(award.kind==Kind::Baby) { xy=world(award.cell);xy.first+=16;xy.second+=6; }
+        else if(award.kind==Kind::Match || award.kind==Kind::Bomb) {
+            if(!resolution) { continue; }
+            std::int64_t x=0,y=0,count=0;
+            const auto collect=[&](EggCellPosition p) { const auto point=world(p);x+=point.first;y+=point.second;++count; };
+            if(award.kind==Kind::Bomb) { for(const auto p:resolution->bombTargets) { collect(p); } }
+            else { for(const auto& egg:resolution->matched) { collect(egg.position); } }
+            if(!count) { continue; }
+            xy={int(x/count),int(y/count)};
+        }
+        const auto text=award.text();
+        const auto size=scoreMeasure_?scoreMeasure_(text):std::pair<int,int>{0,0};
+        scorePopups_.emplace_back(xy.first,xy.second,text,size.first,size.second);
+        if(collected_) { scorePopups_.back().speed=0;scorePopups_.back().remaining=200; }
+    }
+}
+void FossilRuntime::awardCompletionBonus()
+{
+    if(completionBonusScore_) { return; }
+    completionBonusScore_=10000;scoring_.awardCompletionBonus();
 }
 
 void FossilRuntime::sampleGrid()
@@ -250,6 +291,7 @@ void FossilRuntime::collectedFragment()
     // 0x407FD0 is called by the off-screen FallingEgg callback, not detach.
     if(lost()||collected_) { return; }
     collected_=true; collectionAlpha_=0; collectionTicks_=0;
+    scoring_.beginCollection();
     kroney_.setDuration(1000.f);
 }
 void FossilRuntime::updateEffects()
@@ -270,7 +312,10 @@ void FossilRuntime::updateCollection()
         if(field_.config.part==3) { bonuses_.clearEffects();bonusMask_=0; }
     }
     if(collectionAlpha_>250) { ++collectionTicks_; }
-    if(collectionTicks_==200) { collectionBonusAwarded_=true;rawFossilPoints_+=100; }
+    if(collectionTicks_==200) {
+        collectionBonusAwarded_=true;rawFossilPoints_+=field_.config.part==3?200:100;
+        scoring_.awardFragment(field_.config.part,bonusMask_);addScorePopups(nullptr,std::make_pair(250,270));
+    }
     collectionAlpha_=std::min(255u,collectionAlpha_+5);
     if(cachedBottom_>-66) { field_.grid.originY-=2.f; }
     if(collectionTicks_==400) {
@@ -308,11 +353,12 @@ void FossilRuntime::update()
         field_.grid.originY=float(double(field_.grid.originY)-(field_.grid.originY<0.f?0.05:0.1));
     }
     if(gates_.dialog340) { return; }
-    ++ticks_; impacts_.clear(); crushed_.clear();
+    ++ticks_; impacts_.clear(); crushed_.clear();comboAnnouncements_.clear();
     const auto next=[this] { return random_.fallback(); };
     pointAwards_=bonuses_.updateActive(); bonusMask_=bonuses_.mask();
     for(const auto& award:pointAwards_) {
-        (void)award; const auto target=bonusTarget();
+        scoring_.awardPointBonus(award.type,award.multiplierMask);addScorePopups();
+        const auto target=bonusTarget();
         debris_.pointBonus(target.first,target.second,next,[this] { return nextSceneOrder_++; },false);
     }
     shots_.beginTick();
@@ -334,6 +380,8 @@ void FossilRuntime::update()
         if(egg.type()==50) { collectedFragment(); }
         return true;
     }),falling_.end());
+    scorePopups_.erase(std::remove_if(scorePopups_.begin(),scorePopups_.end(),
+        [](auto& popup) { return !popup.update(); }),scorePopups_.end());
     const int pulse=int(pulseAlpha_)+pulseStep_;
     pulseAlpha_=unsigned(std::max(0,pulse));
     if(pulse>=255) { pulseAlpha_=255; pulseStep_=-2; }

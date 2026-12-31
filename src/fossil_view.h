@@ -11,6 +11,7 @@ public:
     FossilView(SDL_Renderer*,const ImageLoader&,const FossilRoundConfig& = initialFossilRound(FossilMode::Strategic));
     void update(bool lightbulb) { common_.update(lightbulb); }
     void reset() { common_.reset(); }
+    void configureScore(FossilRuntime&);
     void draw(FossilRuntime&,int pointerX,int pointerY);
     void setMuseumButtonPose(bool hover,bool pressed) { museumHover_=hover; museumPressed_=pressed; }
     std::optional<EggCellPosition> aimHint(const FossilRuntime&,int pointerY) const;
