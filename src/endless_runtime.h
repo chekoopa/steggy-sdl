@@ -16,12 +16,13 @@ struct AudioSink;
 
 struct WhirleyScoreAward { int x, y; unsigned raw = 25; bool allowCombo = true; };
 
-// Diagnostic runtime for the verified Endless field/shot stages. This does
-// not yet implement charge-flash timers, results or native/DSV saves. Initialization
-// starts at field generation; whole-application constructor RNG equivalence is
-// not claimed. Draw must not call update(); takeDrawRecoil is the explicit
+// Native Endless simulation, including charge transforms, scoring and loss.
+// Portable saves preserve its supported state; native imports restore the
+// serialized subset. Initialization starts at field generation; whole-application
+// constructor RNG equivalence is not claimed. Draw must not call update(); takeDrawRecoil is the explicit
 // native per-draw clock and legacy sling drawing may retain its hand state.
 class EndlessRuntime {
+    friend struct StompedSnapshotCodec;
 public:
     explicit EndlessRuntime(int difficulty = 1, std::uint32_t seed = 12345, bool tutorial = false);
     EndlessRuntime(int difficulty, EggRandom random, bool tutorial);
@@ -34,6 +35,8 @@ public:
     void setResultsAudio(bool value) { audioResults_ = value; syncAudioLoops(); }
     bool paused() const { return paused_; }
     bool isTutorial() const { return tutorial_; }
+    int difficulty() const { return scoring_.difficulty(); }
+    std::pair<int,int> aimPoint() const { return {aimX_,aimY_}; }
     void resetForTutorialSection(); // Replaces the game, retaining application RNG and width phase.
     std::uint64_t sectionResetCount() const { return sectionResetCount_; }
     const std::vector<Whirley>& whirleys() const { return whirleys_; }
@@ -88,6 +91,7 @@ public:
     unsigned dangerTicks() const { return dangerTicks_; }
     bool flash() const { return flash_; }
     int aimAngle() const { return angle_; }
+    int recoilX() const { return recoilX_; }
     int recoilY() const { return recoilY_; }
     int takeDrawRecoil(); // Game Over only: applies current Y then halves toward zero.
     std::pair<int,int> takeDrawOffset(); // Native bonus shake or recoil; advances only its Draw-owned state.
@@ -141,7 +145,7 @@ private:
     unsigned bonusMask_ = 0, dangerTicks_ = 0, flashTicks_ = 0;
     unsigned gameOverTicks_ = 0;
     std::optional<std::int32_t> resultScore_;
-    int cachedBottom_ = 0, angle_ = 0, recoilY_ = 0;
+    int cachedBottom_ = 0, angle_ = 0, recoilX_ = 0, recoilY_ = 0,aimX_=250,aimY_=0;
     bool paused_ = false, flash_ = false, tutorial_ = false;
     std::uint64_t ticks_ = 0, gameTime_ = 0;
     std::uint64_t kroneyElapsedEvents_ = 0;

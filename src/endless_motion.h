@@ -5,6 +5,7 @@
 // The host owns pause, grid sampling, projectile updates and descent adaptation;
 // these stages remain separate because native Tutorial edits between them.
 class EndlessMotion {
+    friend struct StompedSnapshotCodec;
 public:
     enum class Phase { Playing, Crushing, GameOver };
     struct Result { bool insertedRows = false, beganGameOver = false; };

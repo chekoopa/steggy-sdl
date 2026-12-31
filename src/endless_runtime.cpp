@@ -65,6 +65,7 @@ void EndlessRuntime::aim(int pointerX, int pointerY)
 }
 void EndlessRuntime::aimScripted(int pointerX, int pointerY)
 {
+    aimX_=pointerX;aimY_=pointerY;
     const int angle = EggFlight::aimAngle(field_.center,pointerX,pointerY);
     shots_.aim(angle); angle_ = angle;
 }
@@ -461,7 +462,7 @@ std::pair<int,int> EndlessRuntime::takeDrawOffset()
         const int y=int(random_.fallback()%9)-4;
         return {x,y};
     }
-    const int y=recoilY_;recoilY_/=2;return {0,y};
+    const int x=recoilX_,y=recoilY_;recoilX_/=2;recoilY_/=2;return {x,y};
 }
 std::pair<unsigned,std::uint32_t> EndlessRuntime::randomPreview() const
 {

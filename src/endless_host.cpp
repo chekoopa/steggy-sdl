@@ -15,31 +15,37 @@ struct EndlessHost::Impl : Sexy::ButtonListener {
     EndlessRuntime runtime;
     EndlessView view;
     UiImage sidebar,buttons,pauseImages;
-    AtlasButton newGame,options,exit,pause;
+    AtlasButton newGame,options,exit,pause,save;
     WidgetHost controls;
     std::unique_ptr<EndlessEndScreen> end;
     AudioSink* audio=nullptr;
     int pointerX=250,pointerY=0,skill;
-    bool modal=false,inputActive=false,focused=false,newRequest=false,exitRequest=false,optionsRequest=false,replayRequest=false,resultsRequest=false;
+    bool modal=false,inputActive=false,focused=false,newRequest=false,exitRequest=false,optionsRequest=false,replayRequest=false,resultsRequest=false,saveRequest=false;
     Impl(SDL_Renderer* r,Uint32 id,const ImageLoader& source,EggRandom random,int difficulty,std::shared_ptr<ComboAnnouncements> sharedActor,HighScoreTable table)
+        : Impl(r,id,source,EndlessRuntime(difficulty,std::move(random),false),std::move(sharedActor),std::move(table),false) {}
+    Impl(SDL_Renderer* r,Uint32 id,const ImageLoader& source,EndlessRuntime game,std::shared_ptr<ComboAnnouncements> sharedActor,HighScoreTable table,bool restored)
         : renderer(r),windowId(id),resources(source),properties(Properties::parse(source.readText("properties/default.xml"))),scores(std::move(table)),
-          actor(sharedActor ? sharedActor : std::make_shared<ComboAnnouncements>()),actorView(r,source),runtime(difficulty,std::move(random),false),view(r,source),
+          actor(sharedActor ? sharedActor : std::make_shared<ComboAnnouncements>()),actorView(r,source),runtime(std::move(game)),view(r,source),
           sidebar(r,source.load("images/sidebar")),buttons(r,source.load("images/sidebarbuttons",false)),pauseImages(r,source.load("images/pausebuttons",false)),
           newGame(0,*this,buttons,{0,0,102,52},{103,0,102,52}),options(1,*this,buttons,{207,0,89,32},{207,34,89,33}),
           exit(2,*this,buttons,{0,53,97,29},{98,53,97,29}),pause(3,*this,pauseImages,{0,0,25,24},{25,0,25,24}),
-          controls(id),skill(difficulty)
+          save(4,*this,pauseImages,{100,0,25,24},{125,0,25,24}),controls(id),skill(runtime.difficulty())
     {
         if(scores.mode!=HighScoreMode::Endless) { throw std::invalid_argument("Endless requires its own high-score table"); }
+        if(runtime.isTutorial() || runtime.motion().phase()==EndlessMotion::Phase::GameOver) { throw std::invalid_argument("Cannot restore finished/Tutorial Endless"); }
+        runtime.setAudio(nullptr);
+        const auto aim=runtime.aimPoint();pointerX=aim.first;pointerY=aim.second;
         view.configureScore(runtime);
         if(!sharedActor) { actor->enableBlink(); }
-        actor->show(100);
+        if(!restored) { actor->show(100); }
         pause.setCrops({runtime.paused()?50:0,0,25,24},{runtime.paused()?75:25,0,25,24});
         newGame.Resize(24,148,104,54);options.Resize(31,243,91,34);exit.Resize(26,414,97,31);
-        pause.Resize(98,285,26,25);
-        controls.add(newGame);controls.add(options);controls.add(exit);controls.add(pause);
+        pause.Resize(98,285,26,25);save.Resize(32,285,26,25);
+        controls.add(newGame);controls.add(options);controls.add(exit);controls.add(pause);controls.add(save);
     }
     ~Impl() { runtime.setAudio(nullptr); }
-    bool pending() const { return newRequest || exitRequest || optionsRequest || replayRequest; }
+    bool canSave() const { return !end && !runtime.isTutorial() && runtime.motion().phase()!=EndlessMotion::Phase::GameOver; }
+    bool pending() const { return newRequest || exitRequest || optionsRequest || replayRequest || saveRequest; }
     void cancelInput(bool suspend=true) {
         inputActive=false;controls.setFocused(false);if(end) { end->suspendInput(); }
         if(suspend) { runtime.suspendAudio(true); }
@@ -51,6 +57,10 @@ struct EndlessHost::Impl : Sexy::ButtonListener {
     void ButtonDepress(int id) override {
         if(id==0) { newRequest=true; }else if(id==1) { optionsRequest=true; }else if(id==2) { exitRequest=true; }
         else if(id==3) { togglePause(); }
+        else if(id==4) {
+            if(canSave()) { saveRequest=true; }
+            else if(audio) { audio->sound("whirleyhit"); }
+        }
 
     }
     bool event(const SDL_Event& e,bool active) {
@@ -119,6 +129,8 @@ void EndlessHost::Impl::draw(const SidebarPainter& painter)
 }
 EndlessHost::EndlessHost(SDL_Renderer* r,Uint32 id,const ImageLoader& resources,EggRandom random,int skill,std::shared_ptr<ComboAnnouncements> actor,HighScoreTable scores)
     : impl_(std::make_unique<Impl>(r,id,resources,std::move(random),skill,std::move(actor),std::move(scores))) {}
+EndlessHost::EndlessHost(SDL_Renderer* r,Uint32 id,const ImageLoader& resources,EndlessRuntime game,std::shared_ptr<ComboAnnouncements> actor,HighScoreTable scores)
+    : impl_(std::make_unique<Impl>(r,id,resources,std::move(game),std::move(actor),std::move(scores),true)) {}
 EndlessHost::~EndlessHost()=default;
 bool EndlessHost::handleEvent(const SDL_Event& e,bool focused) { return impl_->event(e,focused); }
 void EndlessHost::update() { impl_->update(); }
@@ -145,6 +157,8 @@ bool EndlessHost::takeNewGameRequest() { const bool v=impl_->newRequest;impl_->n
 bool EndlessHost::takeExitRequest() { const bool v=impl_->exitRequest;impl_->exitRequest=false;return v; }
 bool EndlessHost::takeOptionsRequest() { const bool v=impl_->optionsRequest;impl_->optionsRequest=false;return v; }
 bool EndlessHost::takeReplayRequest() { const bool v=impl_->replayRequest;impl_->replayRequest=false;return v; }
+bool EndlessHost::canSave() const { return impl_->canSave(); }
+bool EndlessHost::takeSaveRequest() { const bool v=impl_->saveRequest;impl_->saveRequest=false;return v; }
 int EndlessHost::cursorKind() const {
     if(impl_->modal || !impl_->inputActive || impl_->pending()) { return 0; }
     return impl_->controls.cursorKind() || (impl_->end && impl_->end->cursorKind()) ? 1 : 0;

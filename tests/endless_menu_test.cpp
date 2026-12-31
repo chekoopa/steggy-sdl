@@ -113,8 +113,13 @@ void controls(Preview& p) {
     p.event(mouse(SDL_MOUSEBUTTONDOWN,110,297));p.event(focus(false));p.tick(20);p.event(focus(true));
     p.event(mouse(SDL_MOUSEBUTTONUP,110,297));expect(!p.app.paused()&&r->ticks()==tick,"Focus recovery activated captured Pause or advanced simulation");
     p.click(110,297);expect(p.app.paused(),"Sidebar Pause did not pause Endless");p.click(110,297);expect(!p.app.paused(),"Sidebar Pause did not resume Endless");
-    p.click(44,297);p.event(key(SDLK_F5));p.event(key(SDLK_F6));p.tick();
-    expect(!p.app.saveDialog()&&!p.app.saveDescription()&&!p.app.saveNotice()&&!std::filesystem::exists(p.savePath()),"Unsupported Endless Save entered another mode's save path");
+    p.click(44,297);expect(p.app.saveDialog()&&p.app.paused(),"Endless disk did not open shared save slots");
+    const auto saveTick=r->ticks();p.tick(10);p.event(key(SDLK_F5));p.event(key(SDLK_F6));p.tick();
+    expect(r->ticks()==saveTick&&!p.app.saveNotice(),"Endless save modal advanced the game or accepted a quicksave");
+    p.event(key(SDLK_ESCAPE));p.tick();
+    expect(!p.app.saveDialog()&&!p.app.paused()&&!std::filesystem::exists(p.savePath()),"Cancelling Endless disk slots wrote a file or retained modal pause");
+    p.event(key(SDLK_F6));p.tick();expect(p.app.saveDialog()!=nullptr,"Endless F6 did not open shared save slots");
+    p.event(key(SDLK_ESCAPE));p.tick();
     p.click(80,260);expect(p.app.showingOptions()&&p.app.paused(),"Endless Options did not open");
     const auto optionsTick=r->ticks();p.tick(10);p.capture("endless-menu-options.bmp");p.event(key(SDLK_ESCAPE));p.tick();
     expect(!p.app.showingOptions()&&!p.app.paused()&&r->ticks()==optionsTick,"Options close lost same game/modal boundary");
@@ -186,7 +191,7 @@ void scenario(SDL_Renderer* renderer,const ImageLoader& resources,const std::fil
     p.event(mouse(SDL_MOUSEBUTTONUP,replay.x+5,replay.y+5));p.tick();expect(p.app.menuSelection()==0&&!p.app.showingEndless(),"Retired result release activated the new Main scene");
     p.start(1);p.click(60,430);expect(p.app.exitConfirmation()!=nullptr,"Fresh Endless Exit omitted confirmation");p.click(p.app.exitConfirmation()->yesBounds());
     expect(p.app.quitRequested(),"Endless Exit Yes did not request application quit");
-    expect(!std::filesystem::exists(p.savePath()),"Unsupported Endless Save wrote another mode's save file");
+    expect(!std::filesystem::exists(p.savePath()),"Cancelled Endless slot dialogs wrote a quicksave");
 }
 }
 int main(int argc,char** argv) {

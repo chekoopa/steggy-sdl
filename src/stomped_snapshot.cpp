@@ -2,6 +2,8 @@
 #include "native_stomped_save.h"
 #include "time_trial_snapshot.h"
 #include "native_time_trial_save.h"
+#include "endless_snapshot.h"
+#include "native_endless_save.h"
 #include <algorithm>
 #include <cstring>
 #include <cmath>
@@ -47,6 +49,7 @@ struct StompedSnapshotCodec {
     };
     static void importScene(SceneTarget target, const NativeSavedObject& object, bool latePopup);
     static void importNative(TimeTrialRuntime& game,const NativeTimeTrialSave& save);
+    static void importNative(EndlessRuntime& game,const NativeEndlessSave& save);
     template<class A> static void visit(A& a, EggCellPosition& t) {
         a(t.column,t.row);
         check(t.column >= -1 && t.column < 15 && t.row >= -1 && t.row < 100,"Cell coordinate");
@@ -278,7 +281,7 @@ struct StompedSnapshotCodec {
     template<class A> static void visit(A& a, EndlessFlyingEgg& t) { a(t.egg,t.foreground,t.id,t.spark); check(t.spark >= 0 && t.spark < 3,"Projectile spark"); }
     template<class A> static void visit(A& a, EndlessShots& t) {
         a(t.center_,t.angle_,t.chargeOffset_,t.loaded_,t.loadedSpark_,t.feeder_,t.launcher_,t.flights_,t.nextId_,t.bandFlight_,t.lastFired_,t.acceptedClicks_,t.started_);
-        check(t.center_ == 250 && t.angle_ >= 0 && t.angle_ < 360 && t.chargeOffset_ == 0,"Time Trial launcher");
+        check(t.center_ == 250 && t.angle_ >= 0 && t.angle_ < 360 && t.chargeOffset_ >= 0 && t.chargeOffset_ <= 56,"Shared launcher");
         check(t.loadedSpark_ >= 0 && t.loadedSpark_ < 3 && (!t.lastFired_ || *t.lastFired_ <= 19),"Time Trial loaded egg");
         std::vector<std::uint64_t> ids;
         for(const auto& flight : t.flights_) { check(flight.id < t.nextId_,"Projectile identifier"); ids.push_back(flight.id); }
@@ -296,9 +299,75 @@ struct StompedSnapshotCodec {
             t.cachedBottom_,t.angle_,t.recoilY_,t.aimX_,t.aimY_,t.dangerTicks_,t.ordinary_,t.maximumRows_,t.promptAlpha_,t.promptDirection_,
             t.pointAwards_,t.impacts_,t.falling_,t.debris_,t.shells_,t.explosions_,t.fallingDynamites_);
         check(!t.won_ && !t.tutorial_,"Finished or Tutorial Time Trial");
+        check(t.shots_.chargeOffset_ == 0,"Time Trial charge offset");
         check(t.angle_ >= 0 && t.angle_ < 360 && t.promptAlpha_ <= 258 && (t.promptDirection_ == 1 || t.promptDirection_ == -1),"Time Trial aim or instruction pulse");
         check(t.gameTime_ <= std::uint64_t(std::numeric_limits<std::int32_t>::max()) && std::abs(std::int64_t(t.cachedBottom_)) <= 10000 &&
             t.maximumRows_ <= 100 && t.ordinary_ <= 1500 && std::abs(std::int64_t(t.recoilY_)) <= 10000,"Time Trial counters");
+    }
+    template<class A> static void visit(A& a, EndlessSnapshot& t) {
+        a(t.difficulty,t.state,t.description,t.thumbnail);
+        check(t.stateVersion == 1,"Unsupported Endless version");
+        check(t.difficulty >= 1 && t.difficulty <= 3,"Endless difficulty");
+        check(t.description.size() <= 19,"Save description length");
+        if(t.thumbnail) { check(t.thumbnail->width == 60 && t.thumbnail->height == 60 && t.thumbnail->pixels.size() == 3600,"Save thumbnail"); }
+    }
+    template<class A> static void visit(A& a, EndlessDescent& t) {
+        a(t.rate_,t.minimum_,t.upperThreshold_,t.cooldown_);
+        check(t.rate_ >= 0 && t.minimum_ > 0 && t.upperThreshold_ >= 200 && t.upperThreshold_ <= 250 &&
+            t.cooldown_ >= 0 && t.cooldown_ <= 100,"Endless descent");
+    }
+    template<class A> static void visit(A& a, EndlessField& t) {
+        a(t.width,t.grid,t.dynamites,t.hatchMarks,t.descent,t.hatchPeriodTicks,t.pendingBonus,t.kroneySeconds);
+        check(t.width >= 202 && t.width <= 437 && t.kroneySeconds > 0 && t.hatchPeriodTicks <= 5000000 &&
+            (t.pendingBonus <= 10 || t.pendingBonus == 20),"Endless field configuration");
+        check(t.grid.eggTypeLimit() >= 1 && t.grid.eggTypeLimit() <= 20,"Endless palette");
+        for(auto cell : t.grid.cells) { check((cell&255) <= 19 && ((cell>>9)&15) <= 10,"Endless cell"); }
+    }
+    template<class A> static void visit(A& a, EndlessEggQueue& t) {
+        a(t.excluded_,t.pendingBonus_);
+        check(t.excluded_ >= -1 && t.excluded_ <= 19 && (t.pendingBonus_ <= 10 || t.pendingBonus_ == 20),"Endless next charge");
+    }
+    template<class A> static void visit(A& a, EndlessMotion& t) {
+        a(t.entryTarget_,t.ready_,t.impulse_,t.phase_,t.alpha_);
+        check(t.entryTarget_ >= -10000 && t.entryTarget_ <= 10000 && std::abs(t.impulse_) <= 1000 &&
+            unsigned(t.phase_) <= 2 && t.alpha_ <= 255,"Endless motion");
+    }
+    template<class A> static void visit(A& a, EndlessScore& t) {
+        a(t.difficulty_,t.comboIndex_,t.bestCombo_,t.rank_,t.total_,t.tutorial_,t.rankChanged_,t.awards_);
+        check(t.difficulty_ >= 1 && t.difficulty_ <= 3 && t.comboIndex_ >= -1 && t.comboIndex_ <= 7 &&
+            t.bestCombo_ >= 0 && t.bestCombo_ <= 8 && t.rank_ >= 0 && t.rank_ < 20 && !t.tutorial_,"Endless score");
+    }
+    template<class A> static void visit(A& a, Kroney::Events& t) {
+        a(t.elapsed,t.threeSecondWarning,t.alarm);check(unsigned(t.alarm) <= 3,"Kroney event");
+    }
+    template<class A> static void visit(A& a, Kroney& t) {
+        a(t.phase_,t.frame_,t.bodyY_,t.sandFraction_,t.remaining_,t.alarmCountdown_,t.duration_,
+            t.initialFlip_,t.alertVisible_,t.secondAlarm_,t.alternateAlarm43_,t.soundLoopDesired_);
+        check(unsigned(t.phase_) <= 1 && t.frame_ >= 0 && t.frame_ < 14.1f && t.duration_ > 0,"Kroney clock");
+    }
+    template<class A> static void visit(A& a, Whirley::Bounds& t) { a(t.left,t.top,t.right,t.bottom); }
+    template<class A> static void visit(A& a, Whirley& t) {
+        a(t.x_,t.y_,t.vx_,t.vy_,t.maximumX_,t.maximumY_,t.frame_,t.eggType_,t.phase_,t.bounds_,t.alive_,t.shotPending_,t.boundsValid_);
+        check(t.eggType_ >= 1 && t.eggType_ <= 20 && unsigned(t.phase_) <= 2 && t.frame_ >= 0 && t.frame_ < 12,"Whirley state");
+    }
+    template<class A> static void visit(A& a, WhirleyScoreAward& t) { a(t.x,t.y,t.raw,t.allowCombo);check(t.raw == 25,"Whirley award"); }
+    template<class A> static void visit(A& a, BombFlash& t) {
+        a(t.state_.remaining,t.state_.bomb,t.state_.toggleTicks,t.state_.originalType,t.active_);
+        check(t.active_ && t.state_.remaining >= 0 && t.state_.remaining <= 175 && t.state_.toggleTicks >= 1 &&
+            t.state_.toggleTicks <= 15 && t.state_.originalType <= 19,"Thunderbolt controller");
+    }
+    template<class A> static void visit(A& a, EndlessRuntime& t) {
+        // Presentation callbacks, audio bindings, focus and captured modal input are transient.
+        a(t.random_,t.field_,t.queue_,t.shots_,t.motion_,t.scoring_,t.scorePopups_,t.comboAnnouncements_,t.tank_,t.kroney_,t.kroneyEvents_,
+            t.whirleys_,t.whirleyAwards_,t.whirleySpeedRank_,t.whirleysShot_,t.sectionResetCount_,t.chargeSwap_,t.bombFlash_,t.pendingSwap_,
+            t.bonusMask_,t.dangerTicks_,t.flashTicks_,t.gameOverTicks_,t.resultScore_,t.cachedBottom_,t.angle_,t.recoilX_,t.recoilY_,t.aimX_,t.aimY_,
+            t.paused_,t.flash_,t.ticks_,t.gameTime_,t.kroneyElapsedEvents_,t.nextSceneOrder_,t.rewardsIssued_,t.babiesHatched_,
+            t.falling_,t.debris_,t.bonuses_,t.pointAwards_,t.widthPhase_,t.explosions_,t.shells_,t.fallingDynamites_,t.impacts_,t.crushed_);
+        check(!t.tutorial_ && t.motion_.phase_ != EndlessMotion::Phase::GameOver && !t.gameOverTicks_ && !t.resultScore_,"Finished or Tutorial Endless");
+        check(t.angle_ >= 0 && t.angle_ < 360 && std::abs(std::int64_t(t.cachedBottom_)) <= 10000 && std::abs(std::int64_t(t.recoilY_)) <= 10000 &&
+            std::abs(std::int64_t(t.recoilX_)) <= 10000 && t.flashTicks_ <= 25 && (t.bonusMask_&~127u) == 0 && t.whirleySpeedRank_ >= 0 && t.whirleySpeedRank_ <= 100,"Endless counters");
+        check(t.field_.pendingBonus == t.queue_.pendingBonus_,"Endless pending reward identity");
+        for(auto caption : t.comboAnnouncements_) { check(caption <= 7,"Endless combo announcement"); }
     }
     template<class A> static void visit(A& a, StompedSet& t) { a(t.resource,t.name,t.difficultyEntries,t.difficultyMask,t.thumbnail,t.bodyOffset); }
     template<class A> static void visit(A& a, StompedRound& t) { a(t.fileOffset,t.targetWidth,t.horizontalOffset,t.intervalParameter,t.parameter,t.title,t.eggSequence,t.extraSequence,t.grid); }
@@ -314,6 +383,7 @@ struct StompedSnapshotCodec {
 
 namespace {
 template<class T> T makeValue() { return T{}; }
+template<> BombFlash makeValue() { return BombFlash(0u); }
 template<> EggExplosion makeValue() { return EggExplosion(0,0); }
 template<> EggShellFragment makeValue() { return EggShellFragment(0,0,1,0); }
 template<> EggWhiteDrop makeValue() { return EggWhiteDrop(0,0,0); }
@@ -1008,4 +1078,148 @@ TimeTrialSnapshot readTimeTrial(const std::filesystem::path& path)
     const auto version=reader.word();check(version>=1&&version<=2,"Unsupported Time Trial version");
     TimeTrialSnapshot snapshot;snapshot.stateVersion=unsigned(version);reader.one(snapshot);check(reader.offset == bytes.size(),"Trailing save data");
     restoreTimeTrial(snapshot); return snapshot;
+}
+
+EndlessSnapshot captureEndless(const EndlessRuntime& game,
+    const std::shared_ptr<ComboAnnouncements>& sidebarActor,std::int32_t scoreTag)
+{
+    check(bool(sidebarActor),"Missing Endless sidebar actor");
+    WriteArchive writer;writer(game,*sidebarActor,scoreTag);
+    return {game.difficulty(),std::move(writer.bytes),{}, {},1};
+}
+RestoredEndless restoreEndless(const EndlessSnapshot& snapshot)
+{
+    check(snapshot.stateVersion == 1,"Unsupported Endless version");
+    check(snapshot.difficulty >= 1 && snapshot.difficulty <= 3,"Endless difficulty");
+    RestoredEndless result{std::make_unique<EndlessRuntime>(snapshot.difficulty,0),std::make_shared<ComboAnnouncements>(),0};
+    ReadArchive reader{snapshot.state};reader(*result.game,*result.sidebarActor,result.scoreTag);
+    check(reader.offset == snapshot.state.size(),"Trailing simulation data");
+    check(result.game->difficulty() == snapshot.difficulty,"Endless difficulty metadata");
+    return result;
+}
+void saveEndless(const std::filesystem::path& path,const EndlessSnapshot& snapshot)
+{
+    restoreEndless(snapshot);
+    WriteArchive writer;writer.bytes={'D','Y','N','E','N','D','0','1'};writer.word(snapshot.stateVersion);writer.one(snapshot);
+    writeSaveBytes(path,writer);
+}
+EndlessSnapshot readEndless(const std::filesystem::path& path)
+{
+    auto bytes=readSaveBytes(path,"DYNEND01");ReadArchive reader{bytes,8};
+    check(reader.word() == 1,"Unsupported Endless version");
+    EndlessSnapshot snapshot;reader.one(snapshot);check(reader.offset == bytes.size(),"Trailing save data");
+    restoreEndless(snapshot);return snapshot;
+}
+
+void StompedSnapshotCodec::importNative(EndlessRuntime& b,const NativeEndlessSave& save)
+{
+    const auto& s=save.common;const auto& g=s.game;const auto& sling=s.sling;const auto& feeder=s.feeder;
+    check(s.mode == "Endless Puzzle" && g.integer(124) == 1 && g.integer(120) == b.difficulty(),"Native Endless mode");
+    const bool lost=g.flag(304);
+    check(!g.flag(305) && !g.flag(306) && (!lost || g.flag(176)),"Finished native Endless");
+    check(g.integer(104) >= 202 && g.integer(104) <= 437 && g.integer(108) == g.integer(104)/2 &&
+        g.integer(112) == 250 && g.integer(116) == 352 && g.integer(344) == 0 &&
+        sling.integer(2644) == 250 && sling.integer(2648) == 432,"Native Endless coordinates");
+    check(g.flag(177) && !g.flag(128) && g.flag(176) == g.flag(364),"Unsupported native Endless input gates");
+    check(s.flights.size() <= 1024 && s.scene.size()+s.popups.size() <= 20000 && s.marks.size() <= 1500 &&
+        s.effects.size() <= 1024 && save.whirleys.size() <= 1024,"Native Endless object count");
+    const auto nonnegative=[&](unsigned offset) { const auto value=g.integer(offset);check(value>=0,"Native negative counter");return unsigned(value); };
+    b.field_.width=g.integer(104);b.field_.grid=s.grid;
+    b.motion_.entryTarget_=g.integer(260);b.motion_.ready_=g.flag(256);b.motion_.impulse_=g.number(620);
+    b.motion_.phase_=lost?EndlessMotion::Phase::Crushing:EndlessMotion::Phase::Playing;b.motion_.alpha_=0;
+    check(s.grid.serializedTail[29] == unsigned(lost),"Native Endless destructive grid flag");
+    // Native SAV omits app MT. Selection is reseeded from the saved token;
+    // use that token for the explicit fallback stream, then preserve loader draws.
+    b.random_=EggRandom(s.selectionSeed,s.selectionSeed);
+    b.field_.dynamites.load(s.grid.attachments,[&] { return b.random_.fallback(); });
+    b.field_.hatchMarks.loaded(b.field_.grid);b.field_.hatchMarks.objects_.clear();
+    for(const auto& f:s.marks) { b.field_.hatchMarks.objects_.push_back({{f.integer(4),f.integer(8)},f.integer(12)}); }
+    const auto tail=[&](unsigned offset) { std::uint32_t raw=0;for(unsigned i=0;i<4;++i) { raw|=std::uint32_t(s.grid.serializedTail[offset+i])<<(i*8); }
+        return std::int32_t(raw<=0x7fffffffu?std::int64_t(raw):std::int64_t(raw)-0x100000000ll); };
+    b.cachedBottom_=tail(0);check(tail(4)>=0 && tail(12)>=0 && tail(17)>=0 && tail(24)>=0,"Native Endless grid counters");
+    b.dangerTicks_=unsigned(tail(12));b.flash_=s.grid.serializedTail[16]!=0;b.flashTicks_=unsigned(tail(17));
+    b.field_.hatchPeriodTicks=unsigned(tail(24));b.queue_.excluded_=g.integer(348);b.queue_.pendingBonus_=nonnegative(264);
+    b.field_.pendingBonus=b.queue_.pendingBonus_;
+    b.scoring_.total_=g.words.at(568);b.scoring_.comboIndex_=g.integer(332);b.scoring_.bestCombo_=g.integer(464);
+    b.scoring_.rank_=g.integer(448);b.scoring_.rankChanged_=false;b.scoring_.awards_.clear();
+    b.gameTime_=nonnegative(460);b.babiesHatched_=nonnegative(468);b.whirleysShot_=nonnegative(624);b.whirleySpeedRank_=g.integer(612);
+    b.angle_=sling.integer(20);b.recoilX_=g.integer(312);b.recoilY_=g.integer(316);b.aimX_=sling.integer(2636);b.aimY_=sling.integer(2640);
+    b.shots_=EndlessShots(250);auto& shots=b.shots_;shots.started_=g.flag(176);shots.angle_=b.angle_;
+    const auto carried=[](const std::optional<NativeSavedEgg>& egg)->std::optional<CarriedEgg> {
+        if(!egg) { return {}; }check(egg->type <= 19 && egg->bonus <= 10 && std::isfinite(egg->spark) && egg->spark >= 0 && egg->spark < 3 &&
+            std::isfinite(egg->x) && std::isfinite(egg->y) && std::abs(egg->x)<=10000 && std::abs(egg->y)<=10000,"Native Endless carried egg");
+        return CarriedEgg{{egg->type,egg->bonus},egg->x,egg->y,egg->spark};
+    };
+    const auto loaded=carried(s.loaded),held=carried(s.held),thrown=carried(s.thrown),replacing=carried(s.replacing);
+    const bool swapping=sling.flag(2724);const int offset=sling.integer(2732);
+    check((!swapping && !replacing && offset == 0) ||
+        (swapping && offset >= 0 && offset <= 56 && (replacing ? offset <= 55 : offset > 0)),"Native Endless replacement phase");
+    check(!replacing || replacing->spark == 0,"Native pending replacement spark");
+    if(loaded) { shots.loaded_=EggFlight::launch(250,b.angle_,loaded->egg.type,loaded->egg.bonus);
+        shots.loaded_->placeLoaded(loaded->x,loaded->y);shots.loadedSpark_=loaded->spark; }
+    shots.chargeOffset_=offset;b.chargeSwap_.offset_=offset;b.chargeSwap_.active_=swapping;b.chargeSwap_.pending_=bool(replacing);
+    b.pendingSwap_=replacing?std::optional<QueuedEgg>{replacing->egg}:std::nullopt;
+    shots.feeder_.held_=held;shots.feeder_.thrown_=thrown;check(!thrown || feeder.number(24) == 4.f,"Native feeder horizontal velocity");
+    auto& f=shots.feeder_;f.hidden_=feeder.number(16);f.bob_=feeder.number(12);f.phase_=unsigned(feeder.integer(20));f.throwVy_=feeder.number(28);
+    f.blocked_=false;f.invalid_=feeder.flag(58);f.selectPending_=feeder.flag(57);f.specialAlert_=feeder.flag(48);
+    f.alertTicks_=feeder.integer(52);f.alertVisible_=feeder.flag(56);check(f.phase_<360,"Native feeder phase");
+    auto& launcher=shots.launcher_;launcher.angle_=b.angle_;launcher.handX_=sling.integer(32);launcher.handY_=sling.integer(36);
+    launcher.vertical_=offset;launcher.recoilX_=sling.number(40);launcher.recoilY_=sling.number(44);launcher.following_=false;
+    for(const auto& flight:s.flights) {
+        check(flight.integer(4)>=0 && flight.integer(4)<=19 && flight.integer(8)>=0 && flight.integer(8)<=10 &&
+            !flight.flag(44) && flight.words.at(32)<=1,"Native Endless flight");
+        const auto vx=flight.number(36),vy=flight.number(40),length=vx*vx+vy*vy,spark=flight.number(12);
+        check(std::abs(vx)<=1.00001f && vy>=-1.00001f && vy<=0.00001f && length>=.99f && length<=1.01f && spark>=0 && spark<3,"Native projectile velocity");
+        auto egg=EggFlight::launch(250,b.angle_,unsigned(flight.integer(4)),unsigned(flight.integer(8)));egg.placeLoaded(flight.number(24),flight.number(28));egg.vx_=vx;egg.vy_=vy;
+        shots.flights_.push_back({egg,flight.flag(32),shots.nextId_++,spark});
+    }
+    b.bombFlash_.reset();
+    if(s.flash) { const auto& flash=*s.flash;
+        check(loaded && flash.integer(24)>=0 && flash.integer(24)<=19,"Native Endless flash requires loaded charge");
+        b.bombFlash_.emplace(BombFlash::State{flash.integer(12),flash.flag(16),flash.integer(20),unsigned(flash.integer(24))});
+        // 0x405590 constructs the controller before reading its blink phase.
+        shots.transformLoaded(0,0);
+    }
+    b.tank_=Tank{};b.ticks_=0;b.nextSceneOrder_=1;b.bonuses_=TimedBonuses{};
+    b.bonuses_.angle_=nonnegative(296);b.bonuses_.nextOffset_=nonnegative(292);b.bonuses_.mask_=nonnegative(300);b.bonusMask_=b.bonuses_.mask_;
+    check(b.bonuses_.angle_<360 && b.bonuses_.nextOffset_<360 && (b.bonusMask_&~127u)==0,"Native Endless bonus clocks/mask");
+    for(const auto& effect:s.effects) { const int type=effect.integer(16);const float radius=effect.number(28);
+        check(type>=1 && type<=10 && effect.words.at(40)==(1u<<(type-1)) && effect.integer(8)>=0 && effect.integer(8)<360 &&
+            effect.integer(24)==(type>=8?20:500) && radius>=0 && radius<=65 && radius==std::floor(radius) &&
+            effect.integer(36)>=0 && effect.integer(36)<=15,"Native Endless active bonus");
+        b.bonuses_.effects_.push_back({effect.integer(20),effect.integer(36),unsigned(radius),unsigned(effect.integer(8)),effect.flag(32),unsigned(type)});
+    }
+    b.falling_.clear();b.fallingDynamites_.clear();b.debris_={};b.explosions_.clear();b.shells_.clear();b.scorePopups_.clear();
+    const SceneTarget target{b.nextSceneOrder_,b.falling_,b.fallingDynamites_,b.debris_,b.explosions_,b.shells_,b.scorePopups_,b.bonuses_};
+    for(const auto& object:s.scene) { importScene(target,object,false); }for(const auto& object:s.popups) { importScene(target,object,true); }
+    const auto& k=save.kroney;auto& kroney=b.kroney_;
+    kroney.frame_=k.number(12);kroney.bodyY_=k.number(16);kroney.sandFraction_=k.number(20);kroney.remaining_=k.number(24);
+    kroney.alarmCountdown_=k.number(28);kroney.duration_=k.number(32);kroney.phase_=Kroney::Phase(k.integer(36));
+    kroney.alertVisible_=k.flag(40);kroney.initialFlip_=k.flag(41);kroney.secondAlarm_=k.flag(42);kroney.alternateAlarm43_=k.flag(43);
+    kroney.soundLoopDesired_=false;b.field_.kroneySeconds=kroney.duration_;
+    const auto& d=save.descent;auto& descent=b.field_.descent;
+    check(d.integer(16)==100 && d.integer(24)==100,"Unsupported native Endless descent thresholds");
+    descent.upperThreshold_=d.integer(12);descent.cooldown_=d.integer(20);descent.rate_=d.number(28);descent.minimum_=d.number(32);
+    b.whirleys_.clear();
+    for(const auto& bird:save.whirleys) {
+        check(bird.integer(56)==8 && bird.integer(48)>=0 && bird.integer(48)<=2,"Native Whirley collision kind/phase");
+        // 0x40D21B constructs using CURRENT game speed/palette, then
+        // 0x442150 overwrites all saved fields. Only its app MT draws survive.
+        b.random_.fallback();b.random_.fallback();if(b.whirleySpeedRank_!=0) { b.random_.fallback(); }
+        Whirley value;value.eggType_=unsigned(bird.integer(44));
+        value.x_=bird.number(16);value.y_=bird.number(20);value.vx_=bird.number(24);value.vy_=bird.number(28);
+        value.maximumX_=bird.number(32);value.maximumY_=bird.number(36);value.phase_=Whirley::Phase(bird.integer(48));value.frame_=bird.number(52);
+        value.bounds_={bird.integer(60),bird.integer(64),bird.integer(68),bird.integer(72)};
+        value.shotPending_=(bird.words.at(76)&255)!=0;value.boundsValid_=true;value.alive_=true;b.whirleys_.push_back(value);
+    }
+    // Native omits Tank/sidebar controllers, application width phase, pause336,
+    // input capture, app MT, draw clocks and completed-shot identifiers.
+    b.paused_=false;b.widthPhase_=false;b.gates_={};b.impacts_.clear();b.crushed_.clear();b.pointAwards_.clear();b.whirleyAwards_.clear();
+}
+RestoredEndless importNativeEndless(const NativeEndlessSave& save)
+{
+    const int difficulty=save.common.game.integer(120);check(difficulty>=1 && difficulty<=3,"Native Endless difficulty");
+    RestoredEndless result{std::make_unique<EndlessRuntime>(difficulty,save.common.selectionSeed),std::make_shared<ComboAnnouncements>(),save.common.game.integer(576)};
+    StompedSnapshotCodec::importNative(*result.game,save);result.sidebarActor->enableBlink();result.sidebarActor->show(100);
+    captureEndless(*result.game,result.sidebarActor,result.scoreTag);return result;
 }

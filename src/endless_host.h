@@ -19,6 +19,9 @@ public:
     EndlessHost(SDL_Renderer*,Uint32 windowId,const ImageLoader&,EggRandom,int difficulty,
         std::shared_ptr<ComboAnnouncements> sidebarActor={},
         HighScoreTable scores=HighScoreTable::defaults(HighScoreMode::Endless));
+    // Loaded state retains both RNG streams and its exact Sidebar animation.
+    EndlessHost(SDL_Renderer*,Uint32 windowId,const ImageLoader&,EndlessRuntime,
+        std::shared_ptr<ComboAnnouncements>,HighScoreTable);
     ~EndlessHost();
     EndlessHost(const EndlessHost&)=delete;
     EndlessHost& operator=(const EndlessHost&)=delete;
@@ -42,6 +45,8 @@ public:
     bool takeExitRequest();
     bool takeOptionsRequest();
     bool takeReplayRequest();
+    bool canSave() const;
+    bool takeSaveRequest();
     int cursorKind() const;
 private:
     struct Impl;

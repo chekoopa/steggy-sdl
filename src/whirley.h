@@ -4,6 +4,7 @@
 
 // 0x441C90 / 0x441E00: coordinates in the common 490x480 field.
 class Whirley {
+    friend struct StompedSnapshotCodec;
 public:
     using NextRandom = std::function<std::uint32_t()>;
     enum class Phase { Arriving, Flying, Shot };

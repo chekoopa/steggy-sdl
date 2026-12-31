@@ -4,6 +4,7 @@
 // apply to the cached bottom after adding grid Y and truncating to an int.
 // The host owns pause and the separate movement gate after the first shot.
 class EndlessDescent {
+    friend struct StompedSnapshotCodec;
 public:
     enum class Change { None, Faster, Slower };
     float rate() const { return rate_; }

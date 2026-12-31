@@ -10,6 +10,7 @@
 #include "stomped_end_screen.h"
 #include "stomped_snapshot.h"
 #include "time_trial_snapshot.h"
+#include "endless_snapshot.h"
 #include "save_game_dialog.h"
 #include <functional>
 
@@ -101,6 +102,7 @@ private:
     void startTimeTrial(bool replay = false);
     void startEndless(bool replay = false);
     void adoptTimeTrial(RestoredTimeTrial);
+    void adoptEndless(RestoredEndless);
     void setGameModalPaused(bool);
     bool canSaveGame() const;
     void adoptSidebar();
@@ -132,6 +134,7 @@ private:
     std::unique_ptr<ConfirmationDialog> saveNotice_;
     std::optional<StompedSnapshot> slotSnapshot_;
     std::optional<TimeTrialSnapshot> timeTrialSlotSnapshot_;
+    std::optional<EndlessSnapshot> endlessSlotSnapshot_;
     HighScores scores_;
     std::string lastScoreName_;
     std::unique_ptr<ScoreNameDialog> scoreName_;

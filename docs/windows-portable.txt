@@ -17,7 +17,8 @@ Run dynomite-sdl.exe to open the title screen and menu. Stomped Puzzle,
 Endless Puzzle and Time Trial (Easy/Normal/Hard), and the complete Tutorial are available.
 Endless includes Inchy, results, score records, replay, field sounds and
 character loops, and the Thunderbolt reward for the highest combo.
-Its game saves are still being ported.
+Endless supports F5 quicksave and the eight shared F6/disk slots.
+Continue loads its port saves and supported unfinished native Endless SAVs.
 Time Trial includes results, time records, replay and save/load. Continue
 can read the supplied original Time Trial SAV. F5 saves quickly; F6 or the
 disk opens the eight shared port slots. Space/P/Escape toggle its pause.

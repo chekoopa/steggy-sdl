@@ -5,6 +5,7 @@
 // The host owns focus/pause and calls update once per game tick. This model
 // emits events; it does not play audio or create Whirley.
 class Kroney {
+    friend struct StompedSnapshotCodec;
 public:
     enum class Phase { Normal, Flip };
     enum class Alarm { None, First, Second, Alternate };

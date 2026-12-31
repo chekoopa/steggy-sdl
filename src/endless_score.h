@@ -6,6 +6,7 @@
 // Tutorial suppresses score/popup callbacks but retains common combo changes.
 // Loss has no score-callback guard: late native events can still score.
 class EndlessScore {
+    friend struct StompedSnapshotCodec;
 public:
     explicit EndlessScore(int difficulty, bool tutorial = false);
     static std::uint32_t calculate(unsigned base, unsigned detached, int comboIndex,
@@ -18,6 +19,7 @@ public:
     int comboIndex() const { return comboIndex_; }
     int bestCombo() const { return bestCombo_; }
     int rank() const { return rank_; }
+    int difficulty() const { return difficulty_; }
     bool rankChanged() const { return rankChanged_; }
     bool takeRankChanged() { const bool changed=rankChanged_; rankChanged_=false; return changed; }
     const std::vector<ScoreAward>& lastAwards() const { return awards_; }

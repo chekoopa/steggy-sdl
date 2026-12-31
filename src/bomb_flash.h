@@ -6,6 +6,7 @@
 // The owner starts by changing the existing loaded egg to type0, bonus0,
 // and applies loadedType events in-place without changing position or spark.
 class BombFlash {
+    friend struct StompedSnapshotCodec;
 public:
     struct State {
         std::int32_t remaining=175;

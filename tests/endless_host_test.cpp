@@ -86,7 +86,7 @@ int main(int argc,char** argv) {
         const auto accepted=host.game().shots().acceptedClicks();host.handleEvent(mouse(SDL_MOUSEBUTTONDOWN,{32,285,26,25}),true);host.handleEvent(mouse(SDL_MOUSEBUTTONUP,{32,285,26,25}),true);
         host.handleEvent(key(SDLK_F5),true);host.handleEvent(key(SDLK_r),true);
         expect(host.game().shots().acceptedClicks()==accepted && !host.takeNewGameRequest() && !host.takeExitRequest() && !host.takeOptionsRequest() &&
-            !host.takeReplayRequest(),"Unsupported Save/diagnostic input became a game or owner command");
+            !host.takeReplayRequest() && host.takeSaveRequest() && !host.takeSaveRequest(),"Save did not queue exactly one request or diagnostic input became another owner command");
         host.setModalPaused(true);for(unsigned i=0;i<30;++i) { host.update(); }
         expect(host.paused() && host.game().ticks()==pauseTick && sameRandom(host.randomState(),pauseRandom),"Owner modal advanced Endless/MT");host.setModalPaused(false);
         for(unsigned shot=0;shot<3;++shot) {
