@@ -22,6 +22,10 @@ class TimeTrialEndScreen;
 class EndlessHost;
 class EndlessRuntime;
 class EndlessEndScreen;
+class FossilHost;
+class FossilRuntime;
+class FossilSession;
+class FossilEndScreen;
 
 // Title -> IntroScreen -> native gameplay hosts, using the original resources.
 class TitlePreview : private Sexy::ButtonListener {
@@ -51,7 +55,7 @@ public:
     int selectedSave() const { return menu_->saveGame(); }
     GameMode gameMode() const;
     int difficulty() const;
-    int fossilRule() const { return menu_->fossilRule(); }
+    int fossilRule() const;
     std::size_t stompedCount() const { return menu_->stompedCount(); }
     std::size_t stompedSet() const { return menu_->stompedSet(); }
     std::string stompedResource() const { return board_ ? activeResource_ : menu_->stompedResource(); }
@@ -64,6 +68,10 @@ public:
     bool showingEndless() const { return bool(endless_); }
     const EndlessRuntime* endless() const;
     const EndlessEndScreen* endlessEndScreen() const;
+    bool showingFossil() const { return bool(fossil_); }
+    const FossilRuntime* fossil() const;
+    const FossilSession* fossilSession() const;
+    const FossilEndScreen* fossilEndScreen() const;
     bool paused() const;
     const SaveGameDialog* saveDialog() const { return saveDialog_.get(); }
     const ScoreNameDialog* saveDescription() const { return saveDescription_.get(); }
@@ -101,6 +109,7 @@ private:
     void startTutorial();
     void startTimeTrial(bool replay = false);
     void startEndless(bool replay = false);
+    void startFossil(bool replay = false);
     void adoptTimeTrial(RestoredTimeTrial);
     void adoptEndless(RestoredEndless);
     void setGameModalPaused(bool);
@@ -153,6 +162,8 @@ private:
     std::unique_ptr<EndlessHost> endless_;
     std::int32_t endlessScoreTag_ = 0;
     bool endlessWidthPhase_ = false;
+    std::unique_ptr<FossilHost> fossil_;
+    std::int32_t fossilScoreTag_ = 0;
     std::unique_ptr<OptionsDialog> options_;
     std::unique_ptr<ConfirmationDialog> exit_, newGame_;
     bool newGamePending_ = false;

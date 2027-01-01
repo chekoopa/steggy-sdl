@@ -345,7 +345,15 @@ std::optional<std::pair<int,int>> FossilRuntime::fragmentDrawAnchor() const
 
 void FossilRuntime::update()
 {
-    if(paused_||gates_.countdown336>0||museumActive_||museumRequested_||campaignComplete_) { return; }
+    updateGame(false);
+}
+void FossilRuntime::updateEnding()
+{
+    if(campaignComplete_) { updateGame(true); }
+}
+void FossilRuntime::updateGame(bool ending)
+{
+    if(paused_||gates_.countdown336>0||museumActive_||(!ending&&(museumRequested_||campaignComplete_))) { return; }
     validate(field_.grid);
     grindLoopDesired_=(bonusMask_&0x70u)||field_.config.width!=targetWidth_;
     // 0x40B420 uses the previous common-update mask and cached bottom here.
@@ -362,7 +370,7 @@ void FossilRuntime::update()
         debris_.pointBonus(target.first,target.second,next,[this] { return nextSceneOrder_++; },false);
     }
     shots_.beginTick();
-    shots_.updateFeeder([this] { return nextCharge(); },phase_==Phase::GameOver,lost(),shots_.started());
+    shots_.updateFeeder([this] { return nextCharge(); },phase_==Phase::GameOver||campaignComplete_,lost(),shots_.started());
     tank_.update(next);
     // Shared debris helpers include the birth update. Advance pre-existing
     // particles before projectile callbacks; FallingEgg has no birth update.
@@ -373,7 +381,7 @@ void FossilRuntime::update()
         placeGeneratedEgg(grid,field_.dynamites,egg.landing(),egg.type(),egg.bonus(),next);
     },[this](const EndlessImpact& impact) { resolveImpact(impact); });
     ready_=updateGridEntrance(field_.grid,0,ready_);
-    if(shots_.started()&&phase_!=Phase::GameOver) { ++gameTime_; }
+    if(shots_.started()&&phase_!=Phase::GameOver&&!campaignComplete_) { ++gameTime_; }
     bonuses_.updateScene();
     falling_.erase(std::remove_if(falling_.begin(),falling_.end(),[this](auto& egg) {
         if(egg.update()) { return false; }

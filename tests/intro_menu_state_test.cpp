@@ -41,7 +41,7 @@ void testNavigation()
     state.press(1);
     expect(state.fossilRule() == 1 && !state.transitionPending(), "Panic selection failed");
     state.release(7);
-    expect(!state.transitionPending(), "Unported gameplay branch changes page");
+    expect(state.transitionPending()&&state.takeFossilStart()&&!state.takeFossilStart(),"Fossil Play did not defer exactly one start request");
     state.release(9);
     commit(state, IntroPage::Modes);
     expect(state.mode() == GameMode::Fossil && state.fossilRule() == 1,

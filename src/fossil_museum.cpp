@@ -203,6 +203,7 @@ struct FossilMuseum::Impl : Sexy::ButtonListener {
 FossilMuseum::FossilMuseum(SDL_Renderer* r,Uint32 window,const ImageLoader& resources,FossilMuseumCollection c)
     : impl_(std::make_unique<Impl>(r,window,resources,c)) {}
 FossilMuseum::~FossilMuseum()=default;
+int FossilMuseum::cursorKind() const { return impl_->host.cursorKind(); }
 bool FossilMuseum::handleEvent(const SDL_Event& event,bool focused)
 {
     auto& p=*impl_;p.host.setFocused(focused);

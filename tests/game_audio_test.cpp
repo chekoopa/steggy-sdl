@@ -172,6 +172,47 @@ int main(int argc, char** argv)
             audio.loop(SoundLoop::TickTock,false);
             for(const auto* name:{"aooga","whirleysiren","xwhirleyscoming1","xwhirleyscoming2","whirleyhit","xtimesrunningout"}) { audio.sound(name); }
             expect(audio.loadedEffects()==28,"Endless loop/alarm/hit user assets did not decode");
+            audio.music(MusicCue::Silent);audio.music(MusicCue::GameStart);audio.music(MusicCue::Fossil);
+            for(unsigned tick=0;tick<500;++tick) { audio.update(); }
+            SDL_Delay(100);
+            expect(audio.musicOrder()>=0 && audio.musicGain(MusicCue::Fossil)==1,
+                "Fossil did not start native gameplay song0 at full faded gain");
+            audio.music(MusicCue::FossilTail);SDL_Delay(100);
+            expect(audio.musicOrder()==84 && audio.musicGain(MusicCue::FossilTail)==0 && audio.musicStreams()>=2,
+                "Fossil did not prime a muted song4 at order84");
+            audio.loop(SoundLoop::Grind,true);audio.pause(true);
+            const int tailOrder=audio.musicOrder();
+            audio.music(MusicCue::FossilMuseumOpen);
+            expect(audio.musicOrder()==tailOrder && Mix_Playing(0),
+                "Museum open replaced its retained IT cursor or stopped an effect");
+            audio.pause(false);
+            for(unsigned tick=0;tick<250;++tick) { audio.update(); }
+            SDL_Delay(100);
+            expect(audio.musicGain(MusicCue::Fossil)==0 && std::abs(audio.musicGain(MusicCue::FossilMuseumOpen)-.5)<1e-10,
+                "Museum did not crossfade with native .004/.002 rates");
+            audio.pause(true);audio.music(MusicCue::FossilMuseumClose);
+            expect(audio.musicOrder()>=0 && audio.musicGain(MusicCue::FossilMuseumClose)==0 && Mix_Playing(0),
+                "Museum close recreated the gameplay player instead of retaining its cursor");
+            audio.pause(false);
+            for(unsigned tick=0;tick<250;++tick) { audio.update(); }
+            expect(std::abs(audio.musicGain(MusicCue::FossilMuseumClose)-.5)<1e-10 &&
+                audio.musicGain(MusicCue::FossilTail)==0 && audio.musicStreams()>=2,
+                "Museum close stopped the muted tail cursor");
+            audio.pause(true);audio.music(MusicCue::FossilMuseumOpen);
+            expect(audio.musicOrder()>=0,"Second Museum visit recreated its primed player");
+            audio.pause(false);
+            for(unsigned tick=0;tick<100;++tick) { audio.update(); }
+            const auto runningFossil=audio.musicGain(MusicCue::Fossil);
+            audio.music(MusicCue::FossilRex);
+            expect(audio.musicGain(MusicCue::Fossil)==runningFossil && Mix_Playing(0),
+                "Rex music fade changed gameplay gain or stopped an effect");
+            for(unsigned tick=0;tick<51;++tick) { audio.update(); }
+            expect(audio.musicGain(MusicCue::FossilRex)==0,"Rex did not fade song4 out");
+            audio.music(MusicCue::FossilWin);SDL_Delay(100);
+            expect(audio.musicOrder()==64 && audio.musicGain(MusicCue::FossilWin)==1 &&
+                audio.musicGain(MusicCue::Fossil)==0 && Mix_Playing(0),
+                "Fossil win did not restart song4 at order64 while retaining effects");
+            audio.loop(SoundLoop::Grind,false);
         }
         SDL_Quit(); std::cout << "Audio device, WAV/cache decode, loops, independent volume and pause passed\n";
         return 0;

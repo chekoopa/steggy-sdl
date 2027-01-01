@@ -16,9 +16,11 @@ public:
     using RoundMaskFactory = std::function<FossilFragmentMask(const FossilRoundConfig&)>;
     explicit FossilSession(std::unique_ptr<FossilRuntime> game, MuseumFactory museumFactory = {},RoundMaskFactory roundFactory = {});
     ~FossilSession();
-    void update();
-    bool handleMuseumEvent(const SDL_Event& event, bool focused);
-    bool openMuseum(); // Manual Sidebar action ignores game+580.
+    // Ordinary manual pause keeps Museum arrows live; Tutorial suspends all.
+    void update(bool museumWhilePaused = false);
+    bool handleMuseumEvent(const SDL_Event& event, bool focused,bool allowPaused = false);
+    bool openMuseum(bool allowCompleted = false); // Manual Sidebar action ignores game+580.
+    void updateMuseum(bool freeze336 = false); // Results keep Museum and panel clocks separate.
     void setPaused(bool value);
     bool paused() const { return game_->paused(); }
     bool supportsMuseum() const { return bool(museumFactory_); }

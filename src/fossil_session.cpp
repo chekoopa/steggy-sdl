@@ -29,9 +29,9 @@ bool FossilSession::createMuseum(bool automatic)
     museumCaptured_ = museumHover_ = false; missingMuseumBackend_ = false;
     return true;
 }
-bool FossilSession::openMuseum()
+bool FossilSession::openMuseum(bool allowCompleted)
 {
-    if (nextFragmentUnsupported_ || campaignComplete()) { return false; }
+    if (nextFragmentUnsupported_ || (campaignComplete()&&!allowCompleted)) { return false; }
     if (museum_) {
         if(museum_->hasRex()) { return false; }
         closePending_ = true;return true;
@@ -62,15 +62,10 @@ FossilMuseumCollection FossilSession::collectionState() const
 {
     auto state=collection_;state.page=museum_ ? museum_->page() : savedPage_;return state;
 }
-void FossilSession::update()
+void FossilSession::update(bool museumWhilePaused)
 {
-    if (paused() || nextFragmentUnsupported_ || missingMuseumBackend_ || campaignComplete()) { return; }
-    if (museum_) {
-        museum_->update(game_->scriptGates().countdown336 != 0);
-        if(museum_->takeCompletionBonusRequest()) { game_->awardCompletionBonus(); }
-        if (museum_->takeCloseRequest()) { closePending_ = true; }
-        if (closePending_) { closeMuseum(); }
-    }
+    if ((paused()&&!museumWhilePaused) || nextFragmentUnsupported_ || missingMuseumBackend_ || campaignComplete()) { return; }
+    updateMuseum(paused()||game_->scriptGates().countdown336 != 0);
     if (nextFragmentUnsupported_ || campaignComplete()) { return; }
     const auto generation=game_->roundGeneration();
     game_->update(); // Museum-active game returns without a simulation tick.
@@ -80,9 +75,18 @@ void FossilSession::update()
     }
     if (!museum_ && game_->takeMuseumRequest()) { createMuseum(true); }
 }
-bool FossilSession::handleMuseumEvent(const SDL_Event& event, bool focused)
+void FossilSession::updateMuseum(bool freeze336)
 {
-    if (!focused || paused() || nextFragmentUnsupported_ || campaignComplete()) {
+    if (museum_) {
+        museum_->update(freeze336);
+        if(museum_->takeCompletionBonusRequest()) { game_->awardCompletionBonus(); }
+        if (museum_->takeCloseRequest()) { closePending_ = true; }
+        if (closePending_) { closeMuseum(); }
+    }
+}
+bool FossilSession::handleMuseumEvent(const SDL_Event& event, bool focused,bool allowPaused)
+{
+    if (!focused || (paused()&&!allowPaused) || nextFragmentUnsupported_ || (campaignComplete()&&!allowPaused)) {
         museumCaptured_ = museumHover_ = false;
         if (museum_) { museum_->handleEvent(event,false); }
         return false;
@@ -97,7 +101,7 @@ bool FossilSession::handleMuseumEvent(const SDL_Event& event, bool focused)
     if (event.type == SDL_MOUSEBUTTONUP && event.button.button == SDL_BUTTON_LEFT) {
         const bool captured = museumCaptured_; museumCaptured_ = false;
         museumHover_ = inside(event.button.x,event.button.y);
-        if (captured) { if (museumHover_) { openMuseum(); } return true; }
+        if (captured) { if (museumHover_) { openMuseum(allowPaused); } return true; }
     }
     if (!museum_) { return false; }
     const bool handled = museum_->handleEvent(event,true);

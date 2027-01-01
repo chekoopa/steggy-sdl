@@ -71,6 +71,45 @@ void testFades() {
     expect(!fades.track(3).active && fades.track(2).gain==1,
         "Endless loss did not stop its own song before starting GameOver");
 }
+void testFossilFades() {
+    MusicFades fades;
+    fades.transition(MusicCue::GameStart);fades.transition(MusicCue::Fossil);fades.transition(MusicCue::FossilTail);
+    expect(MusicFades::index(MusicCue::Fossil)==3 && MusicFades::index(MusicCue::FossilTail)==2 &&
+        fades.track(2).active && fades.track(2).gain==0 && fades.track(2).step==0,
+        "Fossil did not prime a muted independent Museum song");
+    for(unsigned tick=0;tick<500;++tick) { fades.update(); }
+    expect(fades.track(0).gain==1 && fades.track(3).gain==1 && fades.track(2).active && fades.track(2).gain==0,
+        "Fossil first-shot fade changed the jingle or stopped its muted tail");
+    fades.transition(MusicCue::FossilMuseumOpen);
+    for(unsigned tick=0;tick<250;++tick) { fades.update(); }
+    expect(fades.track(3).active && fades.track(3).gain==0 && fades.track(3).step==0 &&
+        near(fades.track(2).gain,.5) && fades.track(0).gain==1,
+        "Museum fade stopped the gameplay cursor or changed another native song");
+    fades.transition(MusicCue::FossilMuseumClose);
+    expect(fades.track(3).gain==0 && near(fades.track(2).gain,.5),"Museum close reset the current relative gains");
+    for(unsigned tick=0;tick<250;++tick) { fades.update(); }
+    expect(near(fades.track(3).gain,.5) && fades.track(2).active && fades.track(2).gain==0 && fades.track(2).step==0,
+        "Museum close stopped its muted tail or used the wrong resume rate");
+    fades.transition(MusicCue::FossilMuseumOpen);
+    for(unsigned tick=0;tick<100;++tick) { fades.update(); }
+    const auto gameplay=fades.track(3),jingle=fades.track(0);
+    fades.transition(MusicCue::FossilRex);
+    expect(fades.track(3).gain==gameplay.gain && fades.track(3).step==gameplay.step &&
+        fades.track(0).gain==jingle.gain && fades.track(0).step==jingle.step,
+        "Rex fade changed an unrelated native song");
+    for(unsigned tick=0;tick<51;++tick) { fades.update(); }
+    expect(!fades.track(2).active,"Rex did not stop song4 after its .004 fade");
+    fades.transition(MusicCue::FossilWin);
+    expect(!fades.track(3).active && fades.track(2).gain==1 && fades.track(2).step==0 && fades.track(0).gain==1,
+        "Fossil win did not stop gameplay and start its own song at full gain");
+    fades.transition(MusicCue::Intro);
+    for(unsigned tick=0;tick<250;++tick) { fades.update(); }
+    expect(!fades.track(2).active,"Returning to Intro retained the Fossil win song");
+    fades.transition(MusicCue::Silent);fades.transition(MusicCue::FossilMuseumClose);
+    fades.update();fades.transition(MusicCue::GameOver);
+    expect(!fades.track(3).active && fades.track(2).gain==1,
+        "Restored Fossil music did not mark the native gameplay song for loss");
+}
 void testCombos() {
     ComboAnnouncements queue; std::vector<unsigned> played;
     const auto emit = [&](unsigned rank) { played.push_back(rank); };
@@ -174,6 +213,6 @@ void testSidebarBlink() {
 }
 }
 int main() {
-    try { testFades(); testCombos(); testInchyIntro(); testSidebarInchy(); testSidebarBlink(); std::cout << "Music fades, combo queue and both Inchy presenters passed\n"; }
+    try { testFades(); testFossilFades(); testCombos(); testInchyIntro(); testSidebarInchy(); testSidebarBlink(); std::cout << "Music fades, combo queue and both Inchy presenters passed\n"; }
     catch (const std::exception& e) { std::cerr << e.what() << '\n'; return 1; }
 }

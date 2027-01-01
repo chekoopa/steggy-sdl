@@ -13,6 +13,8 @@ opens the gallery. Close automatic collection screens to continue the campaign.
 Both modes include 15 fossils with three fragments each and the final Museum.
 
 Scores, combo and bonus popups use the original game rules and fonts.
-This is a diagnostic native SDL executable. High scores, field audio, save/load, main-menu
-integration and the final results screen are still being ported. Game assets
+This remains a diagnostic executable with a fixed terminal boundary. For
+ordinary play, use dynomite-sdl.exe -> Fossil Challenge -> Strategic/Panic;
+it includes Inchy, the final results screen, high scores and Replay.
+Fossil field audio and save/load are still being ported. Game assets
 are not included. The original Dynomite.exe is not needed or executed.

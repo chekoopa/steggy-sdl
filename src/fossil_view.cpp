@@ -85,7 +85,8 @@ void FossilView::configureScore(FossilRuntime& runtime)
 {
     runtime.setScoreMeasure([this](const std::string& text) { return common_.measureScoreText(text); });
 }
-void FossilView::draw(FossilRuntime& runtime,int pointerX,int pointerY)
+void FossilView::draw(FossilRuntime& runtime,int pointerX,int pointerY,
+    const std::function<void(SdlUiGraphics&,SDL_Point)>& afterCommon)
 {
     const auto& config=runtime.field().config;
     if (config.fossil!=config_.fossil || config.part!=config_.part || config.fragmentMask!=config_.fragmentMask ||
@@ -96,7 +97,9 @@ void FossilView::draw(FossilRuntime& runtime,int pointerX,int pointerY)
     frame.genericScore=runtime.score();frame.scorePopups=&runtime.scorePopups();
     frame.menuOverlapAfterClock=true;
     frame.hideTutorialGameOver=false;
-    frame.drawOffset=[&] { return runtime.takeDrawOffset(); };
+    SDL_Point recoil{};
+    frame.drawOffset=[&] { const auto xy=runtime.takeDrawOffset();recoil={xy.first,xy.second};return xy; };
+    if(afterCommon) { frame.gameOverAlpha=0;frame.afterCommon=[&](SdlUiGraphics& g) { afterCommon(g,recoil); }; }
     frame.sidebar=[&](SdlUiGraphics& screen) {
         // 0x4351ED: Museum control (98,390,25,24). Its third pair in
         // Pausebuttons is normal/over; 0x437670 shifts the pressed image.

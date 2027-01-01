@@ -20,7 +20,7 @@ public:
     void press(int id);
     void release(int id);
     void newGame();
-    bool transitionPending() const { return pending_.has_value() || stompedStart_ || timeTrialStart_ || endlessStart_ || continueRequested_ || tutorialRequested_; }
+    bool transitionPending() const { return pending_.has_value() || stompedStart_ || timeTrialStart_ || endlessStart_ || fossilStart_ || continueRequested_ || tutorialRequested_; }
     bool commitTransition();
     void setStompedSets(std::vector<std::uint8_t> masks);
     void chooseStompedSet(std::size_t index);
@@ -29,6 +29,7 @@ public:
     bool takeStompedStart();
     bool takeTimeTrialStart() { const bool result = timeTrialStart_; timeTrialStart_ = false; return result; }
     bool takeEndlessStart() { const bool result = endlessStart_; endlessStart_ = false; return result; }
+    bool takeFossilStart() { const bool result=fossilStart_;fossilStart_=false;return result; }
     bool takeContinueRequest() { const bool result = continueRequested_; continueRequested_ = false; return result; }
     bool takeTutorialRequest() { const bool result = tutorialRequested_; tutorialRequested_ = false; return result; }
     void setSaveGames(std::size_t count, int preferred = -1);
@@ -46,7 +47,7 @@ private:
     bool resetMain_ = false;
     std::vector<std::uint8_t> stompedMasks_;
     std::size_t stompedSet_ = 0;
-    bool stompedStart_ = false, timeTrialStart_ = false, endlessStart_ = false, continueRequested_ = false, tutorialRequested_ = false;
+    bool stompedStart_ = false, timeTrialStart_ = false, endlessStart_ = false, fossilStart_ = false, continueRequested_ = false, tutorialRequested_ = false;
     std::size_t saveCount_ = 0;
     int saveGame_ = -1;
 };

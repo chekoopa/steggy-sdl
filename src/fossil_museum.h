@@ -47,6 +47,7 @@ public:
     int revealWait() const;
     std::uint64_t ticks() const;
     bool capturing() const;
+    int cursorKind() const;
     SDL_Rect closeBounds() const;
     SDL_Rect leftBounds() const;
     SDL_Rect rightBounds() const;

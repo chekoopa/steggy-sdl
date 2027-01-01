@@ -163,12 +163,21 @@ void GameAudio::music(MusicCue cue)
 {
     if (!available()) { return; }
     if (cue == MusicCue::Silent) { impl_->stopMusic(); Mix_HaltChannel(-1); impl_->loops.fill(false); return; }
+    const bool fossil=cue==MusicCue::Fossil || cue==MusicCue::FossilTail || cue==MusicCue::FossilMuseumOpen ||
+        cue==MusicCue::FossilMuseumClose || cue==MusicCue::FossilRex || cue==MusicCue::FossilWin;
     if (cue != MusicCue::Intro && cue != MusicCue::Stomped && cue != MusicCue::GameOver &&
-        cue != MusicCue::StompedReady && cue != MusicCue::GameStart && cue != MusicCue::TimeTrialWin && cue != MusicCue::TimeTrial && cue != MusicCue::Endless) { return; }
+        cue != MusicCue::StompedReady && cue != MusicCue::GameStart && cue != MusicCue::TimeTrialWin &&
+        cue != MusicCue::TimeTrial && cue != MusicCue::Endless && !fossil) { return; }
+    const auto index=MusicFades::index(cue);
+    const bool resume=cue==MusicCue::FossilMuseumOpen || cue==MusicCue::FossilMuseumClose;
+    // Native order -1 resumes the same song cursor. Keep both muted players
+    // alive across Museum visits rather than decoding them again at order0.
+    const bool retain=cue==MusicCue::StompedReady || cue==MusicCue::FossilRex ||
+        (resume && impl_->players[index] && !impl_->players[index]->finished);
     // Keep outgoing audio running while the incoming module is read and decoded.
     std::unique_ptr<Impl::Player> incoming;
     try {
-        if (cue != MusicCue::StompedReady) {
+        if (!retain) {
             const auto bytes = impl_->resources.readBinary(cue == MusicCue::Stomped ? "music/omniphilia.it" : "music/amazonas.it",32*1024*1024);
             auto player = std::make_unique<Impl::Player>();
             player->context = xmp_create_context();
@@ -177,7 +186,9 @@ void GameAudio::music(MusicCue cue)
             player->loaded = true;
             if (xmp_start_player(player->context,48000,0) != 0) { throw std::runtime_error("Cannot start IT player"); }
             player->started = true;
-            const int order = cue == MusicCue::Intro ? 22 : cue == MusicCue::GameOver ? 35 : cue == MusicCue::GameStart ? 41 : cue == MusicCue::TimeTrialWin ? 39 : cue == MusicCue::TimeTrial ? 43 : cue == MusicCue::Endless ? 71 : 0;
+            const int order = cue == MusicCue::Intro ? 22 : cue == MusicCue::GameOver ? 35 : cue == MusicCue::GameStart ? 41 :
+                cue == MusicCue::TimeTrialWin ? 39 : cue == MusicCue::TimeTrial ? 43 : cue == MusicCue::Endless ? 71 :
+                cue == MusicCue::FossilTail || cue == MusicCue::FossilMuseumOpen ? 84 : cue == MusicCue::FossilWin ? 64 : 0;
             const int position = xmp_set_position(player->context,order);
             if (position < 0 && !(order == 0 && position == -1)) { throw std::runtime_error("Cannot select IT order"); }
             incoming = std::move(player);
@@ -185,12 +196,12 @@ void GameAudio::music(MusicCue cue)
     } catch (const std::exception& e) { std::cerr << "Music unavailable: " << e.what() << '\n'; }
     // Detaching synchronizes with the mixer thread before changing player ownership.
     Mix_HookMusic(nullptr,nullptr);
-    if (cue != MusicCue::TimeTrialWin && cue != MusicCue::GameOver && !((cue == MusicCue::Stomped || cue == MusicCue::TimeTrial || cue == MusicCue::Endless) &&
+    if (!fossil && cue != MusicCue::TimeTrialWin && cue != MusicCue::GameOver && !((cue == MusicCue::Stomped || cue == MusicCue::TimeTrial || cue == MusicCue::Endless) &&
         (impl_->cue == MusicCue::StompedReady || impl_->cue == MusicCue::GameStart))) {
         Mix_HaltChannel(-1); impl_->loops.fill(false);
     }
     impl_->cue = cue; impl_->fades.transition(cue);
-    if (cue != MusicCue::StompedReady) { impl_->players[MusicFades::index(cue)] = std::move(incoming); }
+    if (!retain) { impl_->players[index] = std::move(incoming); }
     impl_->publishFades(); Mix_HookMusic(Impl::renderMusic,impl_.get());
     if (!impl_->musicPaused) { Mix_ResumeMusic(); }
 }

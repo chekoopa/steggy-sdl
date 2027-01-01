@@ -19,6 +19,8 @@ public:
     FossilRuntime(const FossilRoundConfig&, const FossilFragmentMask&, std::uint32_t seed = 12345, bool tutorial = false);
     FossilRuntime(const FossilRoundConfig&, const FossilFragmentMask&, EggRandom random, bool tutorial = false);
     void update();
+    // One common/mode tick between terminal Museum close and results creation.
+    void updateEnding();
     void advanceFragment(const FossilRoundConfig&,const FossilFragmentMask&);
     bool transitioning() const { return bool(pendingRound_); }
     std::uint64_t roundGeneration() const { return roundGeneration_; }
@@ -106,6 +108,7 @@ public:
     void placeScriptedEgg(EggCellPosition, unsigned type, unsigned bonus = 0);
     void setScriptedHatch(EggCellPosition, int remaining);
 private:
+    void updateGame(bool ending);
     std::optional<QueuedEgg> nextCharge();
     void sampleGrid();
     void updateEffects();

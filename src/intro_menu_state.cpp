@@ -46,6 +46,8 @@ void IntroMenuState::next()
         timeTrialStart_ = true;
     } else if (page_ == IntroPage::Difficulty && mode_ == GameMode::Endless && difficultyEnabled(difficulty_)) {
         endlessStart_ = true;
+    } else if(page_==IntroPage::FossilRules&&mode_==GameMode::Fossil) {
+        fossilStart_=true;
     }
 }
 
@@ -88,7 +90,7 @@ void IntroMenuState::release(int id)
 
 void IntroMenuState::newGame()
 {
-    stompedStart_ = timeTrialStart_ = endlessStart_ = continueRequested_ = tutorialRequested_ = false;
+    stompedStart_ = timeTrialStart_ = endlessStart_ = fossilStart_ = continueRequested_ = tutorialRequested_ = false;
     pending_ = IntroPage::Main;
     resetMain_ = true;
 }
