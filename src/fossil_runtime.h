@@ -17,6 +17,7 @@ struct AudioSink;
 // Fossil simulation; the session owns Museum/campaign progression. Round
 // transitions retain common actors, flights, effects, statistics and both RNGs.
 class FossilRuntime {
+    friend struct CommonGameplayEffects;
 public:
     enum class Phase { Playing, Crushing, GameOver };
     FossilRuntime(const FossilRoundConfig&, const FossilFragmentMask&, std::uint32_t seed = 12345, bool tutorial = false);

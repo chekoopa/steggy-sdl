@@ -581,7 +581,7 @@ void StompedBoardPreview::updateFlights()
             if (flight.egg.type() && !resolution_.matched.empty()) {
                 reactTank(unsigned(resolution_.matched.size()));
             }
-            CommonGameplayEffects{debris_,shells_,explosions_,fallingDynamites_,nextSceneOrder_}.detach(resolution_,gridDynamites_,grid_,boardWidth(),falling_,
+            CommonGameplayEffects::from(*this).detach(resolution_,gridDynamites_,grid_,boardWidth(),falling_,
                 [this] { return random_.nextVisual(); });
             if (pressure_.remaining() <= 1) { playSound("footfall"); }
             pressure_.completedShot(grid_);
@@ -595,8 +595,7 @@ void StompedBoardPreview::addScorePopups(bool updateImmediately)
 {
     if (tutorial_) { return; } // 0x40F0DE returns before native score/popup creation.
     const auto world = [&](EggCellPosition p) {
-        return std::pair<int,int>{250-boardWidth()/2+p.column*33+(p.row%2 ? 16 : 0),
-            int(double(grid_.originY)+p.row*33)};
+        return gameplayCellOrigin(grid_,boardWidth(),p);
     };
     for (const auto& award : scoring_.lastAwards()) {
         using Kind = ScoreAward::Kind;
@@ -624,12 +623,12 @@ void StompedBoardPreview::addScorePopups(bool updateImmediately)
 
 void StompedBoardPreview::removeDynamite(EggCellPosition cell, bool destroyed)
 {
-    CommonGameplayEffects{debris_,shells_,explosions_,fallingDynamites_,nextSceneOrder_}.removeDynamite(gridDynamites_,grid_,boardWidth(),cell,destroyed,[this] { return random_.nextVisual(); });
+    CommonGameplayEffects::from(*this).removeDynamite(gridDynamites_,grid_,boardWidth(),cell,destroyed,[this] { return random_.nextVisual(); });
 }
 
 void StompedBoardPreview::addDestructionEffects(std::optional<EggCellPosition> bombImpact)
 {
-    CommonGameplayEffects{debris_,shells_,explosions_,fallingDynamites_,nextSceneOrder_}.resolveDestruction(bombImpact,resolution_,grid_,boardWidth(),
+    CommonGameplayEffects::from(*this).resolveDestruction(bombImpact,resolution_,grid_,boardWidth(),
         [this](const char* name) { playSound(name); },
         [this](const RemovedEgg& egg) { addEggEffects(egg.position,egg.cell,true); });
 }
@@ -637,9 +636,8 @@ void StompedBoardPreview::addDestructionEffects(std::optional<EggCellPosition> b
 void StompedBoardPreview::addEggEffects(EggCellPosition cell, std::uint32_t word, bool destroyed)
 {
     if (word&0x100u) { ++babiesHatched_; }
-    const int x = 250-boardWidth()/2+cell.column*33+(cell.row%2 ? 16 : 0)+16;
-    const int y = int(double(grid_.originY)+cell.row*33)+16;
-    CommonGameplayEffects{debris_,shells_,explosions_,fallingDynamites_,nextSceneOrder_}.destroy(x,y,word,bonuses_.mask(),[this] { return random_.nextVisual(); },
+    const auto [x,y]=gameplayCellCenter(grid_,boardWidth(),cell);
+    CommonGameplayEffects::from(*this).destroy(x,y,word,bonuses_.mask(),[this] { return random_.nextVisual(); },
         [this](const char* name) { playSound(name); },[&] {
         bonuses_.collect({cell,word},grid_,boardWidth(),nextSceneOrder_++);
         playSound("popbonus");

@@ -25,6 +25,7 @@ struct StompedSnapshotCodec;
 
 // Stomped simulation and drawing; snapshots can skip the initial entrance.
 class StompedBoardPreview : private Sexy::ButtonListener {
+    friend struct CommonGameplayEffects;
     friend struct StompedSnapshotCodec;
 public:
     enum class Start { Arrival, SettledSnapshot };

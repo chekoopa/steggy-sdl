@@ -164,17 +164,16 @@ bool FossilRuntime::takeMuseumRequest()
 
 void FossilRuntime::removeDynamite(EggCellPosition cell, bool destroyed)
 {
-    CommonGameplayEffects{debris_,shells_,explosions_,fallingDynamites_,nextSceneOrder_}.removeDynamite(field_.dynamites,field_.grid,field_.config.width,cell,destroyed,[this] { return random_.fallback(); });
+    CommonGameplayEffects::from(*this).removeDynamite(field_.dynamites,field_.grid,field_.config.width,cell,destroyed,[this] { return random_.fallback(); });
 }
 void FossilRuntime::destroyEgg(const RemovedEgg& egg, bool destroyed)
 {
     const auto p = egg.position;
-    const int x = 250-field_.config.width/2+p.column*33+(p.row%2 ? 16 : 0)+16;
-    const int y = int(double(field_.grid.originY)+p.row*33)+16;
+    const auto [x,y]=gameplayCellCenter(field_.grid,field_.config.width,p);
     if (egg.cell&0x100u) { ++babiesHatched_; }
     // Shared 0x415A20 path: baby/yolk, whites, four shells, then dynamite.
     // Collect at this point in the shared list, before baby/yolk and shells.
-    CommonGameplayEffects{debris_,shells_,explosions_,fallingDynamites_,nextSceneOrder_}.destroy(x,y,egg.cell,bonusMask_,[this] { return random_.fallback(); },
+    CommonGameplayEffects::from(*this).destroy(x,y,egg.cell,bonusMask_,[this] { return random_.fallback(); },
         [this](const char* name) { sound(name); },[&] {
         const auto target = bonusTarget();
         bonuses_.collectTo(egg,field_.grid,field_.config.width,target.first,target.second,nextSceneOrder_++);
@@ -187,17 +186,17 @@ void FossilRuntime::resolveImpact(const EndlessImpact& impact)
     const bool bomb = impact.type == 0 && impact.state == EggFlight::State::Detonated;
     if (bomb) {
         sound("explosion");reactTank(100);
-        CommonGameplayEffects{debris_,shells_,explosions_,fallingDynamites_,nextSceneOrder_}.resolveDestruction(impact.cell,impact.resolution,field_.grid,field_.config.width,
+        CommonGameplayEffects::from(*this).resolveDestruction(impact.cell,impact.resolution,field_.grid,field_.config.width,
             [this](const char* name) { sound(name); },[this](const RemovedEgg& egg) { destroyEgg(egg,true); });
     }else {
         if(impact.state==EggFlight::State::Attached&&impact.resolution.matched.size()>=3) {
             sound("breakegg");sound("explosion");if(bonusMask_&14) { sound("scoremultiplier"); }
         }
-        CommonGameplayEffects{debris_,shells_,explosions_,fallingDynamites_,nextSceneOrder_}.resolveDestruction({},impact.resolution,field_.grid,field_.config.width,
+        CommonGameplayEffects::from(*this).resolveDestruction({},impact.resolution,field_.grid,field_.config.width,
             [this](const char* name) { sound(name); },[this](const RemovedEgg& egg) { destroyEgg(egg,true); });
     }
     if (!bomb && !impact.resolution.matched.empty()) { reactTank(unsigned(impact.resolution.matched.size())); }
-    CommonGameplayEffects{debris_,shells_,explosions_,fallingDynamites_,nextSceneOrder_}.detach(impact.resolution,field_.dynamites,field_.grid,field_.config.width,falling_,
+    CommonGameplayEffects::from(*this).detach(impact.resolution,field_.dynamites,field_.grid,field_.config.width,falling_,
         [this] { return random_.fallback(); });
     const int oldCombo=scoring_.comboIndex();
     if(bomb) { scoring_.resolveBomb(impact.resolution,bonusMask_); }
@@ -214,8 +213,7 @@ void FossilRuntime::resolveImpact(const EndlessImpact& impact)
 void FossilRuntime::addScorePopups(const EggResolution* resolution,std::optional<std::pair<int,int>> origin)
 {
     const auto world=[&](EggCellPosition p) {
-        return std::pair<int,int>{250-field_.config.width/2+p.column*33+(p.row%2?16:0),
-            int(double(field_.grid.originY)+p.row*33)};
+        return gameplayCellOrigin(field_.grid,field_.config.width,p);
     };
     for(const auto& award:scoring_.lastAwards()) {
         using Kind=ScoreAward::Kind;
@@ -307,7 +305,7 @@ unsigned FossilRuntime::updateEffects()
 {
     const auto rewards=debris_.update();
     if(rewards) { queue_.reward(); rewardsIssued_+=rewards; }
-    CommonGameplayEffects{debris_,shells_,explosions_,fallingDynamites_,nextSceneOrder_}.updateAnimations();
+    CommonGameplayEffects::from(*this).updateAnimations();
     return rewards;
 }
 void FossilRuntime::updateCollection()

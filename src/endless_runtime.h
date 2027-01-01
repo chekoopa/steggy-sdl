@@ -22,6 +22,7 @@ struct WhirleyScoreAward { int x, y; unsigned raw = 25; bool allowCombo = true; 
 // constructor RNG equivalence is not claimed. Draw must not call update(); takeDrawRecoil is the explicit
 // native per-draw clock and legacy sling drawing may retain its hand state.
 class EndlessRuntime {
+    friend struct CommonGameplayEffects;
     friend struct StompedSnapshotCodec;
 public:
     explicit EndlessRuntime(int difficulty = 1, std::uint32_t seed = 12345, bool tutorial = false);

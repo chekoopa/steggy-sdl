@@ -11,6 +11,7 @@ struct AudioSink;
 
 // Actual Time Trial: finite field, no Kroney, no loss, no row insertion.
 class TimeTrialRuntime {
+    friend struct CommonGameplayEffects;
 public:
     enum class Phase { Playing, GameOver };
     explicit TimeTrialRuntime(int difficulty=1,std::uint32_t seed=12345,bool tutorial=false);

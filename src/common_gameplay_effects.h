@@ -4,6 +4,11 @@
 #include "grid_objects.h"
 #include <algorithm>
 #include <optional>
+#include <utility>
+
+// Local native field geometry; preserve truncation after adding row offset.
+std::pair<int,int> gameplayCellOrigin(const StompedGrid&,int width,EggCellPosition);
+std::pair<int,int> gameplayCellCenter(const StompedGrid&,int width,EggCellPosition);
 
 // Borrowed common gameplay state. Modes retain ownership and archive layout.
 struct CommonGameplayEffects {
@@ -12,6 +17,9 @@ struct CommonGameplayEffects {
     std::vector<EggExplosion>& explosions;
     std::vector<FallingDynamite>& dynamites;
     std::uint64_t& nextOrder;
+    template<class Game> static CommonGameplayEffects from(Game& game) {
+        return {game.debris_,game.shells_,game.explosions_,game.fallingDynamites_,game.nextSceneOrder_};
+    }
     using Sound=std::function<void(const char*)>;
     void destroy(int x,int y,std::uint32_t cell,unsigned mask,const EggDebris::NextRandom&,
         const Sound&,const std::function<void()>& collect={});

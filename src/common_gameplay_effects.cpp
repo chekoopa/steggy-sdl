@@ -1,5 +1,14 @@
 #include "common_gameplay_effects.h"
 
+std::pair<int,int> gameplayCellOrigin(const StompedGrid& grid,int width,EggCellPosition cell)
+{
+    return {250-width/2+cell.column*33+(cell.row%2?16:0),int(double(grid.originY)+cell.row*33)};
+}
+std::pair<int,int> gameplayCellCenter(const StompedGrid& grid,int width,EggCellPosition cell)
+{
+    const auto xy=gameplayCellOrigin(grid,width,cell);return {xy.first+16,xy.second+16};
+}
+
 void CommonGameplayEffects::destroy(int x,int y,std::uint32_t cell,unsigned mask,
     const EggDebris::NextRandom& next,const Sound& sound,const std::function<void()>& collect)
 {
@@ -42,8 +51,7 @@ void CommonGameplayEffects::resolveDestruction(std::optional<EggCellPosition> im
         return;
     }
     const auto explode=[&](EggCellPosition cell,bool large) {
-        const int x=250-width/2+cell.column*33+(cell.row%2?16:0)+16;
-        const int y=int(double(grid.originY)+cell.row*33)+16;
+        const auto [x,y]=gameplayCellCenter(grid,width,cell);
         explosions.emplace_back(x,y,large);explosions.back().drawOrder=nextOrder++;
         explosions.back().update();
     };
