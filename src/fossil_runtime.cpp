@@ -1,3 +1,4 @@
+#include "common_gameplay_effects.h"
 #include "tank_voice.h"
 #include "fossil_runtime.h"
 #include "audio_sink.h"
@@ -163,18 +164,7 @@ bool FossilRuntime::takeMuseumRequest()
 
 void FossilRuntime::removeDynamite(EggCellPosition cell, bool destroyed)
 {
-    const auto dynamite = field_.dynamites.take(cell);
-    if (!dynamite) { return; }
-    const auto xy = GridDynamites::world(*dynamite,field_.grid,field_.config.width);
-    if (destroyed) {
-        constexpr float speeds[] = {0.15f,0.25f,0.3f,0.35f,0.5f};
-        explosions_.emplace_back(xy.first,xy.second,false,speeds[random_.fallback()%5]);
-        explosions_.back().drawOrder = nextSceneOrder_++; explosions_.back().update();
-    } else {
-        fallingDynamites_.emplace_back(xy.first,xy.second,dynamite->frame);
-        fallingDynamites_.back().drawOrder = nextSceneOrder_++;
-        if (!fallingDynamites_.back().update()) { fallingDynamites_.pop_back(); }
-    }
+    CommonGameplayEffects{debris_,shells_,explosions_,fallingDynamites_,nextSceneOrder_}.removeDynamite(field_.dynamites,field_.grid,field_.config.width,cell,destroyed,[this] { return random_.fallback(); });
 }
 void FossilRuntime::destroyEgg(const RemovedEgg& egg, bool destroyed)
 {
@@ -184,19 +174,12 @@ void FossilRuntime::destroyEgg(const RemovedEgg& egg, bool destroyed)
     if (egg.cell&0x100u) { ++babiesHatched_; }
     // Shared 0x415A20 path: baby/yolk, whites, four shells, then dynamite.
     // Collect at this point in the shared list, before baby/yolk and shells.
-    debris_.destroy(x,y,egg.cell,bonusMask_,[this] { return random_.fallback(); },[this] { return nextSceneOrder_++; },[&] {
+    CommonGameplayEffects{debris_,shells_,explosions_,fallingDynamites_,nextSceneOrder_}.destroy(x,y,egg.cell,bonusMask_,[this] { return random_.fallback(); },
+        [this](const char* name) { sound(name); },[&] {
         const auto target = bonusTarget();
         bonuses_.collectTo(egg,field_.grid,field_.config.width,target.first,target.second,nextSceneOrder_++);
         sound("popbonus");
     });
-    if(egg.cell&0x100u) { sound("mama1"); }
-    const auto type = egg.cell&255;
-    if (type >= 1 && type <= 20) {
-        for (unsigned piece = 0; piece < 4; ++piece) {
-            shells_.emplace_back(x,y,type,piece); shells_.back().drawOrder = nextSceneOrder_++;
-            if (!shells_.back().update()) { shells_.pop_back(); }
-        }
-    }
     removeDynamite(p,destroyed);
 }
 void FossilRuntime::resolveImpact(const EndlessImpact& impact)
@@ -337,10 +320,7 @@ unsigned FossilRuntime::updateEffects()
 {
     const auto rewards=debris_.update();
     if(rewards) { queue_.reward(); rewardsIssued_+=rewards; }
-    const auto update=[](auto& list) {
-        list.erase(std::remove_if(list.begin(),list.end(),[](auto& item) { return !item.update(); }),list.end());
-    };
-    update(explosions_); update(shells_); update(fallingDynamites_);
+    CommonGameplayEffects{debris_,shells_,explosions_,fallingDynamites_,nextSceneOrder_}.updateAnimations();
     return rewards;
 }
 void FossilRuntime::updateCollection()

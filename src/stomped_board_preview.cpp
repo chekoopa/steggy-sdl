@@ -1,3 +1,4 @@
+#include "common_gameplay_effects.h"
 #include "tank_voice.h"
 #include "stomped_board_preview.h"
 
@@ -421,15 +422,11 @@ void StompedBoardPreview::update()
         // Retain particle birth/update clocks; defer only destructor effects.
         for(;pendingRewards;--pendingRewards) { playSound("reward");queue_.reward(); }
     };
-    popups_.erase(std::remove_if(popups_.begin(),popups_.end(),[](ScorePopup& popup) { return !popup.update(); }),popups_.end());
-    explosions_.erase(std::remove_if(explosions_.begin(),explosions_.end(),
-        [](EggExplosion& effect) { return !effect.update(); }),explosions_.end());
-    shells_.erase(std::remove_if(shells_.begin(),shells_.end(),
-        [](EggShellFragment& effect) { return !effect.update(); }),shells_.end());
-    falling_.erase(std::remove_if(falling_.begin(),falling_.end(),
-        [](FallingEgg& egg) { return !egg.update(); }),falling_.end());
-    fallingDynamites_.erase(std::remove_if(fallingDynamites_.begin(),fallingDynamites_.end(),
-        [](FallingDynamite& d) { return !d.update(); }),fallingDynamites_.end());
+    advanceGameplayEffects(popups_);
+    advanceGameplayEffects(explosions_);
+    advanceGameplayEffects(shells_);
+    advanceGameplayEffects(falling_);
+    advanceGameplayEffects(fallingDynamites_);
     if (progress_.clearing()) {
         aimGuide_.update((bonuses_.mask()&1) != 0);
         updateFeeder();
@@ -630,19 +627,7 @@ void StompedBoardPreview::addScorePopups(bool updateImmediately)
 
 void StompedBoardPreview::removeDynamite(EggCellPosition cell, bool destroyed)
 {
-    const auto dynamite = gridDynamites_.take(cell);
-    if (!dynamite) { return; }
-    const auto xy = GridDynamites::world(*dynamite,grid_,boardWidth());
-    if (destroyed) {
-        constexpr float speeds[] = {0.15f,0.25f,0.3f,0.35f,0.5f};
-        explosions_.emplace_back(xy.first,xy.second,false,speeds[random_.nextVisual()%5]);
-        explosions_.back().drawOrder = nextSceneOrder_++;
-        explosions_.back().update();
-    } else {
-        fallingDynamites_.emplace_back(xy.first,xy.second,dynamite->frame);
-        fallingDynamites_.back().drawOrder = nextSceneOrder_++;
-        if (!fallingDynamites_.back().update()) { fallingDynamites_.pop_back(); }
-    }
+    CommonGameplayEffects{debris_,shells_,explosions_,fallingDynamites_,nextSceneOrder_}.removeDynamite(gridDynamites_,grid_,boardWidth(),cell,destroyed,[this] { return random_.nextVisual(); });
 }
 
 void StompedBoardPreview::addDestructionEffects(std::optional<EggCellPosition> bombImpact)
@@ -677,20 +662,11 @@ void StompedBoardPreview::addEggEffects(EggCellPosition cell, std::uint32_t word
     if (word&0x100u) { ++babiesHatched_; }
     const int x = 250-boardWidth()/2+cell.column*33+(cell.row%2 ? 16 : 0)+16;
     const int y = int(double(grid_.originY)+cell.row*33)+16;
-    debris_.destroy(x,y,word,bonuses_.mask(),[&] { return random_.nextVisual(); },[&] { return nextSceneOrder_++; },[&] {
+    CommonGameplayEffects{debris_,shells_,explosions_,fallingDynamites_,nextSceneOrder_}.destroy(x,y,word,bonuses_.mask(),[this] { return random_.nextVisual(); },
+        [this](const char* name) { playSound(name); },[&] {
         bonuses_.collect({cell,word},grid_,boardWidth(),nextSceneOrder_++);
         playSound("popbonus");
     });
-    if (word&0x100u) { playSound("mama1"); } // Both randomly selected native slots use this asset.
-    const auto type = word&255;
-    if (type >= 1 && type <= 20) {
-        for (unsigned piece = 0; piece < 4; ++piece) {
-            shells_.emplace_back(x,y,type,piece);
-            shells_.back().drawOrder = nextSceneOrder_++;
-            if (!shells_.back().update()) { shells_.pop_back(); }
-        }
-    }
-    // Native 0x416800 runs after all four shell pieces have been added.
     removeDynamite(cell,destroyed);
 }
 
