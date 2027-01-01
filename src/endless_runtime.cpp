@@ -1,3 +1,4 @@
+#include "tank_voice.h"
 #include "endless_runtime.h"
 #include "audio_sink.h"
 #include <algorithm>
@@ -426,10 +427,7 @@ void EndlessRuntime::sound(const char* name) const
 void EndlessRuntime::reactTank(unsigned count)
 {
     tank_.react(count,dangerTicks_!=0,[this] { return random_.fallback(); });
-    if (tank_.pose()==Tank::Pose::Speaking) {
-        constexpr const char* names[]={"","fireinthehole","charge","kaboom","blastit"};
-        sound(names[tank_.wordFrame()]);
-    }
+    if(const auto* voice=tankReactionSound(tank_)) { sound(voice); }
 }
 void EndlessRuntime::setAudio(AudioSink* audio)
 {

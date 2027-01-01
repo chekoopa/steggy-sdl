@@ -1,3 +1,4 @@
+#include "tank_voice.h"
 #include "stomped_board_preview.h"
 
 #include <cmath>
@@ -348,10 +349,7 @@ bool StompedBoardPreview::grinding() const
 void StompedBoardPreview::reactTank(unsigned matched)
 {
     tank_.react(matched,pressure_.dangerTicks() != 0,[&] { return random_.nextVisual(); });
-    if (tank_.pose() == Tank::Pose::Speaking) {
-        constexpr const char* phrases[] = {"","fireinthehole","charge","kaboom","blastit"};
-        playSound(phrases[tank_.wordFrame()]);
-    }
+    if(const auto* voice=tankReactionSound(tank_)) { playSound(voice); }
 }
 
 void StompedBoardPreview::positionLoaded()

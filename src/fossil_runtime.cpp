@@ -1,3 +1,4 @@
+#include "tank_voice.h"
 #include "fossil_runtime.h"
 #include "audio_sink.h"
 #include "grid_entrance.h"
@@ -482,9 +483,7 @@ void FossilRuntime::sound(const char* name) const
 void FossilRuntime::reactTank(unsigned count)
 {
     tank_.react(count,dangerTicks_!=0,[this] { return random_.fallback(); });
-    if(tank_.pose()==Tank::Pose::Speaking) {
-        constexpr const char* names[]={"","fireinthehole","charge","kaboom","blastit"};sound(names[tank_.wordFrame()]);
-    }
+    if(const auto* voice=tankReactionSound(tank_)) { sound(voice); }
 }
 void FossilRuntime::setAudio(AudioSink* audio)
 {

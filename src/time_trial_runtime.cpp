@@ -1,3 +1,4 @@
+#include "tank_voice.h"
 #include "time_trial_runtime.h"
 #include "audio_sink.h"
 #include <cmath>
@@ -158,10 +159,7 @@ void TimeTrialRuntime::reactTank(unsigned matched)
 {
     // game+329 remains zero in Time Trial, including below the lower line.
     tank_.react(matched,false,[this] { return random_.fallback(); });
-    if(tank_.pose()==Tank::Pose::Speaking) {
-        constexpr const char* phrases[]={"","fireinthehole","charge","kaboom","blastit"};
-        sound(phrases[tank_.wordFrame()]);
-    }
+    if(const auto* voice=tankReactionSound(tank_)) { sound(voice); }
 }
 unsigned TimeTrialRuntime::updateEffects()
 {
