@@ -166,10 +166,8 @@ void EndlessRuntime::resolveImpact(const EndlessImpact& impact)
             [this](const char* name) { sound(name); },[this](const RemovedEgg& egg) { destroyEgg(egg,true); });
     }
     if (!bomb && !impact.resolution.matched.empty()) { reactTank(unsigned(impact.resolution.matched.size())); }
-    for (const auto& egg : impact.resolution.detached) {
-        falling_.emplace_back(egg,field_.grid,field_.width); falling_.back().sceneOrder = nextSceneOrder_++;
-        removeDynamite(egg.position,false);
-    }
+    CommonGameplayEffects{debris_,shells_,explosions_,fallingDynamites_,nextSceneOrder_}.detach(impact.resolution,field_.dynamites,field_.grid,field_.width,falling_,
+        [this] { return random_.fallback(); });
     const int oldCombo = scoring_.comboIndex();
     if (bomb) { scoring_.resolveBomb(impact.resolution,bonusMask_); }
     else {

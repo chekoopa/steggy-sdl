@@ -21,10 +21,20 @@ struct CommonGameplayEffects {
     // Initial sound/Tank reaction and scoring remain at their caller sites.
     void resolveDestruction(std::optional<EggCellPosition>,const EggResolution&,const StompedGrid&,int width,
         const Sound&,const std::function<void(const RemovedEgg&)>& destroyTarget);
+    void detach(const EggResolution&,GridDynamites&,const StompedGrid&,int width,
+        std::vector<FallingEgg>&,const EggDebris::NextRandom&);
     void updateAnimations();
 };
 
+template<class List,class Expired> void advanceGameplayEffects(List& list,Expired expired)
+{
+    list.erase(std::remove_if(list.begin(),list.end(),[&](auto& item) {
+        if(item.update()) { return false; }
+        expired(item);return true;
+    }),list.end());
+}
+
 template<class List> void advanceGameplayEffects(List& list)
 {
-    list.erase(std::remove_if(list.begin(),list.end(),[](auto& item) { return !item.update(); }),list.end());
+    advanceGameplayEffects(list,[](const auto&) {});
 }

@@ -581,11 +581,8 @@ void StompedBoardPreview::updateFlights()
             if (flight.egg.type() && !resolution_.matched.empty()) {
                 reactTank(unsigned(resolution_.matched.size()));
             }
-            for (const auto& egg : resolution_.detached) {
-                falling_.emplace_back(egg,grid_,boardWidth());
-                falling_.back().sceneOrder = nextSceneOrder_++;
-                removeDynamite(egg.position,false);
-            }
+            CommonGameplayEffects{debris_,shells_,explosions_,fallingDynamites_,nextSceneOrder_}.detach(resolution_,gridDynamites_,grid_,boardWidth(),falling_,
+                [this] { return random_.nextVisual(); });
             if (pressure_.remaining() <= 1) { playSound("footfall"); }
             pressure_.completedShot(grid_);
         }

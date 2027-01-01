@@ -56,3 +56,13 @@ void CommonGameplayEffects::resolveDestruction(std::optional<EggCellPosition> im
         if(egg!=resolution.matched.end()) { destroyTarget(*egg); }
     }
 }
+
+void CommonGameplayEffects::detach(const EggResolution& resolution,GridDynamites& attached,
+    const StompedGrid& grid,int width,std::vector<FallingEgg>& falling,
+    const EggDebris::NextRandom& next)
+{
+    for(const auto& egg:resolution.detached) {
+        falling.emplace_back(egg,grid,width);falling.back().sceneOrder=nextOrder++;
+        removeDynamite(attached,grid,width,egg.position,false,next);
+    }
+}

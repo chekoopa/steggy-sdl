@@ -197,10 +197,8 @@ void FossilRuntime::resolveImpact(const EndlessImpact& impact)
             [this](const char* name) { sound(name); },[this](const RemovedEgg& egg) { destroyEgg(egg,true); });
     }
     if (!bomb && !impact.resolution.matched.empty()) { reactTank(unsigned(impact.resolution.matched.size())); }
-    for (const auto& egg : impact.resolution.detached) {
-        falling_.emplace_back(egg,field_.grid,field_.config.width); falling_.back().sceneOrder = nextSceneOrder_++;
-        removeDynamite(egg.position,false);
-    }
+    CommonGameplayEffects{debris_,shells_,explosions_,fallingDynamites_,nextSceneOrder_}.detach(impact.resolution,field_.dynamites,field_.grid,field_.config.width,falling_,
+        [this] { return random_.fallback(); });
     const int oldCombo=scoring_.comboIndex();
     if(bomb) { scoring_.resolveBomb(impact.resolution,bonusMask_); }
     else {
@@ -407,11 +405,9 @@ void FossilRuntime::updateGame(bool ending)
     ready_=updateGridEntrance(field_.grid,0,ready_);
     if(shots_.started()&&phase_!=Phase::GameOver&&!campaignComplete_) { ++gameTime_; }
     bonuses_.updateScene();
-    falling_.erase(std::remove_if(falling_.begin(),falling_.end(),[this](auto& egg) {
-        if(egg.update()) { return false; }
+    advanceGameplayEffects(falling_,[this](const FallingEgg& egg) {
         if(egg.type()==50) { collectedFragment(); }
-        return true;
-    }),falling_.end());
+    });
     scorePopups_.erase(std::remove_if(scorePopups_.begin(),scorePopups_.end(),
         [](auto& popup) { return !popup.update(); }),scorePopups_.end());
     const int pulse=int(pulseAlpha_)+pulseStep_;

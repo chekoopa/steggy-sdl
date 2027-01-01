@@ -113,10 +113,8 @@ void TimeTrialRuntime::resolveImpact(const EndlessImpact& impact)
     if(!bomb) { CommonGameplayEffects{debris_,shells_,explosions_,fallingDynamites_,nextSceneOrder_}.resolveDestruction({},impact.resolution,field_.grid,field_.width,
             [this](const char* name) { sound(name); },[this](const RemovedEgg& egg) { destroyEgg(egg,true); }); }
     if (!bomb && !impact.resolution.matched.empty()) { reactTank(unsigned(impact.resolution.matched.size())); }
-    for (const auto& egg : impact.resolution.detached) {
-        falling_.emplace_back(egg,field_.grid,field_.width); falling_.back().sceneOrder = nextSceneOrder_++;
-        removeDynamite(egg.position,false);
-    }
+    CommonGameplayEffects{debris_,shells_,explosions_,fallingDynamites_,nextSceneOrder_}.detach(impact.resolution,field_.dynamites,field_.grid,field_.width,falling_,
+        [this] { return random_.fallback(); });
     if (impact.recoilY) { recoilY_ = *impact.recoilY; }
 
 }
@@ -172,7 +170,7 @@ void TimeTrialRuntime::update()
     for(unsigned pending=rewards;pending;--pending) { sound("reward"); }
     motion_.updateEntrance(field_.grid);
     if(started()&&!won_) { ++gameTime_; }
-    falling_.erase(std::remove_if(falling_.begin(),falling_.end(),[](auto& egg) { return !egg.update(); }),falling_.end());
+    advanceGameplayEffects(falling_);
     // Native 0x412421 runs this even before the first shot and after winning.
     motion_.updatePlaying(field_.grid,cachedBottom_);
     if(ordinary_==0) {
