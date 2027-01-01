@@ -1,7 +1,7 @@
 #pragma once
 
 enum class MusicCue { Intro, Stomped, GameOver, StompedReady, Silent, GameStart, TimeTrialWin, TimeTrial, Endless,
-    Fossil, FossilTail, FossilMuseumOpen, FossilMuseumClose, FossilRex, FossilWin };
+    Fossil, FossilTail, FossilMuseumOpen, FossilMuseumClose, FossilRex, FossilWin, FossilMuseumLoad };
 enum class SoundLoop { Grind, Rumble, TickTock };
 
 // Transient output only: never part of a game snapshot or a gameplay RNG stream.

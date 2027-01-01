@@ -7,6 +7,7 @@
 
 class FossilMuseum;
 struct FossilMuseumCollection;
+struct FossilCampaignState;
 
 // Owns the real Museum and finite campaign around the headless game. Native
 // 0x40B420 updates Museum before deciding whether gameplay can run.
@@ -31,6 +32,8 @@ public:
     bool nextFragmentUnsupported() const { return nextFragmentUnsupported_; }
     bool missingMuseumBackend() const { return missingMuseumBackend_; }
     FossilMuseumCollection collectionState() const;
+    FossilCampaignState campaignState() const;
+    void restoreCampaignState(const FossilCampaignState&);
     std::uint64_t roundGeneration() const { return game_->roundGeneration(); }
     bool campaignComplete() const { return game_->campaignComplete(); }
     bool museumButtonHovered() const { return museumHover_; }

@@ -212,7 +212,31 @@ int main(int argc, char** argv)
             expect(audio.musicOrder()==64 && audio.musicGain(MusicCue::FossilWin)==1 &&
                 audio.musicGain(MusicCue::Fossil)==0 && Mix_Playing(0),
                 "Fossil win did not restart song4 at order64 while retaining effects");
+            audio.music(MusicCue::GameStart);audio.music(MusicCue::Fossil);audio.music(MusicCue::Stomped);
+            audio.loop(SoundLoop::Grind,true);audio.loop(SoundLoop::Rumble,true);audio.sound("xgameover");audio.pause(true);
+            const int effectChannels=Mix_Playing(-1);
+            expect(effectChannels>=3,"Museum load fixture lacks independent effects and loops");
+            audio.music(MusicCue::FossilMuseumLoad);
+            expect(audio.musicStreams()==1 && audio.musicGain(MusicCue::FossilMuseumLoad)==0 &&
+                audio.musicGain(MusicCue::Intro)==0 && audio.musicGain(MusicCue::Stomped)==0 &&
+                audio.musicGain(MusicCue::Fossil)==0 && Mix_Playing(-1)==effectChannels &&
+                Mix_Playing(0) && Mix_Playing(1) && Mix_Paused(0) && Mix_Paused(1),
+                "Native Museum load retained another music player or interrupted paused effects/loops");
+            audio.pause(false);SDL_Delay(100);
+            expect(audio.musicOrder()==84,"Loaded Museum did not restart song4 at order84");
+            for(unsigned tick=0;tick<250;++tick) { audio.update(); }
+            expect(std::abs(audio.musicGain(MusicCue::FossilMuseumLoad)-.5)<1e-10 && audio.musicStreams()==1,
+                "Loaded Museum started the absent gameplay song or used the wrong fade");
+            audio.pause(true);audio.music(MusicCue::FossilMuseumClose);
+            expect(audio.musicStreams()==2 && audio.musicGain(MusicCue::FossilMuseumClose)==0 && Mix_Playing(0) && Mix_Playing(1),
+                "Loaded Museum close failed to create its absent gameplay player");
+            audio.pause(false);SDL_Delay(100);
+            expect(audio.musicOrder()==0,"Loaded Museum close resumed an old cursor instead of fallback order0");
+            audio.music(MusicCue::FossilMuseumLoad);audio.music(MusicCue::FossilRex);audio.update();
+            expect(audio.musicStreams()==0 && Mix_Playing(0) && Mix_Playing(1),
+                "Loaded Rex failed to stop its zero-gain Museum song or stopped field loops");
             audio.loop(SoundLoop::Grind,false);
+            audio.loop(SoundLoop::Rumble,false);
         }
         SDL_Quit(); std::cout << "Audio device, WAV/cache decode, loops, independent volume and pause passed\n";
         return 0;

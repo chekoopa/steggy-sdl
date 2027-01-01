@@ -2,6 +2,8 @@
 #include "ui_bridge.h"
 #include <array>
 #include <memory>
+#include <optional>
+#include <cstdint>
 
 // App fossil images are one-based; index0 is unused. Masks use the original
 // cumulative channel flags (1 red, 2 green, 4 blue), not a fragment counter.
@@ -9,6 +11,22 @@ struct FossilMuseumCollection {
     int firstFossil = 1, currentFossil = 1, currentPart = 1;
     std::array<unsigned,16> collectedMasks{};
     int page = 0; // Native game+788 / Museum+12: horizontal pixel offset.
+};
+
+// Explicit controller state; textures, widgets and captured input stay local.
+struct FossilMuseumState {
+    enum class Label { Close, NextFragment, NextFossil, Beware, EndGame };
+    struct Rex {
+        int delay=100,crackTicks=0,pieces=4;
+        float frame=0;
+        bool complete=false;
+    };
+    int scroll=0,y=0,alpha=0,glowAlpha=0,wait=0;
+    bool reveal=false,closeDisabled=false,closeRequest=false;
+    bool rexStartRequest=false,completionBonusRequest=false;
+    Label label=Label::Close;
+    std::optional<Rex> rex;
+    std::uint64_t clock=0;
 };
 
 // Museum 0x42CAE0 / 0x42E300 / 0x42E460. The owner holds the actual object
@@ -47,6 +65,8 @@ public:
     int revealWait() const;
     std::uint64_t ticks() const;
     bool capturing() const;
+    FossilMuseumState state() const;
+    void restoreState(const FossilMuseumState&);
     int cursorKind() const;
     SDL_Rect closeBounds() const;
     SDL_Rect leftBounds() const;

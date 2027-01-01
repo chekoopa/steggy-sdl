@@ -13,5 +13,6 @@ PortSaveMode readPortSaveMode(const std::filesystem::path& path)
     if(type=="DYNSTP01") { return PortSaveMode::Stomped; }
     if(type=="DYNTTR01") { return PortSaveMode::TimeTrial; }
     if(type=="DYNEND01") { return PortSaveMode::Endless; }
+    if(type=="DYNFOS01") { return PortSaveMode::Fossil; }
     throw std::runtime_error("Unsupported port save type");
 }

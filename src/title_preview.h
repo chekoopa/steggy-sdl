@@ -11,6 +11,7 @@
 #include "stomped_snapshot.h"
 #include "time_trial_snapshot.h"
 #include "endless_snapshot.h"
+#include "fossil_snapshot.h"
 #include "save_game_dialog.h"
 #include <functional>
 
@@ -72,6 +73,7 @@ public:
     const FossilRuntime* fossil() const;
     const FossilSession* fossilSession() const;
     const FossilEndScreen* fossilEndScreen() const;
+    FossilCampaignState fossilCampaignState() const;
     bool paused() const;
     const SaveGameDialog* saveDialog() const { return saveDialog_.get(); }
     const ScoreNameDialog* saveDescription() const { return saveDescription_.get(); }
@@ -112,6 +114,7 @@ private:
     void startFossil(bool replay = false);
     void adoptTimeTrial(RestoredTimeTrial);
     void adoptEndless(RestoredEndless);
+    void adoptFossil(RestoredFossil);
     void setGameModalPaused(bool);
     bool canSaveGame() const;
     void adoptSidebar();
@@ -144,6 +147,7 @@ private:
     std::optional<StompedSnapshot> slotSnapshot_;
     std::optional<TimeTrialSnapshot> timeTrialSlotSnapshot_;
     std::optional<EndlessSnapshot> endlessSlotSnapshot_;
+    std::optional<FossilSnapshot> fossilSlotSnapshot_;
     HighScores scores_;
     std::string lastScoreName_;
     std::unique_ptr<ScoreNameDialog> scoreName_;

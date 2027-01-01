@@ -2,6 +2,7 @@
 #include "stomped_snapshot.h"
 #include "time_trial_snapshot.h"
 #include "endless_snapshot.h"
+#include "fossil_snapshot.h"
 #include "port_save.h"
 #include <algorithm>
 
@@ -32,6 +33,7 @@ SaveGameCatalog SaveGameCatalog::load(const ImageLoader& resources, const std::f
         try {
             if(readPortSaveMode(portSave)==PortSaveMode::TimeTrial) { entry.mode="Time Trial"; }
             else if(readPortSaveMode(portSave)==PortSaveMode::Endless) { entry.mode="Endless Puzzle"; }
+            else if(readPortSaveMode(portSave)==PortSaveMode::Fossil) { entry.mode="Fossil Puzzle"; }
         } catch(const std::exception& e) { entry.mode="Unreadable save";entry.error=e.what(); }
         result.entries.push_back(std::move(entry));
     }
@@ -53,7 +55,10 @@ std::array<SaveGameEntry,8> SaveGameCatalog::slots(const std::filesystem::path& 
         std::error_code error; entry.occupied = std::filesystem::exists(entry.path,error) || error;
         if (!entry.occupied) { continue; }
         try {
-            if(readPortSaveMode(entry.path)==PortSaveMode::Endless) {
+            if(readPortSaveMode(entry.path)==PortSaveMode::Fossil) {
+                auto snapshot=readFossil(entry.path);entry.mode="Fossil Puzzle";
+                entry.description=std::move(snapshot.description);entry.thumbnail=std::move(snapshot.thumbnail);
+            } else if(readPortSaveMode(entry.path)==PortSaveMode::Endless) {
                 auto snapshot=readEndless(entry.path);entry.mode="Endless Puzzle";
                 entry.description=std::move(snapshot.description);entry.thumbnail=std::move(snapshot.thumbnail);
             } else if(readPortSaveMode(entry.path)==PortSaveMode::TimeTrial) {

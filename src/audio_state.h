@@ -14,7 +14,7 @@ public:
         case MusicCue::Intro: case MusicCue::GameStart: return 0;
         case MusicCue::Stomped: return 1;
         case MusicCue::GameOver: case MusicCue::FossilTail: case MusicCue::FossilMuseumOpen:
-        case MusicCue::FossilRex: case MusicCue::FossilWin: return 2;
+        case MusicCue::FossilRex: case MusicCue::FossilWin: case MusicCue::FossilMuseumLoad: return 2;
         case MusicCue::TimeTrial: case MusicCue::TimeTrialWin: case MusicCue::Endless:
         case MusicCue::Fossil: case MusicCue::FossilMuseumClose: return 3;
         default: return 4;
@@ -23,6 +23,11 @@ public:
     const Track& track(unsigned index) const { return tracks_.at(index); }
     void transition(MusicCue cue) {
         if (cue == MusicCue::Silent) { tracks_ = {}; gameStart_ = false; return; }
+        if(cue == MusicCue::FossilMuseumLoad) {
+            // 0x40AC8C stops all music before restoring the Museum song.
+            tracks_={};gameStart_=false;gameplayIndex_=3;
+            tracks_[2]={0,.002,true,false};return;
+        }
         if(cue == MusicCue::FossilTail || cue == MusicCue::FossilMuseumOpen || cue == MusicCue::FossilMuseumClose ||
             cue == MusicCue::FossilRex || cue == MusicCue::FossilWin) { gameplayIndex_=3; }
         // Fossil uses native song0 for gameplay and song4 for its primed

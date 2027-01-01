@@ -1,5 +1,6 @@
 #include "fossil_session.h"
 #include "fossil_museum.h"
+#include "fossil_snapshot.h"
 #include <stdexcept>
 
 FossilSession::FossilSession(std::unique_ptr<FossilRuntime> game, MuseumFactory factory,RoundMaskFactory roundFactory)
@@ -61,6 +62,28 @@ void FossilSession::closeMuseum()
 FossilMuseumCollection FossilSession::collectionState() const
 {
     auto state=collection_;state.page=museum_ ? museum_->page() : savedPage_;return state;
+}
+FossilCampaignState FossilSession::campaignState() const
+{
+    FossilCampaignState state{collectionState(),pendingMaskCommit_,savedPage_,false,{},closePending_};
+    if(museum_) { state.museum=museum_->state(); }
+    return state;
+}
+void FossilSession::restoreCampaignState(const FossilCampaignState& state)
+{
+    if(museum_ || state.collection.currentFossil!=game_->displayRound().fossil ||
+        state.collection.currentPart!=game_->displayRound().part || state.savedPage<0 ||
+        (!state.museum&&state.collection.page!=state.savedPage) || state.pendingMaskCommit.has_value()!=game_->transitioning() ||
+        state.museum.has_value()!=game_->museumActive()) {
+        throw std::invalid_argument("Unsupported Fossil campaign ownership");
+    }
+    collection_=state.collection;pendingMaskCommit_=state.pendingMaskCommit;savedPage_=state.savedPage;
+    museumCaptured_=museumHover_=false;
+    if(state.museum) {
+        if(!createMuseum(false)) { throw std::invalid_argument("Missing restored Museum factory"); }
+        museum_->restoreState(*state.museum);
+    }
+    closePending_=state.closePending;
 }
 void FossilSession::update(bool museumWhilePaused)
 {

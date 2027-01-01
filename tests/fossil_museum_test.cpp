@@ -159,13 +159,28 @@ int main(int argc,char** argv)
             return read();
         };
         int lastAtlasFrame=-1;
+        std::unique_ptr<FossilMuseum> resumed;
+        Sounds resumedSounds;std::size_t soundBase=0;
         for(int tick=1;tick<=898;++tick) {
             if(tick==50 || tick==300 || tick==750) {
                 const auto delay=terminal.rexDelay(),pieces=terminal.rexPiecesRemaining(),cracks=terminal.rexCrackTicks();const float frame=terminal.rexFrame();
                 terminal.update(true);expect(terminal.rexDelay()==delay&&terminal.rexPiecesRemaining()==pieces&&terminal.rexCrackTicks()==cracks&&terminal.rexFrame()==frame,
                     "Game336 freeze advanced the Rex controller");
+                resumed=std::make_unique<FossilMuseum>(renderer.get(),windowId,resources,final);
+                resumed->restoreState(terminal.state());resumedSounds.events.clear();resumed->setAudio(&resumedSounds);soundBase=sounds.events.size();
+                expect(Snapshot(*resumed)==Snapshot(terminal)&&resumed->closeLabel()==terminal.closeLabel()&&resumedSounds.events.empty(),
+                    "Restoring live Rex changed its phase, button or replayed a past sound");
+                const auto before=capture(terminal),after=capture(*resumed);
+                for(int row=20;row<400;++row) { for(int col=150;col<640;++col) {
+                    expect(before[std::size_t(row*640+col)]==after[std::size_t(row*640+col)],"Restored Rex pixels differ from the live controller");
+                } }
             }
             terminal.update();
+            if(resumed) {
+                resumed->update();expect(Snapshot(*resumed)==Snapshot(terminal),"Restored Rex diverged on a future animation update");
+                expect(resumedSounds.events==std::vector<std::string>(sounds.events.begin()+soundBase,sounds.events.end()),"Restored Rex replayed or lost future sound events");
+                expect(resumed->takeCompletionBonusRequest()==(tick==898),"Restored Rex awarded completion early, late or twice");
+            }
             const int pieces=tick<=100?4:tick<=260?3:tick<=420?2:tick<=580?1:0;
             expect(terminal.rexPiecesRemaining()==pieces&&terminal.rexDelay()==std::max(0,100-tick),"Rex native100/160-tick crack boundaries changed");
             expect(terminal.rexComplete()==(tick==898)&&terminal.closeEnabled()==(tick==898),"Rex completion/enabled END_GAME occurred on the wrong float clock");
@@ -190,7 +205,12 @@ int main(int argc,char** argv)
         const auto ending=capture(terminal);save("museum-final-congratulations.bmp",ending);
         unsigned yellow=0;for(int row=60;row<100;++row) { for(int col=150;col<640;++col) { yellow+=(ending[std::size_t(row*640+col)]&0xffffff)==0xffff96; } }
         expect(yellow>100,"Native congratulations header is missing");
-        for(int i=1;i<=133;++i) { terminal.update();expect(!terminal.takeCompletionBonusRequest(),"Completed Rex loop awarded twice"); }
+        resumed=std::make_unique<FossilMuseum>(renderer.get(),windowId,resources,final);resumed->restoreState(terminal.state());
+        resumedSounds.events.clear();resumed->setAudio(&resumedSounds);
+        for(int i=1;i<=133;++i) {
+            terminal.update();resumed->update();expect(Snapshot(*resumed)==Snapshot(terminal),"Restored completed Rex lost its slow loop phase");
+            expect(!terminal.takeCompletionBonusRequest()&&!resumed->takeCompletionBonusRequest()&&resumedSounds.events.empty(),"Completed Rex loop awarded or sounded twice");
+        }
         expect(terminal.rexFrame()==15&&terminal.hasRex()&&sounds.events.size()==6,"Completed Rex did not use its slower133-tick loop or repeated audio");
         terminal.setAudio(&sounds);expect(sounds.events.size()==6,"Attaching audio repeated a past Rex event");
         event(terminal,SDL_MOUSEBUTTONDOWN,400,440);event(terminal,SDL_MOUSEBUTTONUP,400,440);

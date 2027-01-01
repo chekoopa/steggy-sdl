@@ -27,6 +27,7 @@ public:
     bool fragmentStarted() const { return fragmentStarted_; }
     bool grindLoopDesired() const { return grindLoopDesired_; }
     const FossilRoundConfig& displayRound() const { return pendingRound_ ? pendingRound_->config : field_.config; }
+    FossilRoundConfig titleRound() const { return fossilRound(field_.config.mode,titleFossil_,titlePart_); }
     void finishCampaign() { campaignComplete_=true; }
     bool campaignComplete() const { return campaignComplete_; }
     void awardCompletionBonus();
@@ -92,10 +93,12 @@ public:
     unsigned dangerTicks() const { return dangerTicks_; }
     bool flash() const { return flash_; }
     int aimAngle() const { return angle_; }
+    std::pair<int,int> aimPoint() const { return {aimX_,aimY_}; }
     Phase phase() const { return phase_; }
     bool lost() const { return phase_ != Phase::Playing; }
     unsigned gameOverAlpha() const { return gameOverAlpha_; }
     int recoilY() const { return recoilY_; }
+    int recoilX() const { return recoilX_; }
     int takeDrawRecoil();
     std::pair<int,int> takeDrawOffset(); // 0x408BF0 Draw-only MT/recoil clock.
     unsigned pendingBonus() const { return queue_.pendingBonus(); }
@@ -108,6 +111,7 @@ public:
     void placeScriptedEgg(EggCellPosition, unsigned type, unsigned bonus = 0);
     void setScriptedHatch(EggCellPosition, int remaining);
 private:
+    friend struct StompedSnapshotCodec;
     void updateGame(bool ending);
     std::optional<QueuedEgg> nextCharge();
     void sampleGrid();
@@ -148,11 +152,12 @@ private:
     unsigned completionBonusScore_ = 0;
     unsigned fossilsAssembled_ = 0, fragmentOrdinal_ = 1;
     std::uint64_t ticks_ = 0, gameTime_ = 0, nextSceneOrder_ = 0, babiesHatched_ = 0, rewardsIssued_ = 0;
-    int cachedBottom_ = 0, angle_ = 0, recoilY_ = 0;
+    int cachedBottom_ = 0, angle_ = 0, aimX_ = 250, aimY_ = 0, recoilX_ = 0, recoilY_ = 0;
     unsigned bonusMask_ = 0, dangerTicks_ = 0, flashTicks_ = 0, gameOverAlpha_ = 0;
     bool flash_ = false;
     unsigned collectionAlpha_ = 0, collectionTicks_ = 0, pulseAlpha_ = 128, titleAlpha_ = 0, promptAlpha_ = 0;
     int pulseStep_ = 2, titleDelay_ = 500;
+    int titleFossil_ = 1, titlePart_ = 1;
     std::vector<BonusScoreAward> pointAwards_;
     std::vector<EndlessImpact> impacts_;
     std::vector<RemovedEgg> crushed_;

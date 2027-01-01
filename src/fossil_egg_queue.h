@@ -13,6 +13,7 @@ public:
     void setPendingBonus(unsigned value);
     unsigned pendingBonus() const { return pendingBonus_; }
 private:
+    friend struct StompedSnapshotCodec;
     int excluded_ = -1, previous_ = -1;
     unsigned pendingBonus_ = 1;
 };

@@ -2154,7 +2154,7 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
         std::cout << name << ": native grid/score/queue import, portable reload and firing passed\n";
     }
     testSaveSlots(renderer.get(),surface.get(),resources,parent);
-    // Continue lists all native headers, even modes whose gameplay is not ported.
+    // Continue lists all native headers, including unknown or unreadable modes.
     TitlePreview saveBrowser(renderer.get(),7,resources,"properties/default.xml");
     for (unsigned i = 0; i < 16 && !saveBrowser.ready(); ++i) { saveBrowser.update(); }
     const auto browserClick = [&](int x, int y) {
@@ -2185,9 +2185,9 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
                     "Native thumbnail is misplaced or treated as an alpha image");
             } }
         }
-        if (entry.mode != "Stomped Puzzle" && entry.mode != "Time Trial") {
+        if (entry.mode != "Stomped Puzzle" && entry.mode != "Time Trial" && entry.mode != "Endless Puzzle" && entry.mode != "Fossil Puzzle") {
             browserClick(x+30,y+30); browserClick(480,430);
-            expect(!saveBrowser.showingBoard() && !saveBrowser.showingTimeTrial() && saveBrowser.selectedSave() == int(i) && saveBrowser.menuPage() == IntroPage::SavedGames,
+            expect(!saveBrowser.showingBoard() && !saveBrowser.showingTimeTrial() && !saveBrowser.showingEndless() && !saveBrowser.showingFossil() && saveBrowser.selectedSave() == int(i) && saveBrowser.menuPage() == IntroPage::SavedGames,
                 "Unsupported mode changed selection, loaded a fallback or left the picker");
         }
     }

@@ -28,6 +28,7 @@ public:
     bool completionBonusGiven() const { return completionBonusGiven_; }
     const std::vector<ScoreAward>& lastAwards() const { return awards_; }
 private:
+    friend struct StompedSnapshotCodec;
     std::uint32_t record(unsigned base,unsigned detached,bool allowCombo,unsigned mask,
         ScoreAward::Kind kind,EggCellPosition cell = {});
     void add(std::uint32_t points);

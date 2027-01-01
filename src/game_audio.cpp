@@ -164,7 +164,7 @@ void GameAudio::music(MusicCue cue)
     if (!available()) { return; }
     if (cue == MusicCue::Silent) { impl_->stopMusic(); Mix_HaltChannel(-1); impl_->loops.fill(false); return; }
     const bool fossil=cue==MusicCue::Fossil || cue==MusicCue::FossilTail || cue==MusicCue::FossilMuseumOpen ||
-        cue==MusicCue::FossilMuseumClose || cue==MusicCue::FossilRex || cue==MusicCue::FossilWin;
+        cue==MusicCue::FossilMuseumClose || cue==MusicCue::FossilRex || cue==MusicCue::FossilWin || cue==MusicCue::FossilMuseumLoad;
     if (cue != MusicCue::Intro && cue != MusicCue::Stomped && cue != MusicCue::GameOver &&
         cue != MusicCue::StompedReady && cue != MusicCue::GameStart && cue != MusicCue::TimeTrialWin &&
         cue != MusicCue::TimeTrial && cue != MusicCue::Endless && !fossil) { return; }
@@ -188,7 +188,7 @@ void GameAudio::music(MusicCue cue)
             player->started = true;
             const int order = cue == MusicCue::Intro ? 22 : cue == MusicCue::GameOver ? 35 : cue == MusicCue::GameStart ? 41 :
                 cue == MusicCue::TimeTrialWin ? 39 : cue == MusicCue::TimeTrial ? 43 : cue == MusicCue::Endless ? 71 :
-                cue == MusicCue::FossilTail || cue == MusicCue::FossilMuseumOpen ? 84 : cue == MusicCue::FossilWin ? 64 : 0;
+                cue == MusicCue::FossilTail || cue == MusicCue::FossilMuseumOpen || cue == MusicCue::FossilMuseumLoad ? 84 : cue == MusicCue::FossilWin ? 64 : 0;
             const int position = xmp_set_position(player->context,order);
             if (position < 0 && !(order == 0 && position == -1)) { throw std::runtime_error("Cannot select IT order"); }
             incoming = std::move(player);
@@ -196,6 +196,10 @@ void GameAudio::music(MusicCue cue)
     } catch (const std::exception& e) { std::cerr << "Music unavailable: " << e.what() << '\n'; }
     // Detaching synchronizes with the mixer thread before changing player ownership.
     Mix_HookMusic(nullptr,nullptr);
+    if(cue == MusicCue::FossilMuseumLoad) {
+        // Native StopAllMusic leaves effect channels and desired loops alone.
+        for(auto& player:impl_->players) { player.reset(); }
+    }
     if (!fossil && cue != MusicCue::TimeTrialWin && cue != MusicCue::GameOver && !((cue == MusicCue::Stomped || cue == MusicCue::TimeTrial || cue == MusicCue::Endless) &&
         (impl_->cue == MusicCue::StompedReady || impl_->cue == MusicCue::GameStart))) {
         Mix_HaltChannel(-1); impl_->loops.fill(false);

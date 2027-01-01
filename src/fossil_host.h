@@ -6,6 +6,8 @@
 
 class ComboAnnouncements;
 class FossilEndScreen;
+struct RestoredFossil;
+struct FossilCampaignState;
 
 // App-owned ordinary Fossil campaign; the app owns dialogs and score storage.
 class FossilHost {
@@ -13,6 +15,8 @@ public:
     using SidebarPainter=std::function<void(SdlUiGraphics&)>;
     FossilHost(SDL_Renderer*,Uint32,const ImageLoader&,EggRandom,FossilMode,
         std::shared_ptr<ComboAnnouncements> actor={},
+        HighScoreTable scores=HighScoreTable::defaults(HighScoreMode::Fossil));
+    FossilHost(SDL_Renderer*,Uint32,const ImageLoader&,RestoredFossil,
         HighScoreTable scores=HighScoreTable::defaults(HighScoreMode::Fossil));
     ~FossilHost();
     FossilHost(const FossilHost&)=delete;
@@ -22,6 +26,7 @@ public:
     void draw(const SidebarPainter& = {});
     void suspendInput();
     void setAudio(AudioSink*);
+    void resumeMusic(); // Restore output from gameplay/Museum state without replaying SFX.
     void setModalPaused(bool);
     bool paused() const;
     FossilSession& session();
@@ -31,6 +36,9 @@ public:
     FossilMode mode() const;
     int difficulty() const { return 2; }
     EggRandom randomState() const;
+    FossilCampaignState campaignState() const;
+    bool canSave() const;
+    bool takeSaveRequest();
     unsigned gameOverTicks() const;
     const FossilEndScreen* results() const;
     bool resultsBegan() const;

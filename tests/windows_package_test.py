@@ -80,6 +80,15 @@ def verify(archive, assets=None):
         assert "Play -> modes -> difficulty -> Back -> Exit No -> Exit Yes" in log, log
         assert str(destination) in log, "Adjacent assets were not selected"
         run(["--verify-images", "--verify-fonts"])
+        # Exercise the packaged application's native Fossil importer against
+        # supplied saves; read them in place without copying the original EXE.
+        for slot in ("SLOT1.SAV", "SLOT3.SAV"):
+            if (assets / slot).is_file():
+                with (assets / slot).open("rb") as saved:
+                    fossil_save = saved.read(20).split(b"\0", 1)[0] == b"Fossil Puzzle"
+                if fossil_save:
+                    assert "native save -> gameplay -> quit event" in run([
+                        "--data-dir", str(assets), "--native-save", slot, "--smoke-test"])
         if fossil_preview:
             for mode in ("strategic", "panic"):
                 assert "Museum" in run(["--smoke-test", "--mode", mode], executable="dynomite-fossil-preview.exe")

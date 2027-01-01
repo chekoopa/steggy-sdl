@@ -19,6 +19,7 @@ public:
     float impulse() const { return impulse_; }
     int remainingShift() const { return remainingShift_; }
 private:
+    friend struct StompedSnapshotCodec;
     FossilMode mode_;
     float fallSpeed_ = 0, fallSpeedUp_ = 0, impulse_ = 0;
     int remainingShift_ = 0;

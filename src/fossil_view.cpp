@@ -76,7 +76,7 @@ void FossilView::captions(SdlUiGraphics& graphics,const FossilRuntime& runtime)
         }
     }
     if (!runtime.isTutorial() && runtime.titleAlpha()) {
-        const auto& round=runtime.displayRound();
+        const auto round=runtime.titleRound();
         title(properties_.stringArray("gFossilRoundNames").at(std::size_t(round.fossil)),110,runtime.titleAlpha());
         title(properties_.string("FRAGMENT_NUM_"+std::to_string(round.part)),135,runtime.titleAlpha());
     }

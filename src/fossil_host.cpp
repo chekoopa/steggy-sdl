@@ -1,9 +1,25 @@
 #include "fossil_host.h"
 #include "fossil_view.h"
 #include "fossil_end_screen.h"
+#include "fossil_snapshot.h"
 #include "inchy_sidebar_view.h"
 #include "inchy_intro_view.h"
 #include <stdexcept>
+
+namespace {
+const FossilRoundConfig& restoredConfig(const RestoredFossil& state)
+{
+    if(!state.game||!state.sidebarActor||state.game->isTutorial()||state.game->campaignComplete()||
+        state.game->lost()) { throw std::invalid_argument("Unsupported restored Fossil game"); }
+    return state.game->field().config;
+}
+RestoredFossil freshFossil(const ImageLoader& resources,EggRandom random,FossilMode mode,std::shared_ptr<ComboAnnouncements> actor)
+{
+    const auto config=initialFossilRound(mode);
+    if(!actor) { actor=std::make_shared<ComboAnnouncements>();actor->enableBlink(); }
+    return {std::make_unique<FossilRuntime>(config,loadFossilFragmentImages(resources,config).footprint,std::move(random)),std::move(actor),0,{}};
+}
+}
 
 struct FossilHost::Impl : Sexy::ButtonListener {
     SDL_Renderer* renderer;
@@ -18,31 +34,37 @@ struct FossilHost::Impl : Sexy::ButtonListener {
     FossilView view;
     InchyIntroView inchy;
     UiImage sidebar,buttons,pauseImages,gameOver;
-    AtlasButton newGame,options,exit,pause;
+    AtlasButton newGame,options,exit,pause,save;
     WidgetHost controls;
     std::unique_ptr<FossilEndScreen> end;
     AudioSink* audio=nullptr;
     int pointerX=250,pointerY=0;
     unsigned endTicks=0;
     bool firstShot=false,terminal=false,focused=false;
-    bool modal=false,inputActive=false,newRequest=false,exitRequest=false,optionsRequest=false,replayRequest=false,resultsRequest=false;
+    bool modal=false,inputActive=false,newRequest=false,exitRequest=false,optionsRequest=false,replayRequest=false,resultsRequest=false,saveRequest=false;
     Impl(SDL_Renderer* r,Uint32 id,const ImageLoader& source,EggRandom random,FossilMode mode,std::shared_ptr<ComboAnnouncements> sharedActor,HighScoreTable table)
+        : Impl(r,id,source,freshFossil(source,std::move(random),mode,std::move(sharedActor)),std::move(table),false) {}
+    Impl(SDL_Renderer* r,Uint32 id,const ImageLoader& source,RestoredFossil state,HighScoreTable table,bool restored)
         : renderer(r),windowId(id),resources(source),properties(Properties::parse(source.readText("properties/default.xml"))),scores(std::move(table)),
-          actor(sharedActor?sharedActor:std::make_shared<ComboAnnouncements>()),actorView(r,source),view(r,source,initialFossilRound(mode)),inchy(r,source),
+          actor(state.sidebarActor),actorView(r,source),view(r,source,restoredConfig(state)),inchy(r,source),
           sidebar(r,source.load("images/sidebar")),buttons(r,source.load("images/sidebarbuttons",false)),pauseImages(r,source.load("images/pausebuttons",false)),gameOver(r,source.load("images/gameover")),
           newGame(0,*this,buttons,{0,0,102,52},{103,0,102,52}),options(1,*this,buttons,{207,0,89,32},{207,34,89,33}),
-          exit(2,*this,buttons,{0,53,97,29},{98,53,97,29}),pause(3,*this,pauseImages,{0,0,25,24},{25,0,25,24}),controls(id)
+          exit(2,*this,buttons,{0,53,97,29},{98,53,97,29}),pause(3,*this,pauseImages,{0,0,25,24},{25,0,25,24}),
+          save(4,*this,pauseImages,{100,0,25,24},{125,0,25,24}),controls(id)
     {
         if(scores.mode!=HighScoreMode::Fossil) { throw std::invalid_argument("Fossil requires its own high-score table"); }
-        const auto config=initialFossilRound(mode);
-        session=std::make_unique<FossilSession>(std::make_unique<FossilRuntime>(config,loadFossilFragmentImages(source,config).footprint,std::move(random)),
+        session=std::make_unique<FossilSession>(std::move(state.game),
             [this](const FossilMuseumCollection& state) { auto m=std::make_unique<FossilMuseum>(renderer,windowId,resources,state);m->setAudio(audio);return m; },
             [this](const FossilRoundConfig& round) { return loadFossilFragmentImages(resources,round).footprint; });
-        view.configureScore(game());if(!sharedActor) { actor->enableBlink(); }actor->show(100);
-        newGame.Resize(24,148,104,54);options.Resize(31,243,91,34);exit.Resize(26,414,97,31);pause.Resize(98,285,26,25);
-        controls.add(newGame);controls.add(options);controls.add(exit);controls.add(pause);
+        session->restoreCampaignState(state.campaign);firstShot=state.campaign.firstMusicStarted;
+        const auto aim=game().aimPoint();pointerX=aim.first;pointerY=aim.second;
+        view.configureScore(game());if(!restored) { actor->show(100); }
+        pause.setCrops({game().paused()?50:0,0,25,24},{game().paused()?75:25,0,25,24});
+        newGame.Resize(24,148,104,54);options.Resize(31,243,91,34);exit.Resize(26,414,97,31);pause.Resize(98,285,26,25);save.Resize(32,285,26,25);
+        controls.add(newGame);controls.add(options);controls.add(exit);controls.add(pause);controls.add(save);
     }
-    bool pending() const { return newRequest || exitRequest || optionsRequest || replayRequest; }
+    bool pending() const { return newRequest || exitRequest || optionsRequest || replayRequest || saveRequest; }
+    bool canSave() { return !end&&!game().lost()&&!game().campaignComplete()&&!game().isTutorial(); }
     void cancelInput(bool museum=true) { inputActive=false;controls.setFocused(false);if(end) { end->suspendInput(); }if(museum) { session->handleMuseumEvent(SDL_Event{},false,true); } }
     void togglePause() {
         game().setPaused(!game().paused());
@@ -51,7 +73,7 @@ struct FossilHost::Impl : Sexy::ButtonListener {
     void ButtonDepress(int id) override {
         if(id==0) { newRequest=true; }else if(id==1) { optionsRequest=true; }else if(id==2) { exitRequest=true; }
         else if(id==3) { togglePause(); }
-
+        else if(id==4) { if(canSave()) { saveRequest=true; }else if(audio) { audio->sound("whirleyhit"); } }
     }
     bool completed() { return game().phase()==FossilRuntime::Phase::GameOver||terminal; }
     void museumMusic(bool wasOpen) {
@@ -151,19 +173,33 @@ void FossilHost::Impl::draw(const SidebarPainter& painter) {
     });
     if(session->museum()) { session->museum()->draw(); }
     SdlUiGraphics screen(renderer);
-    for(const auto r:{SDL_Rect{24,148,104,54},SDL_Rect{31,243,91,34},SDL_Rect{26,414,97,31},SDL_Rect{98,285,26,25}}) { screen.DrawImage(sidebar.texture(),r,r.x,r.y); }
+    for(const auto r:{SDL_Rect{24,148,104,54},SDL_Rect{31,243,91,34},SDL_Rect{26,414,97,31},SDL_Rect{98,285,26,25},SDL_Rect{32,285,26,25}}) { screen.DrawImage(sidebar.texture(),r,r.x,r.y); }
     controls.draw(renderer);
     if(painter) { painter(screen); }else { actorView.draw(screen,*actor); }
     if(end&&!session->museum()) { end->drawReplay(); }
 }
 FossilHost::FossilHost(SDL_Renderer* r,Uint32 id,const ImageLoader& data,EggRandom random,FossilMode mode,std::shared_ptr<ComboAnnouncements> actor,HighScoreTable scores)
     : impl_(std::make_unique<Impl>(r,id,data,std::move(random),mode,std::move(actor),std::move(scores))) {}
+FossilHost::FossilHost(SDL_Renderer* r,Uint32 id,const ImageLoader& data,RestoredFossil state,HighScoreTable scores)
+    : impl_(std::make_unique<Impl>(r,id,data,std::move(state),std::move(scores),true)) {}
 FossilHost::~FossilHost()=default;
 bool FossilHost::handleEvent(const SDL_Event& e,bool focused) { return impl_->event(e,focused); }
 void FossilHost::update() { impl_->update(); }
 void FossilHost::draw(const SidebarPainter& painter) { impl_->draw(painter); }
 void FossilHost::suspendInput() { impl_->cancelInput(); }
 void FossilHost::setAudio(AudioSink* audio) { impl_->audio=audio;impl_->controls.setAudio(audio);if(impl_->session->museum()) { impl_->session->museum()->setAudio(audio); }if(impl_->end) { impl_->end->setAudio(audio); } }
+void FossilHost::resumeMusic()
+{
+    auto* audio=impl_->audio;if(!audio) { return; }
+    if(impl_->completed()) { audio->music(impl_->terminal?MusicCue::FossilWin:MusicCue::GameOver);return; }
+    if(impl_->session->museum()) {
+        audio->music(MusicCue::FossilMuseumLoad);
+        if(impl_->session->museum()->hasRex()) { audio->music(MusicCue::FossilRex); }
+        return;
+    }
+    if(impl_->firstShot) { audio->music(MusicCue::Fossil);audio->music(MusicCue::FossilTail); }
+    else { audio->music(MusicCue::StompedReady); }
+}
 void FossilHost::setModalPaused(bool value) { impl_->modal=value;if(value) { impl_->cancelInput(); } }
 bool FossilHost::paused() const { return impl_->modal||(impl_->session->paused()&&!impl_->end); }
 FossilSession& FossilHost::session() { return *impl_->session; }
@@ -172,6 +208,9 @@ FossilRuntime& FossilHost::game() { return impl_->game(); }
 const FossilRuntime& FossilHost::game() const { return impl_->game(); }
 FossilMode FossilHost::mode() const { return game().field().config.mode; }
 EggRandom FossilHost::randomState() const { return game().randomState(); }
+FossilCampaignState FossilHost::campaignState() const { auto state=impl_->session->campaignState();state.firstMusicStarted=impl_->firstShot;return state; }
+bool FossilHost::canSave() const { return impl_->canSave(); }
+bool FossilHost::takeSaveRequest() { const bool value=impl_->saveRequest;impl_->saveRequest=false;return value; }
 unsigned FossilHost::gameOverTicks() const { return impl_->endTicks; }
 const FossilEndScreen* FossilHost::results() const { return impl_->end.get(); }
 bool FossilHost::resultsBegan() const { return bool(impl_->end); }

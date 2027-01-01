@@ -353,7 +353,7 @@ int runPlatform(const AppOptions& options)
     if (smokeTest) {
         if ((!titlePreview && smokeFrames != 3) || updateCount == 0 ||
             (titlePreview && options.nativeSave.empty() && (!smokePlaySent || !titlePreview->showingMenu() || smokeRouteStep != 8 || !titlePreview->quitRequested())) ||
-            (!options.nativeSave.empty() && (smokeFrames != 30 || (!titlePreview->showingBoard() && !titlePreview->showingTimeTrial()))) ||
+            (!options.nativeSave.empty() && (smokeFrames != 30 || (!titlePreview->showingBoard() && !titlePreview->showingTimeTrial() && !titlePreview->showingEndless() && !titlePreview->showingFossil()))) ||
             SDL_GetPerformanceFrequency() == 0 ||
             SDL_GetPerformanceCounter() <= startCounter) {
             std::cerr << "Platform smoke test failed\n";

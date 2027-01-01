@@ -4,6 +4,8 @@
 #include "native_time_trial_save.h"
 #include "endless_snapshot.h"
 #include "native_endless_save.h"
+#include "fossil_snapshot.h"
+#include "native_fossil_save.h"
 #include <algorithm>
 #include <cstring>
 #include <cmath>
@@ -46,10 +48,14 @@ struct StompedSnapshotCodec {
         std::vector<EggShellFragment>& shells_;
         std::vector<ScorePopup>& popups_;
         TimedBonuses& bonuses_;
+        bool fossilSpecialTypes=false;
     };
     static void importScene(SceneTarget target, const NativeSavedObject& object, bool latePopup);
     static void importNative(TimeTrialRuntime& game,const NativeTimeTrialSave& save);
     static void importNative(EndlessRuntime& game,const NativeEndlessSave& save);
+    static void importNative(FossilRuntime& game,const NativeFossilSave& save,FossilCampaignState& campaign,
+        const std::function<FossilFragmentMask(const FossilRoundConfig&)>& maskFactory,
+        const std::function<FossilMuseumState::Label(const std::string&)>& labelResolver);
     template<class A> static void visit(A& a, EggCellPosition& t) {
         a(t.column,t.row);
         check(t.column >= -1 && t.column < 15 && t.row >= -1 && t.row < 100,"Cell coordinate");
@@ -369,6 +375,109 @@ struct StompedSnapshotCodec {
         check(t.field_.pendingBonus == t.queue_.pendingBonus_,"Endless pending reward identity");
         for(auto caption : t.comboAnnouncements_) { check(caption <= 7,"Endless combo announcement"); }
     }
+    template<class A> static void visit(A& a, FossilRoundConfig& t) {
+        a(t.mode,t.fossil,t.part,t.width,t.colors,t.eggWidth,t.rows,t.pendingBonus,t.kroneySeconds,t.fragmentCell,
+            t.fragmentImageX,t.fragmentImageY,t.fragmentMask,t.fallSpeed,t.fallSpeedUp,t.setup,t.outlineRgb);
+        check(unsigned(t.mode)<=1 && t.fossil>=1 && t.fossil<=15 && t.part>=1 && t.part<=3,"Fossil round index");
+        check(t.width>=57 && t.width<=490 && t.colors>=1 && t.colors<=20 && t.rows>=1 && t.rows<100 &&
+            unsigned(t.setup)<=3 && t.eggWidth>=0 && t.eggWidth<=15 && (t.setup==FossilSetup::Fill || t.eggWidth>0) &&
+            t.pendingBonus<=10 && t.kroneySeconds>0 && t.fallSpeed>=0 && t.fallSpeedUp>=0 && t.outlineRgb<=0xffffff &&
+            t.fragmentCell.column>=0 && t.fragmentCell.row>=0 && t.fragmentImageX>=0 && t.fragmentImageX<=1024 &&
+            t.fragmentImageY>=0 && t.fragmentImageY<=1024 && t.fragmentMask>=1 && t.fragmentMask<=7,"Fossil round configuration");
+        const auto canonical=fossilRound(t.mode,t.fossil,t.part);
+        if constexpr(A::reading) { t.fragmentResource=canonical.fragmentResource; }
+        else { check(t.fragmentResource && std::string(t.fragmentResource)==canonical.fragmentResource,"Fossil fragment resource"); }
+    }
+    template<class A> static void visit(A& a, FossilFragmentMask& t) {
+        a(t.width,t.height);
+        check(t.width>=1 && t.width<=1024 && t.height>=1 && t.height<=1024,"Fossil fragment dimensions");
+        a(t.alpha);check(t.alpha.size()==std::size_t(t.width)*std::size_t(t.height),"Fossil fragment alpha size");
+    }
+    template<class A> static void visit(A& a, FossilField& t) {
+        a(t.config,t.grid,t.dynamites,t.hatchPeriodTicks);
+        check(t.grid.eggTypeLimit()>=1 && t.grid.eggTypeLimit()<=20 && t.hatchPeriodTicks<=5000000,"Fossil grid configuration");
+        for(auto cell:t.grid.cells) { const auto type=cell&255;check((type<=20 || type==50 || type==51) && ((cell>>9)&15)<=10,"Fossil cell"); }
+    }
+    template<class A> static void visit(A& a, FossilMotion& t) {
+        a(t.mode_,t.fallSpeed_,t.fallSpeedUp_,t.impulse_,t.remainingShift_);
+        check(unsigned(t.mode_)<=1 && t.fallSpeed_>=0 && t.fallSpeedUp_>=0 && std::abs(t.impulse_)<=1000 &&
+            t.remainingShift_>=0 && t.remainingShift_<=10000,"Fossil motion");
+    }
+    template<class A> static void visit(A& a, FossilEggQueue& t) {
+        a(t.excluded_,t.previous_,t.pendingBonus_);
+        check(t.excluded_>=-1 && t.excluded_<=20 && t.previous_>=-1 && t.previous_<=20 &&
+            (t.pendingBonus_<=10 || t.pendingBonus_==20),"Fossil next charge");
+    }
+    template<class A> static void visit(A& a, FossilScore& t) {
+        a(t.difficulty_,t.comboIndex_,t.bestCombo_,t.rank_,t.total_,t.tutorial_,t.rankChanged_,t.completionBonusGiven_,t.awards_);
+        check(t.difficulty_>=1 && t.difficulty_<=3 && t.comboIndex_>=-1 && t.comboIndex_<=7 && t.bestCombo_>=0 &&
+            t.bestCombo_<=8 && t.rank_>=0 && t.rank_<20 && !t.tutorial_,"Fossil score");
+    }
+    template<class A> static void visit(A& a, FossilRuntime::PendingRound& t) { a(t.config,t.mask); }
+    template<class A> static void visit(A& a, FossilRuntime& t) {
+        a(t.random_,t.field_,t.motion_,t.queue_,t.shots_,t.scoring_,t.scorePopups_,t.comboAnnouncements_,t.tank_,t.kroney_,t.kroneyEvents_,
+            t.hatchMarks_,t.bonuses_,t.phase_,t.paused_,t.ready_,t.collected_,t.museumRequested_,t.museumRequestPending_,t.museumActive_,
+            t.collectionBonusAwarded_,t.fragmentStarted_,t.targetWidth_,t.grindLoopDesired_,t.pendingRound_,t.roundGeneration_,
+            t.rawFossilPoints_,t.completionBonusScore_,t.fossilsAssembled_,t.fragmentOrdinal_,t.ticks_,t.gameTime_,t.nextSceneOrder_,
+            t.babiesHatched_,t.rewardsIssued_,t.cachedBottom_,t.angle_,t.aimX_,t.aimY_,t.recoilX_,t.recoilY_,t.bonusMask_,t.dangerTicks_,t.flashTicks_,t.gameOverAlpha_,t.flash_,
+            t.collectionAlpha_,t.collectionTicks_,t.pulseAlpha_,t.titleAlpha_,t.promptAlpha_,t.pulseStep_,t.titleDelay_,t.titleFossil_,t.titlePart_,
+            t.pointAwards_,t.impacts_,t.crushed_,t.falling_,t.debris_,t.shells_,t.explosions_,t.fallingDynamites_);
+        check(!t.tutorial_ && !t.campaignComplete_ && t.phase_==FossilRuntime::Phase::Playing,"Lost, finished or Tutorial Fossil");
+        check(t.angle_>=0 && t.angle_<360 && t.targetWidth_>=57 && t.targetWidth_<=490 &&
+            t.motion_.mode_==t.field_.config.mode && t.flashTicks_<=25 && (t.bonusMask_&~127u)==0 &&
+            std::abs(std::int64_t(t.cachedBottom_))<=10000 && std::abs(std::int64_t(t.recoilX_))<=10000 &&
+            std::abs(std::int64_t(t.recoilY_))<=10000,"Fossil geometry");
+        check(t.collectionAlpha_<=255 && t.collectionTicks_<=400 && t.pulseAlpha_<=255 && t.titleAlpha_<=255 && t.promptAlpha_<=255 &&
+            (t.pulseStep_==2 || t.pulseStep_==-2) && t.titleDelay_>=0 && t.titleDelay_<=500 && t.gameOverAlpha_==0 &&
+            t.fossilsAssembled_<=14 && t.fragmentOrdinal_>=1 && t.fragmentOrdinal_<=45 &&
+            t.titleFossil_>=1 && t.titleFossil_<=15 && t.titlePart_>=1 && t.titlePart_<=3 &&
+            (t.completionBonusScore_==0 || t.completionBonusScore_==10000) &&
+            t.scoring_.completionBonusGiven_==(t.completionBonusScore_==10000),"Fossil clocks and counters");
+        check(!t.pendingRound_ || (t.pendingRound_->config.mode==t.field_.config.mode && t.targetWidth_==t.pendingRound_->config.width),"Fossil pending round");
+        for(auto caption:t.comboAnnouncements_) { check(caption<=7,"Fossil combo announcement"); }
+    }
+    template<class A> static void visit(A& a, FossilMuseumCollection& t) {
+        a(t.firstFossil,t.currentFossil,t.currentPart,t.collectedMasks,t.page);
+        check(t.firstFossil>=1 && t.firstFossil<=15 && t.currentFossil>=t.firstFossil && t.currentFossil<=15 &&
+            t.currentPart>=1 && t.currentPart<=3 && t.page>=0 && t.page<=100000 && t.collectedMasks[0]==0,"Fossil campaign collection");
+        for(auto mask:t.collectedMasks) { check(mask<=7,"Fossil collected channel mask"); }
+    }
+    template<class A> static void visit(A& a, std::pair<int,unsigned>& t) { a(t.first,t.second); }
+    template<class A> static void visit(A& a, FossilMuseumState::Rex& t) {
+        a(t.delay,t.crackTicks,t.pieces,t.frame,t.complete);
+        check(t.delay>=0 && t.delay<=100 && t.crackTicks>=0 && t.crackTicks<=160 && t.pieces>=0 && t.pieces<=4 &&
+            t.frame>=0 && double(t.frame)<=18.99 && (!t.complete || t.pieces==0),"Fossil Rex state");
+    }
+    template<class A> static void visit(A& a, FossilMuseumState& t) {
+        a(t.scroll,t.y,t.alpha,t.glowAlpha,t.wait,t.reveal,t.closeDisabled,t.closeRequest,t.rexStartRequest,
+            t.completionBonusRequest,t.label,t.rex,t.clock);
+        check(t.scroll>=0 && t.scroll<=100000 && t.y>=0 && t.y<=480 && t.alpha>=0 && t.alpha<=255 &&
+            t.glowAlpha>=0 && t.glowAlpha<=255 && t.wait>=0 && t.wait<=64 && unsigned(t.label)<=4,"Fossil Museum state");
+    }
+    template<class A> static void visit(A& a, FossilCampaignState& t) {
+        a(t.collection,t.pendingMaskCommit,t.savedPage,t.firstMusicStarted,t.museum,t.closePending);
+        check(t.savedPage>=0 && t.savedPage<=100000 && (t.museum?t.collection.page==t.museum->scroll:t.collection.page==t.savedPage),"Fossil saved Museum page");
+        check(!t.closePending || t.museum,"Fossil pending Museum close");
+        check(!t.pendingMaskCommit || (t.pendingMaskCommit->first>=1 && t.pendingMaskCommit->first<=15 &&
+            (t.pendingMaskCommit->second==1 || t.pendingMaskCommit->second==3 || t.pendingMaskCommit->second==7)),"Fossil pending mask commit");
+    }
+    static void validateCampaign(const FossilRuntime& game,const FossilCampaignState& state) {
+        const auto& config=game.pendingRound_?game.pendingRound_->config:game.field_.config;
+        check(state.collection.currentFossil==config.fossil && state.collection.currentPart==config.part,"Fossil campaign cursor identity");
+        check(bool(state.pendingMaskCommit)==bool(game.pendingRound_),"Fossil pending campaign identity");
+        if(state.pendingMaskCommit) { check(state.pendingMaskCommit->first==game.field_.config.fossil &&
+            state.pendingMaskCommit->second==((1u<<game.field_.config.part)-1u),"Fossil selected image commit"); }
+        check(game.museumActive_==bool(state.museum),"Fossil Museum ownership identity");
+        if(state.museum && state.museum->reveal) { check(game.collected_,"Fossil automatic Museum without collection"); }
+        if(state.museum && state.museum->rex) { check(state.collection.currentFossil==15 && state.collection.currentPart==3 &&
+            state.museum->reveal,"Fossil Rex outside terminal automatic Museum"); }
+    }
+    template<class A> static void visit(A& a, FossilSnapshot& t) {
+        a(t.mode,t.state,t.description,t.thumbnail);
+        check(t.stateVersion==1 && t.mode>=0 && t.mode<=1,"Fossil snapshot version or mode");
+        check(t.description.size()<=19,"Save description length");
+        if(t.thumbnail) { check(t.thumbnail->width==60 && t.thumbnail->height==60 && t.thumbnail->pixels.size()==3600,"Save thumbnail"); }
+    }
     template<class A> static void visit(A& a, StompedSet& t) { a(t.resource,t.name,t.difficultyEntries,t.difficultyMask,t.thumbnail,t.bodyOffset); }
     template<class A> static void visit(A& a, StompedRound& t) { a(t.fileOffset,t.targetWidth,t.horizontalOffset,t.intervalParameter,t.parameter,t.title,t.eggSequence,t.extraSequence,t.grid); }
     template<class A> static void visit(A& a, StompedLevels& t) { a(t.header,t.rounds); }
@@ -395,6 +504,7 @@ template<> FallingDynamite makeValue() { return FallingDynamite(0,0,0); }
 template<> FallingEgg makeValue() { return FallingEgg({{0,0},1},StompedGrid{},490); }
 
 struct WriteArchive {
+    static constexpr bool reading=false;
     std::vector<std::uint8_t> bytes;
     unsigned version = 12;
     void word(std::uint64_t value, unsigned size = 8) { for (unsigned i = 0; i < size; ++i) { bytes.push_back(std::uint8_t(value>>(i*8))); } }
@@ -414,6 +524,7 @@ struct WriteArchive {
     }
 };
 struct ReadArchive {
+    static constexpr bool reading=true;
     const std::vector<std::uint8_t>& bytes;
     std::size_t offset = 0;
     unsigned version = 12;
@@ -493,7 +604,8 @@ void StompedSnapshotCodec::importScene(SceneTarget b, const NativeSavedObject& o
     const auto order = latePopup ? 0 : b.nextSceneOrder_++;
     switch (object.kind) {
     case 1: {
-        check(f.integer(20) >= 1 && f.integer(20) <= 19 && f.integer(24) >= 0 && f.integer(24) <= 10,"Native falling egg sprite");
+        check(((f.integer(20) >= 1 && f.integer(20) <= 19) || (b.fossilSpecialTypes && (f.integer(20)==50 || f.integer(20)==51))) &&
+            f.integer(24) >= 0 && f.integer(24) <= 10,"Native falling egg sprite");
         FallingEgg egg({{0,0},1},StompedGrid{},490);
         egg.x_ = x; egg.y_ = y; egg.velocity_ = f.number(28); egg.acceleration_ = f.number(32);
         egg.cell_ = unsigned(f.integer(20))|(unsigned(f.integer(24))<<9); egg.sceneOrder = order;
@@ -1111,6 +1223,39 @@ EndlessSnapshot readEndless(const std::filesystem::path& path)
     restoreEndless(snapshot);return snapshot;
 }
 
+FossilSnapshot captureFossil(const FossilRuntime& game,const std::shared_ptr<ComboAnnouncements>& actor,
+    std::int32_t scoreTag,const FossilCampaignState& campaign)
+{
+    check(bool(actor),"Missing Fossil sidebar actor");
+    StompedSnapshotCodec::validateCampaign(game,campaign);
+    WriteArchive writer;writer(game,*actor,scoreTag,campaign);
+    return {int(game.field().config.mode),std::move(writer.bytes),{},{},1};
+}
+RestoredFossil restoreFossil(const FossilSnapshot& snapshot)
+{
+    check(snapshot.stateVersion==1 && snapshot.mode>=0 && snapshot.mode<=1,"Fossil version or mode");
+    check(snapshot.state.size()<=8*1024*1024,"Fossil simulation size");
+    RestoredFossil result{std::make_unique<FossilRuntime>(initialFossilRound(FossilMode(snapshot.mode)),FossilFragmentMask{1,1,{255}},0),
+        std::make_shared<ComboAnnouncements>(),0,{}};
+    ReadArchive reader{snapshot.state};reader(*result.game,*result.sidebarActor,result.scoreTag,result.campaign);
+    check(reader.offset==snapshot.state.size(),"Trailing simulation data");
+    check(int(result.game->field().config.mode)==snapshot.mode,"Fossil mode metadata");
+    StompedSnapshotCodec::validateCampaign(*result.game,result.campaign);
+    return result;
+}
+void saveFossil(const std::filesystem::path& path,const FossilSnapshot& snapshot)
+{
+    restoreFossil(snapshot);
+    WriteArchive writer;writer.bytes={'D','Y','N','F','O','S','0','1'};writer.word(snapshot.stateVersion);writer.one(snapshot);
+    writeSaveBytes(path,writer);
+}
+FossilSnapshot readFossil(const std::filesystem::path& path)
+{
+    auto bytes=readSaveBytes(path,"DYNFOS01");ReadArchive reader{bytes,8};check(reader.word()==1,"Unsupported Fossil version");
+    FossilSnapshot snapshot;reader.one(snapshot);check(reader.offset==bytes.size(),"Trailing save data");
+    restoreFossil(snapshot);return snapshot;
+}
+
 void StompedSnapshotCodec::importNative(EndlessRuntime& b,const NativeEndlessSave& save)
 {
     const auto& s=save.common;const auto& g=s.game;const auto& sling=s.sling;const auto& feeder=s.feeder;
@@ -1222,4 +1367,132 @@ RestoredEndless importNativeEndless(const NativeEndlessSave& save)
     RestoredEndless result{std::make_unique<EndlessRuntime>(difficulty,save.common.selectionSeed),std::make_shared<ComboAnnouncements>(),save.common.game.integer(576)};
     StompedSnapshotCodec::importNative(*result.game,save);result.sidebarActor->enableBlink();result.sidebarActor->show(100);
     captureEndless(*result.game,result.sidebarActor,result.scoreTag);return result;
+}
+
+void StompedSnapshotCodec::importNative(FossilRuntime& b,const NativeFossilSave& save,FossilCampaignState& campaign,
+    const std::function<FossilFragmentMask(const FossilRoundConfig&)>& maskFactory,
+    const std::function<FossilMuseumState::Label(const std::string&)>& labelResolver)
+{
+    const auto& s=save.common;const auto& g=s.game;const auto& sling=s.sling;const auto& feeder=s.feeder;
+    check(s.mode=="Fossil Puzzle" && g.integer(124)==2 && g.integer(120)>=1 && g.integer(120)<=3,"Native Fossil mode");
+    check(!g.flag(304) && !g.flag(305) && !g.flag(306),"Lost or finished native Fossil");
+    check(g.integer(104)>=57 && g.integer(104)<=490 && g.integer(108)==g.integer(104)/2 && g.integer(112)==250 &&
+        g.integer(116)==352 && g.integer(344)==0 && g.integer(260)==0 && sling.integer(2644)==250 && sling.integer(2648)==432,"Native Fossil coordinates or entrance target");
+    // Fossil currently has no charge-replacement/Thunderbolt runtime owner.
+    // Reject those explicit serialized controllers rather than discard them.
+    check(g.flag(177) && !s.replacing && !s.flash && !sling.flag(2724) && sling.integer(2732)==0,
+        "Unsupported native Fossil charge replacement or Thunderbolt");
+    check(s.flights.size()<=1024 && s.scene.size()+s.popups.size()<=20000 && s.marks.size()<=1500 && s.effects.size()<=1024,
+        "Native Fossil object count");
+    const auto nonnegative=[&](unsigned offset) { const auto v=g.integer(offset);check(v>=0,"Native negative Fossil counter");return unsigned(v); };
+    const auto config=fossilRound(g.flag(796)?FossilMode::Panic:FossilMode::Strategic,g.integer(592),g.integer(596));
+    b.field_.config=config;b.field_.config.width=g.integer(104);b.field_.grid=s.grid;b.targetWidth_=g.integer(668);
+    b.motion_.mode_=config.mode;b.motion_.fallSpeed_=g.number(800);b.motion_.fallSpeedUp_=g.number(804);
+    b.motion_.impulse_=g.number(584);b.motion_.remainingShift_=g.integer(616);
+    b.random_=EggRandom(s.selectionSeed,s.selectionSeed);
+    b.field_.dynamites.load(s.grid.attachments,[&] { return b.random_.fallback(); });
+    b.hatchMarks_.loaded(b.field_.grid);b.hatchMarks_.objects_.clear();
+    for(const auto& f:s.marks) { b.hatchMarks_.objects_.push_back({{f.integer(4),f.integer(8)},f.integer(12)}); }
+    const auto tail=[&](unsigned offset) { std::uint32_t raw=0;for(unsigned i=0;i<4;++i) { raw|=std::uint32_t(s.grid.serializedTail[offset+i])<<(i*8); }
+        return std::int32_t(raw<=0x7fffffffu?std::int64_t(raw):std::int64_t(raw)-0x100000000ll); };
+    b.cachedBottom_=tail(0);check(tail(4)>=0 && tail(12)>=0 && tail(24)>=0 && !s.grid.serializedTail[29],"Native Fossil grid counters");
+    b.dangerTicks_=unsigned(tail(12));b.flash_=s.grid.serializedTail[16]!=0;
+    const auto warningClock=tail(17);
+    check((warningClock>=0 && warningClock<=25)||(!b.dangerTicks_&&!b.flash_),"Native active Fossil warning clock");
+    // Both supplied saves carry dormant, uninitialized468C bits. No Draw uses
+    // the blink while4684==0, and a new danger interval resets468C at417615.
+    // Preserve the raw grid bytes, projecting only this inert model clock.
+    b.flashTicks_=warningClock>=0 && warningClock<=25?unsigned(warningClock):0u;b.field_.hatchPeriodTicks=unsigned(tail(24));
+    b.queue_.excluded_=g.integer(348);b.queue_.previous_=g.integer(352);b.queue_.pendingBonus_=nonnegative(264);
+    b.scoring_=FossilScore(g.integer(120));b.scoring_.total_=g.words.at(568);b.scoring_.comboIndex_=g.integer(332);
+    b.scoring_.bestCombo_=g.integer(464);b.scoring_.rank_=g.integer(448);b.scoring_.rankChanged_=g.flag(452);b.scoring_.awards_.clear();
+    b.gameTime_=nonnegative(460);b.babiesHatched_=nonnegative(468);b.fossilsAssembled_=nonnegative(792);b.fragmentOrdinal_=nonnegative(700);
+    b.angle_=sling.integer(20);b.aimX_=sling.integer(2636);b.aimY_=sling.integer(2640);b.recoilX_=g.integer(312);b.recoilY_=g.integer(316);
+    b.ready_=g.flag(256);b.fragmentStarted_=g.flag(364);b.collected_=g.flag(624);b.collectionAlpha_=nonnegative(628);b.collectionTicks_=nonnegative(632);
+    b.promptAlpha_=nonnegative(612);b.titleAlpha_=0;b.titleDelay_=500;b.pulseAlpha_=128;b.pulseStep_=2;
+    b.titleFossil_=1;b.titlePart_=1;
+    b.collectionBonusAwarded_=b.collected_ && b.collectionTicks_>=200;
+    const auto prior=b.fragmentOrdinal_?b.fragmentOrdinal_-1:0;
+    b.rawFossilPoints_=(prior/3)*400+(prior%3)*100+(b.collectionBonusAwarded_&&!g.flag(664)?(config.part==3?200u:100u):0u);
+    b.pendingRound_.reset();
+    if(g.flag(664)) {
+        check(b.targetWidth_==config.width,"Unsupported native Fossil transition target width");
+        b.pendingRound_=FossilRuntime::PendingRound{config,maskFactory(config)};
+        // 0x40AC39 normalizes selected600/604 to CURRENT cursor/cumulative
+        // channels before deferred setup; it intentionally loses pre-load identity.
+        campaign.pendingMaskCommit={{config.fossil,(1u<<config.part)-1u}};
+    }
+    b.shots_=EndlessShots(250);auto& shots=b.shots_;shots.started_=g.flag(176);shots.angle_=b.angle_;
+    const auto carried=[](const std::optional<NativeSavedEgg>& egg)->std::optional<CarriedEgg> {
+        if(!egg) { return {}; }check(egg->type<=19 && egg->bonus<=10 && std::isfinite(egg->spark) && egg->spark>=0 && egg->spark<3 &&
+            std::isfinite(egg->x) && std::isfinite(egg->y) && std::abs(egg->x)<=10000 && std::abs(egg->y)<=10000,"Native Fossil carried egg");
+        return CarriedEgg{{egg->type,egg->bonus},egg->x,egg->y,egg->spark};
+    };
+    if(const auto egg=carried(s.loaded)) { shots.loaded_=EggFlight::launch(250,b.angle_,egg->egg.type,egg->egg.bonus);
+        shots.loaded_->placeLoaded(egg->x,egg->y);shots.loadedSpark_=egg->spark; }
+    shots.feeder_.held_=carried(s.held);shots.feeder_.thrown_=carried(s.thrown);check(!s.thrown || feeder.number(24)==4.f,"Native feeder horizontal velocity");
+    auto& f=shots.feeder_;f.hidden_=feeder.number(16);f.bob_=feeder.number(12);f.phase_=unsigned(feeder.integer(20));f.throwVy_=feeder.number(28);
+    f.blocked_=false;f.invalid_=feeder.flag(58);f.selectPending_=feeder.flag(57);f.specialAlert_=feeder.flag(48);
+    f.alertTicks_=feeder.integer(52);f.alertVisible_=feeder.flag(56);check(f.phase_<360,"Native feeder phase");
+    auto& launcher=shots.launcher_;launcher.angle_=b.angle_;launcher.handX_=sling.integer(32);launcher.handY_=sling.integer(36);
+    launcher.vertical_=0;launcher.recoilX_=sling.number(40);launcher.recoilY_=sling.number(44);launcher.following_=false;
+    for(const auto& flight:s.flights) {
+        check(flight.integer(4)>=0 && flight.integer(4)<=19 && flight.integer(8)>=0 && flight.integer(8)<=10 &&
+            !flight.flag(44) && flight.words.at(32)<=1,"Native Fossil flight");
+        const auto vx=flight.number(36),vy=flight.number(40),length=vx*vx+vy*vy,spark=flight.number(12);
+        check(std::abs(vx)<=1.00001f && vy>=-1.00001f && vy<=0.00001f && length>=.99f && length<=1.01f && spark>=0 && spark<3,"Native projectile velocity");
+        auto egg=EggFlight::launch(250,b.angle_,unsigned(flight.integer(4)),unsigned(flight.integer(8)));
+        egg.placeLoaded(flight.number(24),flight.number(28));egg.vx_=vx;egg.vy_=vy;
+        shots.flights_.push_back({egg,flight.flag(32),shots.nextId_++,spark});
+    }
+    b.tank_=Tank{};b.ticks_=0;b.nextSceneOrder_=1;b.bonuses_=TimedBonuses{};
+    b.bonuses_.angle_=nonnegative(296);b.bonuses_.nextOffset_=nonnegative(292);b.bonuses_.mask_=nonnegative(300);b.bonusMask_=b.bonuses_.mask_;
+    check(b.bonuses_.angle_<360 && b.bonuses_.nextOffset_<360 && (b.bonusMask_&~127u)==0,"Native Fossil bonus clocks/mask");
+    for(const auto& effect:s.effects) { const int type=effect.integer(16);const float radius=effect.number(28);
+        check(type>=1 && type<=10 && effect.words.at(40)==(1u<<(type-1)) && effect.integer(8)>=0 && effect.integer(8)<360 &&
+            effect.integer(24)==(type>=8?20:500) && radius>=0 && radius<=65 && radius==std::floor(radius) &&
+            effect.integer(36)>=0 && effect.integer(36)<=15,"Native Fossil active bonus");
+        b.bonuses_.effects_.push_back({effect.integer(20),effect.integer(36),unsigned(radius),unsigned(effect.integer(8)),effect.flag(32),unsigned(type)});
+    }
+    b.falling_.clear();b.fallingDynamites_.clear();b.debris_={};b.explosions_.clear();b.shells_.clear();b.scorePopups_.clear();
+    const SceneTarget target{b.nextSceneOrder_,b.falling_,b.fallingDynamites_,b.debris_,b.explosions_,b.shells_,b.scorePopups_,b.bonuses_,true};
+    for(const auto& object:s.scene) { importScene(target,object,false); }for(const auto& object:s.popups) { importScene(target,object,true); }
+    const auto& k=save.kroney;auto& kroney=b.kroney_;
+    kroney.frame_=k.number(12);kroney.bodyY_=k.number(16);kroney.sandFraction_=k.number(20);kroney.remaining_=k.number(24);
+    kroney.alarmCountdown_=k.number(28);kroney.duration_=k.number(32);kroney.phase_=Kroney::Phase(k.integer(36));
+    kroney.alertVisible_=k.flag(40);kroney.initialFlip_=k.flag(41);kroney.secondAlarm_=k.flag(42);kroney.alternateAlarm43_=k.flag(43);kroney.soundLoopDesired_=false;
+    b.phase_=FossilRuntime::Phase::Playing;b.paused_=false;b.gates_={};b.grindLoopDesired_=false;
+    b.museumActive_=bool(save.museum);b.museumRequested_=save.museum && save.museum->fields.flag(28);b.museumRequestPending_=false;
+    b.impacts_.clear();b.crushed_.clear();b.pointAwards_.clear();b.comboAnnouncements_.clear();
+    auto& c=campaign.collection;c.firstFossil=g.integer(588);c.currentFossil=config.fossil;c.currentPart=config.part;
+    for(int id=c.firstFossil;id<c.currentFossil;++id) { check(id>=1 && id<=15,"Native Fossil first cursor");c.collectedMasks[std::size_t(id)]=7; }
+    c.collectedMasks[std::size_t(config.fossil)]=(1u<<unsigned(config.part-1))-1u;
+    campaign.savedPage=g.integer(788);campaign.firstMusicStarted=s.globalFlag;c.page=campaign.savedPage;
+    if(save.museum) {
+        const auto& source=*save.museum;const auto& mf=source.fields;FossilMuseumState m;
+        m.scroll=mf.integer(12);m.reveal=mf.flag(28);m.alpha=mf.integer(32);m.glowAlpha=mf.integer(36);m.wait=mf.integer(40);m.y=mf.integer(44);
+        m.closeDisabled=source.closeButton.flag(29);
+        constexpr const char* labels[]={"Close Museum","Continue to Next Fragment!","Continue to Next Fossil!","BEWARE!","END GAME"};
+        const auto& label=source.closeButton.strings.at(92);
+        if(labelResolver) { m.label=labelResolver(label); }
+        else { unsigned index=0;while(index<5 && label!=labels[index]) { ++index; }
+            check(index<5,"Unsupported localized native Fossil Museum label");m.label=FossilMuseumState::Label(index); }
+        if(source.rex) { const auto& r=*source.rex;m.rex=FossilMuseumState::Rex{r.integer(4),r.integer(104),r.integer(108),r.number(112),r.flag(116)};
+            if(m.rex->complete) { b.completionBonusScore_=10000;b.scoring_.completionBonusGiven_=true; }
+        }
+        c.page=m.scroll;campaign.museum=m;
+    }
+}
+RestoredFossil importNativeFossil(const NativeFossilSave& save,
+    const std::function<FossilFragmentMask(const FossilRoundConfig&)>& maskFactory,
+    const std::function<FossilMuseumState::Label(const std::string&)>& labelResolver)
+{
+    check(bool(maskFactory),"Missing Fossil fragment mask factory");
+    const auto& g=save.common.game;
+    const auto config=fossilRound(g.flag(796)?FossilMode::Panic:FossilMode::Strategic,g.integer(592),g.integer(596));
+    RestoredFossil result{std::make_unique<FossilRuntime>(config,maskFactory(config),save.common.selectionSeed),
+        std::make_shared<ComboAnnouncements>(),g.integer(576),{}};
+    StompedSnapshotCodec::importNative(*result.game,save,result.campaign,maskFactory,labelResolver);
+    result.sidebarActor->enableBlink();result.sidebarActor->show(100);
+    captureFossil(*result.game,result.sidebarActor,result.scoreTag,result.campaign);return result;
 }

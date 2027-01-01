@@ -2,6 +2,7 @@
 #include "fossil_fragment.h"
 #include "properties.h"
 #include <algorithm>
+#include <cmath>
 #include <limits>
 #include <stdexcept>
 
@@ -256,6 +257,44 @@ int FossilMuseum::outlineAlpha() const { return impl_->glowAlpha; }
 int FossilMuseum::revealWait() const { return impl_->wait; }
 std::uint64_t FossilMuseum::ticks() const { return impl_->clock; }
 bool FossilMuseum::capturing() const { return impl_->capture; }
+FossilMuseumState FossilMuseum::state() const
+{
+    const auto& p=*impl_;
+    FossilMuseumState s;
+    s.scroll=p.scroll;s.y=p.y;s.alpha=p.alpha;s.glowAlpha=p.glowAlpha;s.wait=p.wait;
+    s.reveal=p.reveal;s.closeDisabled=p.close.mDisabled;s.closeRequest=p.request;
+    s.rexStartRequest=p.rexStartRequest;s.completionBonusRequest=p.completionBonusRequest;s.clock=p.clock;
+    constexpr const char* labels[]={"CLOSE_MUSEUM","CONTINUE_TO_NEXT_FRAGMENT","CONTINUE_TO_NEXT_FOSSIL","BEWARE","END_GAME"};
+    bool found=false;
+    for(unsigned i=0;i<5;++i) {
+        if(p.close.mLabel==p.properties.string(labels[i])) { s.label=FossilMuseumState::Label(i);found=true;break; }
+    }
+    if(!found) { throw std::invalid_argument("Unsupported Museum label"); }
+    if(p.rex) { const auto& r=*p.rex;s.rex=FossilMuseumState::Rex{r.delay,r.crackTicks,r.pieces,r.frame,r.complete}; }
+    return s;
+}
+void FossilMuseum::restoreState(const FossilMuseumState& s)
+{
+    auto& p=*impl_;
+    if(s.scroll<0||s.scroll>100000||s.y<0||s.y>480||s.alpha<0||s.alpha>255||s.glowAlpha<0||s.glowAlpha>255||
+        s.wait<0||s.wait>64||unsigned(s.label)>4) { throw std::invalid_argument("Unsupported Museum state"); }
+    std::unique_ptr<Impl::Rex> rex;
+    if(s.rex) {
+        const auto& r=*s.rex;
+        if(p.collection.currentFossil!=15||p.collection.currentPart!=3||!s.reveal||r.delay<0||r.delay>100||
+            r.crackTicks<0||r.crackTicks>160||r.pieces<0||r.pieces>4||!std::isfinite(r.frame)||r.frame<0||r.frame>=19) {
+            throw std::invalid_argument("Unsupported Museum Rex state");
+        }
+        rex=std::make_unique<Impl::Rex>(p.renderer,p.resources);
+        rex->delay=r.delay;rex->crackTicks=r.crackTicks;rex->pieces=r.pieces;rex->frame=r.frame;rex->complete=r.complete;
+    }
+    constexpr const char* labels[]={"CLOSE_MUSEUM","CONTINUE_TO_NEXT_FRAGMENT","CONTINUE_TO_NEXT_FOSSIL","BEWARE","END_GAME"};
+    p.host.setFocused(false);p.capture=false;
+    p.scroll=s.scroll;p.y=s.y;p.alpha=s.alpha;p.glowAlpha=s.glowAlpha;p.wait=s.wait;
+    p.reveal=s.reveal;p.close.mDisabled=s.closeDisabled;p.close.mLabel=p.properties.string(labels[unsigned(s.label)]);
+    p.request=s.closeRequest;p.rexStartRequest=s.rexStartRequest;p.completionBonusRequest=s.completionBonusRequest;
+    p.clock=s.clock;p.rex=std::move(rex);
+}
 SDL_Rect FossilMuseum::closeBounds() const { return bounds(impl_->close); }
 SDL_Rect FossilMuseum::leftBounds() const { return bounds(impl_->left); }
 SDL_Rect FossilMuseum::rightBounds() const { return bounds(impl_->right); }

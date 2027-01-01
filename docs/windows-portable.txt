@@ -26,7 +26,10 @@ disk opens the eight shared port slots. Space/P/Escape toggle its pause.
 Select Tutorial, then press Next or click the selected item again. Finishing
 Tutorial returns to the main menu. Fossil includes all 45 fragments, Museum,
 the final Rex, Inchy, results, shared Strategic/Panic score records and Replay.
-Fossil save/load and its remaining field sounds are still being ported.
+Fossil supports F5 quicksave, the eight shared F6/disk slots and Continue.
+Open Museum/reveal/Rex and fragment transitions are preserved. Continue can
+read the supplied unfinished original Fossil SAVs. Remaining field sounds
+and the highest-combo special reward are still being ported.
 Alternatively, run:
   dynomite-sdl.exe --data-dir "C:\path to your game data"
 

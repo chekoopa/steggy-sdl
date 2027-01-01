@@ -15,6 +15,7 @@ FossilRuntime::FossilRuntime(const FossilRoundConfig& config,const FossilFragmen
     : random_(std::move(random)),field_(makeFossilRound(config,mask,[this] { return random_.fallback(); })),
       motion_(config),queue_(config.pendingBonus),scoring_(2,tutorial),kroney_(config.kroneySeconds),tutorial_(tutorial),targetWidth_(config.width)
 {
+    titleFossil_=config.fossil;titlePart_=config.part;
     cachedBottom_=int(int(double(field_.grid.lastRow)*33.0-16.0)+double(field_.grid.originY));
     tail(field_.grid,0,std::uint32_t(cachedBottom_)); hatchMarks_.loaded(field_.grid);
     kroney_.setAlternateAlarm43(true);
@@ -42,6 +43,7 @@ void FossilRuntime::aim(int x,int y)
 }
 void FossilRuntime::aimScripted(int x,int y)
 {
+    aimX_=x;aimY_=y;
     angle_=EggFlight::aimAngle(250,x,y); shots_.aim(angle_);
 }
 EndlessShotRequest FossilRuntime::click()
@@ -60,6 +62,7 @@ void FossilRuntime::advanceFragment(const FossilRoundConfig& config,const Fossil
         throw std::invalid_argument("Unsupported Fossil fragment transition");
     }
     pendingRound_=PendingRound{config,mask};
+    titleFossil_=config.fossil;titlePart_=config.part;
     ++fragmentOrdinal_;
     if(field_.config.part==3) { ++fossilsAssembled_; }
     targetWidth_=config.width;
@@ -121,13 +124,14 @@ int FossilRuntime::takeDrawRecoil()
 }
 std::pair<int,int> FossilRuntime::takeDrawOffset()
 {
+    if(museumActive_) { return {0,0}; }
     if((bonusMask_&0x70u)||grindLoopDesired_) {
         const int x=int(random_.nextVisual()%3)-1;
         const int y=int(random_.nextVisual()%3)-1;
         return {x,y}; // Shaking preserves the pending recoil.
     }
-    const int y=recoilY_;recoilY_/=2;
-    return {0,y}; // Native includes ordinary bomb recoil, too.
+    const int x=recoilX_,y=recoilY_;recoilX_/=2;recoilY_/=2;
+    return {x,y}; // Native includes ordinary bomb recoil, too.
 }
 bool FossilRuntime::takeMuseumRequest()
 {
@@ -363,7 +367,7 @@ void FossilRuntime::updateGame(bool ending)
     if(gates_.dialog340) { return; }
     ++ticks_; impacts_.clear(); crushed_.clear();comboAnnouncements_.clear();
     const auto next=[this] { return random_.fallback(); };
-    pointAwards_=bonuses_.updateActive(); bonusMask_=bonuses_.mask();
+    pointAwards_=bonuses_.updateActive(65); bonusMask_=bonuses_.mask();
     for(const auto& award:pointAwards_) {
         scoring_.awardPointBonus(award.type,award.multiplierMask);addScorePopups();
         const auto target=bonusTarget();

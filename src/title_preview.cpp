@@ -11,6 +11,8 @@
 #include "fossil_end_screen.h"
 #include "native_time_trial_save.h"
 #include "native_endless_save.h"
+#include "native_fossil_save.h"
+#include "fossil_fragment.h"
 #include "port_save.h"
 
 #include <stdexcept>
@@ -75,6 +77,10 @@ const EndlessEndScreen* TitlePreview::endlessEndScreen() const { return endless_
 const FossilRuntime* TitlePreview::fossil() const { return fossil_?&fossil_->game():nullptr; }
 const FossilSession* TitlePreview::fossilSession() const { return fossil_?&fossil_->session():nullptr; }
 const FossilEndScreen* TitlePreview::fossilEndScreen() const { return fossil_?fossil_->results():nullptr; }
+FossilCampaignState TitlePreview::fossilCampaignState() const {
+    if(!fossil_) { throw std::invalid_argument("No active Fossil game"); }
+    return fossil_->campaignState();
+}
 int TitlePreview::fossilRule() const { return fossil_?(fossil_->mode()==FossilMode::Panic?1:0):menu_->fossilRule(); }
 GameMode TitlePreview::gameMode() const
 {
@@ -108,8 +114,8 @@ bool TitlePreview::paused() const
 void TitlePreview::setAudio(AudioSink* audio)
 {
     audio_ = audio; host_.setAudio(audio); menu_->setAudio(audio);
-    if (audio_) {
-        audio_->music(fossil_ ? (fossil_->game().campaignComplete()?MusicCue::FossilWin:fossil_->game().phase()==FossilRuntime::Phase::GameOver?MusicCue::GameOver:fossil_->game().shots().started()?MusicCue::Fossil:MusicCue::StompedReady) : endless_ ? (endless_->game().motion().phase()==EndlessMotion::Phase::GameOver ? MusicCue::GameOver : endless_->game().started() ? MusicCue::Endless : MusicCue::StompedReady) :
+    if (audio_&&!fossil_) {
+        audio_->music(endless_ ? (endless_->game().motion().phase()==EndlessMotion::Phase::GameOver ? MusicCue::GameOver : endless_->game().started() ? MusicCue::Endless : MusicCue::StompedReady) :
             timeTrial_ ? (timeTrial_->game().won() ? MusicCue::TimeTrialWin : timeTrial_->game().started() ? MusicCue::TimeTrial : MusicCue::StompedReady) :
             board_ ? (board_->pressure().phase() == StompedPressure::Phase::GameOver ? MusicCue::GameOver : MusicCue::Stomped) : MusicCue::Intro);
     }
@@ -117,7 +123,7 @@ void TitlePreview::setAudio(AudioSink* audio)
     if(tutorial_) { tutorial_->setAudio(audio); }
     if(timeTrial_) { timeTrial_->setAudio(audio); }
     if(endless_) { endless_->setAudio(audio); }
-    if(fossil_) { fossil_->setAudio(audio); }
+    if(fossil_) { fossil_->setAudio(audio);fossil_->resumeMusic(); }
 }
 
 void TitlePreview::handleEvent(const SDL_Event& event, bool focused)
@@ -146,9 +152,9 @@ void TitlePreview::handleEvent(const SDL_Event& event, bool focused)
         if (options_->takeCreditsRequest()) { creditsPending_ = true; options_->suspendInput(); }
         return;
     }
-    if ((board_ || timeTrial_ || endless_) && focused && event.type == SDL_KEYDOWN && event.key.windowID == windowId_ &&
+    if ((board_ || timeTrial_ || endless_ || fossil_) && focused && event.type == SDL_KEYDOWN && event.key.windowID == windowId_ &&
         event.key.keysym.sym == SDLK_F6 && !event.key.repeat) { requestSaveDialog(); return; }
-    if ((board_ || timeTrial_ || endless_) && focused && event.type == SDL_KEYDOWN && event.key.windowID == windowId_ &&
+    if ((board_ || timeTrial_ || endless_ || fossil_) && focused && event.type == SDL_KEYDOWN && event.key.windowID == windowId_ &&
         event.key.keysym.sym == SDLK_F5 && !event.key.repeat) {
         if (canSaveGame()) {
             savePending_ = true; setGameModalPaused(true); menu_->suspendInput();
@@ -157,6 +163,7 @@ void TitlePreview::handleEvent(const SDL_Event& event, bool focused)
     }
     if(fossil_) {
         fossil_->handleEvent(event,focused);
+        if(fossil_->takeSaveRequest()) { requestSaveDialog();return; }
         if(fossil_->takeReplayRequest()) { replayPending_=true;fossil_->setModalPaused(true);return; }
         if(fossil_->takeNewGameRequest()) { newGamePending_=true;fossil_->setModalPaused(true);return; }
         if(fossil_->takeExitRequest()) { exitPending_=true;fossil_->setModalPaused(true);return; }
@@ -223,6 +230,7 @@ void TitlePreview::requestSaveDialog()
 }
 bool TitlePreview::canSaveGame() const
 {
+    if(fossil_) { return fossil_->canSave(); }
     if(endless_) { return endless_->canSave(); }
     if(timeTrial_) { return !timeTrial_->game().won() && !timeTrial_->results(); }
     return board_ && !board_->pressure().lost() && !endScreen_;
@@ -240,7 +248,7 @@ void TitlePreview::openSaveDescription()
     const auto& entry = saveDialog_->entry();
     saveDescription_ = std::make_unique<ScoreNameDialog>(renderer_,windowId_,resources_,properties_,
         entry.occupied ? entry.description : properties_.string("SAVED_GAME"),ScoreNameDialog::Purpose::SaveDescription,
-        endlessSlotSnapshot_ ? endlessSlotSnapshot_->thumbnail : timeTrialSlotSnapshot_ ? timeTrialSlotSnapshot_->thumbnail : slotSnapshot_->thumbnail);
+        fossilSlotSnapshot_ ? fossilSlotSnapshot_->thumbnail : endlessSlotSnapshot_ ? endlessSlotSnapshot_->thumbnail : timeTrialSlotSnapshot_ ? timeTrialSlotSnapshot_->thumbnail : slotSnapshot_->thumbnail);
 }
 
 void TitlePreview::ButtonDepress(int id)
@@ -348,6 +356,17 @@ void TitlePreview::adoptSidebar()
 void TitlePreview::loadNativeSave(const std::string& resource)
 {
     const auto header=NativeSaveHeader::parse(resources_.readPrefix(resource,NativeSaveHeader::byteSize));
+    if(header.mode=="Fossil Puzzle") {
+        const auto save=NativeFossilSave::parse(resources_.readBinary(resource,32*1024*1024));
+        auto restored=importNativeFossil(save,[this](const FossilRoundConfig& config) { return loadFossilFragmentImages(resources_,config).footprint; },
+            [this](const std::string& value) {
+                constexpr const char* labels[]={"CLOSE_MUSEUM","CONTINUE_TO_NEXT_FRAGMENT","CONTINUE_TO_NEXT_FOSSIL","BEWARE","END_GAME"};
+                for(unsigned i=0;i<5;++i) { if(value==properties_.string(labels[i])) { return FossilMuseumState::Label(i); } }
+                throw std::invalid_argument("Unsupported native Museum button label");
+            });
+        while(!menu_->ready()) { menu_->loadNext(); }
+        adoptFossil(std::move(restored));return;
+    }
     if(header.mode=="Endless Puzzle") {
         const auto save=NativeEndlessSave::parse(resources_.readBinary(resource,32*1024*1024));
         auto restored=importNativeEndless(save);
@@ -420,6 +439,20 @@ void TitlePreview::adoptEndless(RestoredEndless restored)
     status_.clear();statusTicks_=0;
 }
 
+void TitlePreview::adoptFossil(RestoredFossil restored)
+{
+    if(!restored.game||!restored.sidebarActor) { throw std::invalid_argument("Missing restored Fossil state"); }
+    auto actor=restored.sidebarActor;const auto tag=restored.scoreTag;
+    // Load every resource before changing the active game or app actor.
+    auto game=std::make_unique<FossilHost>(renderer_,windowId_,resources_,std::move(restored),scores_.tables[2]);
+    menu_->suspendInput();host_.setFocused(false);playRequested_=false;showingMenu_=true;
+    endScreen_.reset();board_.reset();tutorial_.reset();timeTrial_.reset();endless_.reset();fossil_.reset();fossil_=std::move(game);
+    sidebarActor_=std::move(actor);fossilScoreTag_=tag;activeDifficulty_=2;
+    sidebarRandom_=fossil_->game().visualRandom();applicationRandom_=fossil_->randomState();applicationRandom_.bindVisualRandom(sidebarRandom_);
+    fossil_->handleEvent(SDL_Event{},focused_);fossil_->setAudio(audio_);fossil_->resumeMusic();
+    scoreName_.reset();gameOverTicks_=0;scoreChecked_=false;introTicks_=0;introGreeting_=false;
+    status_.clear();statusTicks_=0;
+}
 void TitlePreview::update()
 {
     if (quitRequested_) { return; }
@@ -440,21 +473,24 @@ void TitlePreview::update()
     }
     if (saveDialogPending_) {
         try {
-            if(endless_) {
+            if(fossil_) {
+                auto snapshot=captureFossil(fossil_->game(),sidebarActor_,fossilScoreTag_,fossil_->campaignState());
+                snapshot.thumbnail=saveThumbnail(renderer_);fossilSlotSnapshot_=std::move(snapshot);slotSnapshot_.reset();timeTrialSlotSnapshot_.reset();endlessSlotSnapshot_.reset();
+            } else if(endless_) {
                 auto snapshot=captureEndless(endless_->game(),sidebarActor_,endlessScoreTag_);
-                snapshot.thumbnail=saveThumbnail(renderer_);endlessSlotSnapshot_=std::move(snapshot);slotSnapshot_.reset();timeTrialSlotSnapshot_.reset();
+                snapshot.thumbnail=saveThumbnail(renderer_);endlessSlotSnapshot_=std::move(snapshot);slotSnapshot_.reset();timeTrialSlotSnapshot_.reset();fossilSlotSnapshot_.reset();
             } else if(timeTrial_) {
                 auto snapshot=captureTimeTrial(timeTrial_->game(),sidebarActor_,timeTrialScoreTag_);
-                snapshot.thumbnail=saveThumbnail(renderer_);timeTrialSlotSnapshot_=std::move(snapshot);slotSnapshot_.reset();endlessSlotSnapshot_.reset();
+                snapshot.thumbnail=saveThumbnail(renderer_);timeTrialSlotSnapshot_=std::move(snapshot);slotSnapshot_.reset();endlessSlotSnapshot_.reset();fossilSlotSnapshot_.reset();
             } else {
                 auto snapshot = captureStomped(*board_,resources_,activeResource_,activeDifficulty_);
-                snapshot.thumbnail = saveThumbnail(renderer_);slotSnapshot_ = std::move(snapshot);timeTrialSlotSnapshot_.reset();endlessSlotSnapshot_.reset();
+                snapshot.thumbnail = saveThumbnail(renderer_);slotSnapshot_ = std::move(snapshot);timeTrialSlotSnapshot_.reset();endlessSlotSnapshot_.reset();fossilSlotSnapshot_.reset();
             }
             auto dialog = std::make_unique<SaveGameDialog>(renderer_,windowId_,resources_,properties_,SaveGameCatalog::slots(saveFile_));
             saveDialog_ = std::move(dialog);
         } catch (const std::exception& e) {
             std::cerr << "Could not open save slots: " << e.what() << '\n';setGameModalPaused(false);
-            slotSnapshot_.reset();timeTrialSlotSnapshot_.reset();endlessSlotSnapshot_.reset();
+            slotSnapshot_.reset();timeTrialSlotSnapshot_.reset();endlessSlotSnapshot_.reset();fossilSlotSnapshot_.reset();
         }
         saveDialogPending_ = false; return;
     }
@@ -476,7 +512,9 @@ void TitlePreview::update()
                 auto notice = std::make_unique<ConfirmationDialog>(renderer_,windowId_,resources_,properties_,
                     properties_.string("GAME_SAVED"),properties_.string("YOUR_GAME_HAS_BEEN_SAVED__"),ConfirmationDialog::Buttons::Okay);
                 const auto path=SaveGameCatalog::slotPath(saveFile_,unsigned(saveDialog_->selected()));
-                if(endlessSlotSnapshot_) {
+                if(fossilSlotSnapshot_) {
+                    fossilSlotSnapshot_->description=saveDescription_->name();saveFossil(path,*fossilSlotSnapshot_);
+                } else if(endlessSlotSnapshot_) {
                     endlessSlotSnapshot_->description=saveDescription_->name();saveEndless(path,*endlessSlotSnapshot_);
                 } else if(timeTrialSlotSnapshot_) {
                     timeTrialSlotSnapshot_->description=saveDescription_->name();saveTimeTrial(path,*timeTrialSlotSnapshot_);
@@ -484,7 +522,7 @@ void TitlePreview::update()
                     slotSnapshot_->description=saveDescription_->name();saveStomped(path,*slotSnapshot_);
                 }
                 saveNotice_ = std::move(notice);
-                saveDescription_.reset(); saveDialog_.reset(); slotSnapshot_.reset();timeTrialSlotSnapshot_.reset();endlessSlotSnapshot_.reset();
+                saveDescription_.reset(); saveDialog_.reset(); slotSnapshot_.reset();timeTrialSlotSnapshot_.reset();endlessSlotSnapshot_.reset();fossilSlotSnapshot_.reset();
                 status_.clear(); statusTicks_ = 0;
             } catch (const std::exception& e) { std::cerr << "Could not save slot: " << e.what() << '\n'; saveDescription_->saveFailed(); }
         }
@@ -493,7 +531,7 @@ void TitlePreview::update()
     if (saveDialog_) {
         saveDialog_->update();
         if (saveDialog_->result() == SaveGameDialog::Result::Cancel) {
-            saveDialog_.reset();slotSnapshot_.reset();timeTrialSlotSnapshot_.reset();endlessSlotSnapshot_.reset();setGameModalPaused(false);
+            saveDialog_.reset();slotSnapshot_.reset();timeTrialSlotSnapshot_.reset();endlessSlotSnapshot_.reset();fossilSlotSnapshot_.reset();setGameModalPaused(false);
         } else if (saveDialog_->result() == SaveGameDialog::Result::Save) {
             try {
                 if (saveDialog_->entry().occupied) {
@@ -508,7 +546,8 @@ void TitlePreview::update()
         try {
             auto notice = std::make_unique<ConfirmationDialog>(renderer_,windowId_,resources_,properties_,
                 properties_.string("GAME_SAVED"),properties_.string("YOUR_GAME_HAS_BEEN_SAVED__"),ConfirmationDialog::Buttons::Okay);
-            if(endless_) { saveEndless(saveFile_,captureEndless(endless_->game(),sidebarActor_,endlessScoreTag_)); }
+            if(fossil_) { saveFossil(saveFile_,captureFossil(fossil_->game(),sidebarActor_,fossilScoreTag_,fossil_->campaignState())); }
+            else if(endless_) { saveEndless(saveFile_,captureEndless(endless_->game(),sidebarActor_,endlessScoreTag_)); }
             else if(timeTrial_) { saveTimeTrial(saveFile_,captureTimeTrial(timeTrial_->game(),sidebarActor_,timeTrialScoreTag_)); }
             else { saveStomped(saveFile_,captureStomped(*board_,resources_,activeResource_,activeDifficulty_)); }
             saveNotice_ = std::move(notice); status_.clear(); statusTicks_ = 0;
@@ -805,12 +844,15 @@ void TitlePreview::update()
                 const auto& entry = menu_->saves().entries[std::size_t(index)];
                 if (entry.source == SaveGameEntry::Source::Native) {
                     if (!entry.error.empty()) { throw std::runtime_error(entry.error); }
-                    if (entry.mode != "Stomped Puzzle" && entry.mode != "Time Trial" && entry.mode != "Endless Puzzle") {
+                    if (entry.mode != "Stomped Puzzle" && entry.mode != "Time Trial" && entry.mode != "Endless Puzzle" && entry.mode != "Fossil Puzzle") {
                         menu_->suspendInput(); status_ = "This game mode is not available yet."; statusTicks_ = 200; return;
                     }
                     loadNativeSave(entry.resource); return;
                 }
                 const auto path=entry.source==SaveGameEntry::Source::PortSlot ? entry.path : saveFile_;
+                if(readPortSaveMode(path)==PortSaveMode::Fossil) {
+                    adoptFossil(restoreFossil(readFossil(path)));return;
+                }
                 if(readPortSaveMode(path)==PortSaveMode::Endless) {
                     adoptEndless(restoreEndless(readEndless(path)));
                     if(audio_) { audio_->music(endless_->game().started() ? MusicCue::Endless : MusicCue::StompedReady); }

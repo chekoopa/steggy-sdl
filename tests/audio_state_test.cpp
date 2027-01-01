@@ -109,6 +109,22 @@ void testFossilFades() {
     fades.update();fades.transition(MusicCue::GameOver);
     expect(!fades.track(3).active && fades.track(2).gain==1,
         "Restored Fossil music did not mark the native gameplay song for loss");
+    fades.transition(MusicCue::GameStart);fades.transition(MusicCue::Stomped);
+    for(unsigned tick=0;tick<100;++tick) { fades.update(); }
+    fades.transition(MusicCue::FossilMuseumLoad);
+    expect(MusicFades::index(MusicCue::FossilMuseumLoad)==2 && fades.track(2).active &&
+        fades.track(2).gain==0 && fades.track(2).step==.002 && !fades.track(2).stopAtZero &&
+        !fades.track(0).active && !fades.track(1).active && !fades.track(3).active,
+        "Native Museum load did not reset all music before its muted song4 fade");
+    for(unsigned tick=0;tick<250;++tick) { fades.update(); }
+    expect(near(fades.track(2).gain,.5) && !fades.track(3).active,
+        "Loaded Museum started the absent gameplay song or used the wrong fade");
+    fades.transition(MusicCue::FossilMuseumClose);fades.update();
+    expect(fades.track(3).active && near(fades.track(3).gain,.002) && near(fades.track(2).gain,.496),
+        "Loaded Museum close did not start its missing gameplay song from zero");
+    fades.transition(MusicCue::FossilMuseumLoad);fades.transition(MusicCue::FossilRex);fades.update();
+    expect(!fades.track(2).active && !fades.track(3).active,
+        "Loaded Rex failed to stop the restored zero-gain Museum song");
 }
 void testCombos() {
     ComboAnnouncements queue; std::vector<unsigned> played;
