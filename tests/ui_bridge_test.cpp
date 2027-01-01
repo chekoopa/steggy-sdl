@@ -1647,7 +1647,7 @@ void testTankVoices(SDL_Renderer* renderer, const ImageLoader& resources, const 
     r.eggSequence.fill(20);r.eggSequence[0]=0;r.eggSequence[1]=1;r.extraSequence.fill(0);
     testOccupiedBombTargets(renderer,resources,bomb);
     constexpr const char* voices[] = {"","fireinthehole","charge","kaboom","blastit"};
-    const auto shot = [&](bool danger, bool bomb, unsigned seed) {
+    const auto shot = [&](bool danger, bool bomb, unsigned seed, bool reward=false) {
         auto levels = original; auto& round = levels.rounds[levels.startingRound(1)];
         round.grid.cells.fill(0); round.grid.attachments.clear(); round.grid.originY = danger ? 340.f : 25.f;
         round.grid.lastRow = 1; round.grid.cells[0] = 2;
@@ -1660,7 +1660,18 @@ void testTankVoices(SDL_Renderer* renderer, const ImageLoader& resources, const 
         RecordedAudio audio; board.setAudio(&audio);
         board.handleEvent(pointer(SDL_MOUSEMOTION,400,0),true);
         board.handleEvent(pointer(SDL_MOUSEBUTTONDOWN,400,0),true);
-        for (unsigned tick = 0; tick < 200 && board.shotInFlight(); ++tick) { board.update(); }
+        auto probe=EggFlight::launch(250+board.horizontalOffset(),board.aimAngle(),bomb?0:1);
+        for (unsigned tick = 0; tick < 200 && board.shotInFlight(); ++tick) {
+            auto grid=board.grid();probe.update(grid,board.boardWidth());
+            if(reward&&probe.state()!=EggFlight::State::Flying) {
+                // Explicitly stage one scene exit alongside a real SDL impact.
+                auto& babies=const_cast<EggDebris&>(board.debris()).hatchlings;
+                babies.emplace_back(220,651,0);babies.back().hold=0;
+                const auto before=audio.sounds.size();board.setModalPaused(true);board.update();board.setModalPaused(false);
+                expect(audio.sounds.size()==before&&babies.size()==1,"Pause consumed the staged hatchling reward");
+            }
+            board.update();
+        }
         expect(!board.shotInFlight() && (bomb || board.lastResolution().matched.size() >= 5),"Tank voice fixture did not resolve its intended shot");
         unsigned emitted = 0;
         for (unsigned word = 1; word <= 4; ++word) {
@@ -1679,12 +1690,20 @@ void testTankVoices(SDL_Renderer* renderer, const ImageLoader& resources, const 
         const auto voice = std::find(audio.sounds.begin(),audio.sounds.end(),voices[word]);
         const auto explosion = std::find(audio.sounds.begin(),audio.sounds.end(),"explosion");
         expect(explosion < voice,"Tank voice order relative to destruction differs from native calls");
+        if(reward) {
+            const auto issued=std::find(audio.sounds.begin(),audio.sounds.end(),"reward");
+            expect(issued!=audio.sounds.end()&&voice<issued&&issued+1==audio.sounds.end()&&std::count(audio.sounds.begin(),audio.sounds.end(),"reward")==1,
+                "Hatchling reward preceded same-tick projectile/Tank callbacks");
+            expect(board.debris().hatchlings.empty(),"Staged scene reward did not remove the hatchling");
+            const auto count=audio.sounds.size();board.update();expect(audio.sounds.size()==count,"Hatchling reward or impact audio repeated");
+        }
         return 1u<<(word-1);
     };
     unsigned seen = 0;
     for (unsigned seed = 1; seed <= 32 && seen != 15; ++seed) { seen |= shot(false,false,seed); }
     expect(seen == 15,"Tank voice scenarios did not cover all four original phrases");
     shot(false,true,24690); shot(true,false,24690); shot(true,true,24690);
+    shot(false,false,24690,true);shot(false,true,24690,true);
     std::cout << "Tank four voices, single dispatch, bomb/destruction ordering and danger suppression passed\n";
 }
 

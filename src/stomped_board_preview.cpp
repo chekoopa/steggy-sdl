@@ -414,9 +414,12 @@ void StompedBoardPreview::update()
     }
     launcher_.setVerticalOffset(chargeSwap_.offset());
     positionLoaded();
-    const auto updateDebris = [&] {
-        // 0x406AA0/0x406160: feeder selection precedes hatchling destruction.
-        for (unsigned rewards = debris_.update(); rewards; --rewards) { playSound("reward"); queue_.reward(); }
+    unsigned pendingRewards=0;
+    const auto updateDebris = [&] { pendingRewards=debris_.update(); };
+    const auto dispatchRewards = [&] {
+        // Native 406160 removes mixed-scene hatchlings AFTER all projectiles.
+        // Retain particle birth/update clocks; defer only destructor effects.
+        for(;pendingRewards;--pendingRewards) { playSound("reward");queue_.reward(); }
     };
     popups_.erase(std::remove_if(popups_.begin(),popups_.end(),[](ScorePopup& popup) { return !popup.update(); }),popups_.end());
     explosions_.erase(std::remove_if(explosions_.begin(),explosions_.end(),
@@ -434,6 +437,7 @@ void StompedBoardPreview::update()
         updateDebris();
         pressure_.updateMeter();
         updateFlights(); // 0x406160 also runs during Cleared, before 0x411630.
+        dispatchRewards();
         const auto previousTicks = progress_.settlementTicks();
         const bool ready = !transitionFailed_ && progress_.updateClear(grid_);
         for (unsigned tick : {50u,90u,130u,200u}) {
@@ -465,6 +469,7 @@ void StompedBoardPreview::update()
         // 0x411740 calls the scene/projectile update before geometry/reload
         // and descent. Title hold does not suspend an already accepted shot.
         updateFlights();
+        dispatchRewards();
         const int previousOffset = horizontalOffset();
         if (arrival_.update(grid_,round().grid)) {
             auto prepared = prepareBoardGrid(round().grid,random_,tutorial_);
@@ -510,6 +515,7 @@ void StompedBoardPreview::update()
     auto clearProgress = progress_;
     const bool beginsClear = !pressure_.lost() && clearProgress.beginClear(grid_,boardWidth());
     updateFlights(); // The cached grid count decides the win AFTER this update.
+    dispatchRewards();
     if (beginsClear) {
         progress_ = std::move(clearProgress);
         pressure_.applyRaise(grid_,bonuses_.mask());
