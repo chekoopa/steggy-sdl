@@ -20,7 +20,8 @@ SDL_Event mouse(Uint32 type,int x,int y)
     return e;
 }
 struct Audio : AudioSink {
-    void sound(const char*) override {}
+    void sound(const char* name) override { events.emplace_back(name); }
+    std::vector<std::string> events;
     void music(MusicCue cue) override { cues.push_back(cue); }
     std::vector<MusicCue> cues;
 };
@@ -43,6 +44,7 @@ public:
     const TutorialSession& session() const { expect(app_.tutorial()!=nullptr,"Tutorial host disappeared early"); return *app_.tutorial(); }
     const EndlessRuntime& endless() const { return session().runtime(); }
     bool at(int state) const { return app_.tutorial()&&session().step()&&session().step()->state==state&&session().flow().enteredState()==state; }
+    std::size_t soundCount(const char* name) const { return std::size_t(std::count(audio_.events.begin(),audio_.events.end(),name)); }
     int flowState() const { return session().flow().state(); }
     void update(unsigned count=1)
     {
@@ -242,10 +244,12 @@ void timeTrial(Route& r)
         }
         const auto& game=*r.session().timeTrial();
         expect(r.flowState()==103&&game.shots().loaded()&&game.shots().flights().empty(),"Time Trial did not naturally reload for genuine practice");
-        const auto accepted=game.shots().acceptedClicks(); r.fire();
+        const auto accepted=game.shots().acceptedClicks(); const auto rubber=r.soundCount("rubbershot"),land=r.soundCount("egglands")+r.soundCount("explosion");r.fire();
+        expect(r.soundCount("rubbershot")==rubber+1,"Time Trial tutorial launch SFX missing or duplicated");
         expect(game.shots().acceptedClicks()==accepted+1&&!game.shots().flights().empty(),"Title did not forward a genuine Time Trial shot"); ++launched;
         for(unsigned tick=0;tick<2000&&!game.shots().flights().empty();++tick) { practiceUpdate(); }
         expect(game.shots().flights().empty(),"Time Trial projectile did not finish its natural flight");
+        expect(r.soundCount("egglands")+r.soundCount("explosion")>land,"Time Trial tutorial impact did not reach AudioSink");
     }
     for(unsigned tick=0;tick<30;++tick) { practiceUpdate(); }
     r.wait(104);
