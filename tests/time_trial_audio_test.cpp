@@ -143,6 +143,27 @@ void markedRewardOrder() {
     expect(audio.events==std::vector<std::string>{"egglands","breakegg","explosion",voice(a.tank().wordFrame()),"reward"},"Natural hatchling reward did not follow all same-tick impact callbacks");
     a.update();b.update();same(a,b);expect(audio.count("reward")==1,"Expired hatchling reward repeated on later update");
 }
+void endingOrder() {
+    TimeTrialRuntime game(2,819);Audio audio;game.setAudio(&audio);
+    game.clearScriptedGrid();game.editMotion().setReady(true);game.editField().grid.originY=31;game.update();
+    expect(game.won()&&game.winTicks()==0&&audio.events.empty(),"Winning tick updated the newborn Inchy");
+    for(const unsigned target:{125u,175u}) {
+        while(game.winTicks()<target-1) { game.update(); }
+        // Stage a genuine projectile at its last flying pose, representing
+        // a still-pending flight at the common boundary after victory.
+        TimeTrialRuntime source(2,819);matchField(source);stageBeforeImpact(source,0);
+        game.editField().grid=source.field().grid;
+        game.shots().flightsForDraw().push_back(source.shots().flights().front());
+        audio.events.clear();const auto time=game.ticks();const auto random=game.randomPreview();
+        game.setPaused(true);game.update();game.setPaused(false);
+        EndlessShotGates gate;gate.countdown336=1;game.setGates(gate);game.update();game.setGates({});
+        expect(game.ticks()==time&&game.winTicks()==target-1&&game.randomPreview()==random&&audio.events.empty(),"Pause/countdown advanced ending boundary or replayed audio");
+        game.update();expect(game.impacts().size()==1&&game.impacts().front().resolution.matched.size()==5,"Staged late flight did not make an actual match");
+        expect(game.winTicks()==target&&audio.events==std::vector<std::string>{target==125?"inchypop":"xgameover","egglands","breakegg","explosion",voice(game.tank().wordFrame())},"Ending Inchy did not precede the same-tick projectile callbacks");
+        const auto count=audio.events.size();game.setAudio(nullptr);game.setAudio(&audio);expect(audio.events.size()==count,"Rebinding ending audio replayed a cue");
+        game.update();expect(audio.events.size()==count,"Ending boundary cue repeated on the following tick");
+    }
+}
 void importedAlert(const std::filesystem::path& data) {
     const ImageLoader resources(data);auto saved=NativeTimeTrialSave::parse(resources.readBinary("slot0.sav",32*1024*1024));
     // Documented field changes to the supplied unfinished native save only.
@@ -162,7 +183,7 @@ void importedAlert(const std::filesystem::path& data) {
 }
 int main(int argc,char** argv) {
     try { expect(argc==1||argc==2,"Expected optional original data directory");
-        variantsAndRestore();dangerSpeech();bombDrawAndOrder();occupiedBombTargets();simultaneousImpacts();markedRewardOrder();
+        variantsAndRestore();dangerSpeech();bombDrawAndOrder();occupiedBombTargets();simultaneousImpacts();markedRewardOrder();endingOrder();
         if(argc==2) { importedAlert(std::filesystem::u8path(argv[1])); }
         std::cout<<"Time Trial callback SFX order, four Tank voices, bomb RNG, simultaneous impacts and transient audio restore passed\n";return 0;
     } catch(const std::exception& e) { std::cerr<<e.what()<<'\n';return 1; }

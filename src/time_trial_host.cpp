@@ -97,10 +97,6 @@ void TimeTrialHost::Impl::update()
     if(runtime.ticks()==before) { return; }
     view.update(false);
     if(!won && runtime.won() && audio) { audio->music(MusicCue::TimeTrialWin); }
-    if(runtime.won() && audio) {
-        if(runtime.winTicks()==125) { audio->sound("inchypop"); }
-        if(runtime.winTicks()==175) { audio->sound("xgameover"); }
-    }
     if(runtime.won() && runtime.winTicks()>=350) {
         end=std::make_unique<TimeTrialEndScreen>(renderer,windowId,resources,properties,
             TimeTrialEndStats{runtime.elapsedTicks(),runtime.eggsBroken(),runtime.eggsDropped(),runtime.maximumRows(),runtime.field().difficulty},scores);

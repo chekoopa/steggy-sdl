@@ -175,7 +175,12 @@ void TimeTrialRuntime::update()
 {
     if(paused_||gates_.countdown336>0) { return; }
     validate(field_.grid); ++ticks_; impacts_.clear();
-    if(won_) { ++winTicks_; } // Common 0x406AA0 updates an existing Inchy before the mode stage.
+    // Common 0x406AA0 updates the existing Inchy before feeder/grid/flights.
+    if(won_) {
+        ++winTicks_;
+        if(winTicks_==125) { sound("inchypop"); }
+        if(winTicks_==175) { sound("xgameover"); }
+    }
     const auto next=[this] { return random_.fallback(); };
     // 0x431E50 is the common two-line instruction pulse, before the sling.
     if(started()) { promptAlpha_=promptAlpha_>2?promptAlpha_-2:0; }
