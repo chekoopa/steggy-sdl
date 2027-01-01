@@ -1,3 +1,5 @@
+#include "tutorial_host.h"
+#include <algorithm>
 #include "title_preview.h"
 #include "tutorial_overlay.h"
 #include "fossil_session.h"
@@ -254,6 +256,36 @@ void timeTrial(Route& r)
 }
 }
 
+void fossilAudio(SDL_Renderer* renderer,const ImageLoader& resources) {
+    struct Recording : AudioSink {
+        std::vector<std::string> events;unsigned musicCount=0;
+        void sound(const char* name) override { events.emplace_back(name); }
+        void music(MusicCue) override { ++musicCount; }
+    } audio;
+    auto actor=std::make_shared<ComboAnnouncements>();
+    TutorialHost host(renderer,7,resources,EggRandom(381,762),actor);host.setAudio(&audio);
+    host.handleEvent(SDL_Event{},true);
+    for(unsigned i=0;i<2000&&!host.session().step();++i) { host.update(); }
+    for(int state=2;state<=3;++state) { expect(host.session().button(100),"Tutorial intro Continue rejected");for(unsigned i=0;i<2000&&(!host.session().step()||host.session().step()->state!=state);++i) { host.update(); } }
+    expect(host.session().button(1002),"Direct Fossil link rejected");
+    for(unsigned i=0;i<30&&!host.session().fossil();++i) { host.update(); }
+    expect(host.session().fossil()!=nullptr,"Audio route did not create Fossil");
+    auto& game=host.session().fossil()->runtime();game.clearScriptedGrid();game.setScriptedReady(true);game.setGates({});
+    game.editField().grid.originY=-11;game.editField().grid.lastRow=0;game.placeScriptedEgg({4,0},2);game.placeScriptedEgg({5,0},2);game.shots().reset(QueuedEgg{2,0},QueuedEgg{3,0});
+    int pointer=-1;
+    for(int x=70;x<430;++x) { const auto p=EggFlight::launch(250,EggFlight::aimAngle(250,x,30),2).predictLanding(game.field().grid,game.field().config.width);if(!p) { continue; }auto grid=game.field().grid;grid.cells[std::size_t(p->column*100+p->row)]=2;
+        if(resolveEggMatch(grid,*p,2).matched.size()==3) { pointer=x;break; } }
+    expect(pointer>=0,"No tutorial audio match trajectory");game.aim(pointer,30);expect(game.click().flightId.has_value(),"Tutorial audio shot failed");audio.events.clear();
+    for(unsigned i=0;i<200&&game.impacts().empty();++i) { game.update(); }
+    expect(audio.events==std::vector<std::string>{"egglands","breakegg","explosion"},"Tutorial Fossil field sounds missing or reordered");
+    actor->show(1);for(unsigned i=0;i<10;++i) { host.update(); }expect(actor->request(7),"Highest tutorial announcement rejected");game.shots().load({3,6});
+    for(unsigned i=0;i<220&&!game.activeBombFlash();++i) { host.update(); }
+    expect(game.activeBombFlash()&&std::count(audio.events.begin(),audio.events.end(),"thunderbolt")==1,"Tutorial Sidebar failed Fossil reward");
+    const auto remaining=game.bombFlash()->state().remaining;host.setModalPaused(true);for(unsigned i=0;i<10;++i) { host.update(); }expect(game.bombFlash()->state().remaining==remaining,"Options advanced tutorial flash");
+    host.setModalPaused(false);host.update();expect(game.bombFlash()->state().remaining==remaining-1,"Options resume failed");expect(audio.musicCount==0,"Tutorial replaced application music");
+    host.setAudio(nullptr);
+}
+
 int main(int argc,char** argv)
 {
     try {
@@ -264,6 +296,7 @@ int main(int argc,char** argv)
         std::unique_ptr<SDL_Renderer,decltype(&SDL_DestroyRenderer)> renderer(SDL_CreateSoftwareRenderer(surface.get()),SDL_DestroyRenderer);
         expect(bool(renderer),SDL_GetError()); ImageLoader resources(std::filesystem::u8path(argv[1]));
         const auto output=std::filesystem::u8path(argv[2]); std::filesystem::create_directories(output);
+        fossilAudio(renderer.get(),resources);
         Route route(renderer.get(),resources,output); basics(route); stomped(route); fossil(route); timeTrial(route);
         std::cout<<"Main-menu Tutorial full 0 through 111 route passed with real SDL shots, danger/loss, Whirley, Mama Meter, Museum and return to Intro\n";
         return 0;
