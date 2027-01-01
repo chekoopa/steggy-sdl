@@ -20,7 +20,7 @@ struct TimeTrialHost::Impl : Sexy::ButtonListener {
     std::unique_ptr<TimeTrialEndScreen> end;
     AudioSink* audio=nullptr;
     int pointerX=250,pointerY=0;
-    bool modal=false,inputActive=false,newRequest=false,exitRequest=false,optionsRequest=false,replayRequest=false,resultsRequest=false,saveRequest=false;
+    bool focused=true,modal=false,inputActive=false,newRequest=false,exitRequest=false,optionsRequest=false,replayRequest=false,resultsRequest=false,saveRequest=false;
     Impl(SDL_Renderer* r,Uint32 id,const ImageLoader& source,EggRandom random,int skill,std::shared_ptr<ComboAnnouncements> sharedActor,HighScoreTable table)
         : Impl(r,id,source,TimeTrialRuntime(skill,std::move(random)),std::move(sharedActor),std::move(table),false) {}
     Impl(SDL_Renderer* r,Uint32 id,const ImageLoader& source,TimeTrialRuntime game,std::shared_ptr<ComboAnnouncements> sharedActor,HighScoreTable table,bool restored)
@@ -56,7 +56,8 @@ struct TimeTrialHost::Impl : Sexy::ButtonListener {
             else { saveRequest=true; }
         }
     }
-    bool event(const SDL_Event& e,bool focused) {
+    bool event(const SDL_Event& e,bool active) {
+        focused=active;
         controls.setFocused(focused && !modal);
         if(!focused || modal) { cancelInput();return false; }
         inputActive=true;if(pending()) { return true; }
@@ -85,7 +86,7 @@ struct TimeTrialHost::Impl : Sexy::ButtonListener {
 };
 void TimeTrialHost::Impl::update()
 {
-    if(modal || pending() || (runtime.paused() && !end)) { return; }
+    if(!focused || modal || pending() || (runtime.paused() && !end)) { return; }
     const auto random=runtime.visualRandom();
     actor->update([this](unsigned rank) { if(audio) { audio->sound(ComboAnnouncements::sound(rank)); } },[&] { return random->Next(); });
     controls.update();

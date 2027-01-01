@@ -20,7 +20,7 @@ struct EndlessHost::Impl : Sexy::ButtonListener {
     std::unique_ptr<EndlessEndScreen> end;
     AudioSink* audio=nullptr;
     int pointerX=250,pointerY=0,skill;
-    bool modal=false,inputActive=false,focused=false,newRequest=false,exitRequest=false,optionsRequest=false,replayRequest=false,resultsRequest=false,saveRequest=false;
+    bool modal=false,inputActive=false,focused=true,newRequest=false,exitRequest=false,optionsRequest=false,replayRequest=false,resultsRequest=false,saveRequest=false;
     Impl(SDL_Renderer* r,Uint32 id,const ImageLoader& source,EggRandom random,int difficulty,std::shared_ptr<ComboAnnouncements> sharedActor,HighScoreTable table)
         : Impl(r,id,source,EndlessRuntime(difficulty,std::move(random),false),std::move(sharedActor),std::move(table),false) {}
     Impl(SDL_Renderer* r,Uint32 id,const ImageLoader& source,EndlessRuntime game,std::shared_ptr<ComboAnnouncements> sharedActor,HighScoreTable table,bool restored)
@@ -93,7 +93,7 @@ struct EndlessHost::Impl : Sexy::ButtonListener {
 };
 void EndlessHost::Impl::update()
 {
-    if(modal || pending() || (runtime.paused() && !end)) { return; }
+    if(!focused || modal || pending() || (runtime.paused() && !end)) { return; }
     const auto random=runtime.visualRandom();
     actor->update([this](unsigned rank) { if(audio) { audio->sound(ComboAnnouncements::sound(rank)); } },
         [&] { return random->Next(); },[this] { return runtime.beginThunderbolt(); });

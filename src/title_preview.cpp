@@ -563,10 +563,7 @@ void TitlePreview::update()
         try { if(fossil_) { startFossil(true); } else if(endless_) { startEndless(true); } else if(timeTrial_) { startTimeTrial(true); } else { startBoard(true); } }
         catch (const std::exception& e) {
             std::cerr << "Could not replay game: " << e.what() << '\n';
-            if(board_) { board_->setModalPaused(false); }
-            if(timeTrial_) { timeTrial_->setModalPaused(false); }
-            if(endless_) { endless_->setModalPaused(false); }
-            if(fossil_) { fossil_->setModalPaused(false); }
+            setGameModalPaused(false);
         }
         replayPending_ = false; return;
     }
@@ -593,17 +590,11 @@ void TitlePreview::update()
                 try { saveLastScoreName(scoresDirectory_,lastScoreName_); }
                 catch (const std::exception& e) { std::cerr << "Could not save last score name: " << e.what() << '\n'; }
                 scoreName_.reset();
-                if(board_) { board_->setModalPaused(false); }
-                if(timeTrial_) { timeTrial_->setModalPaused(false); }
-                if(endless_) { endless_->setModalPaused(false); }
-                if(fossil_) { fossil_->setModalPaused(false); }
+                setGameModalPaused(false);
             } catch (const std::exception& e) { std::cerr << "Could not save high score: " << e.what() << '\n'; scoreName_->saveFailed(); }
         } else if (scoreName_->result() == ScoreNameDialog::Result::Cancel) {
             scoreName_.reset();
-            if(board_) { board_->setModalPaused(false); }
-            if(timeTrial_) { timeTrial_->setModalPaused(false); }
-            if(endless_) { endless_->setModalPaused(false); }
-            if(fossil_) { fossil_->setModalPaused(false); }
+            setGameModalPaused(false);
         }
         return;
     }
@@ -617,10 +608,7 @@ void TitlePreview::update()
                     properties_.string("FOSSAPP_NEW_GAME"),properties_.string("ARE_YOU_SURE_YOU_WANT_TO_QUIT_THE_CURRENT_GAME"));
             } catch (const std::exception& e) {
                 std::cerr << "Could not open New Game: " << e.what() << '\n';
-                if(board_) { board_->setModalPaused(false); }
-                if(timeTrial_) { timeTrial_->setModalPaused(false); }
-                if(endless_) { endless_->setModalPaused(false); }
-                if(fossil_) { fossil_->setModalPaused(false); }
+                setGameModalPaused(false);
             }
         }
         newGamePending_ = false; return;
@@ -632,10 +620,7 @@ void TitlePreview::update()
             newGame_.reset();
             if (result == ConfirmationDialog::Result::Yes) { returnToMenu(); }
             else {
-                if(board_) { board_->setModalPaused(false); }
-                if(timeTrial_) { timeTrial_->setModalPaused(false); }
-                if(endless_) { endless_->setModalPaused(false); }
-                if(fossil_) { fossil_->setModalPaused(false); }
+                setGameModalPaused(false);
             }
         }
         return;
@@ -672,11 +657,7 @@ void TitlePreview::update()
                 properties_.string("EXIT_GAME"),properties_.string("ARE_YOU_SURE_YOU_WANT_TO_EXIT_DYNOMITE"));
         } catch (const std::exception& e) {
             std::cerr << "Could not open Exit Game: " << e.what() << '\n';
-            if (board_) { board_->setModalPaused(false); }
-            if(tutorial_) { tutorial_->setModalPaused(false); }
-            if(timeTrial_) { timeTrial_->setModalPaused(false); }
-            if(endless_) { endless_->setModalPaused(false); }
-            if(fossil_) { fossil_->setModalPaused(false); }
+            setGameModalPaused(false);
         }
         exitPending_ = false;
         return;
@@ -686,11 +667,7 @@ void TitlePreview::update()
         if (exit_->result() == ConfirmationDialog::Result::Yes) { quitRequested_ = true; }
         else if (exit_->result() == ConfirmationDialog::Result::No) {
             exit_.reset(); menu_->suspendInput();
-            if (board_) { board_->setModalPaused(false); }
-            if(tutorial_) { tutorial_->setModalPaused(false); }
-            if(timeTrial_) { timeTrial_->setModalPaused(false); }
-            if(endless_) { endless_->setModalPaused(false); }
-            if(fossil_) { fossil_->setModalPaused(false); }
+            setGameModalPaused(false);
         }
         return;
     }
@@ -698,11 +675,7 @@ void TitlePreview::update()
         try { options_ = std::make_unique<OptionsDialog>(renderer_,windowId_,resources_,properties_,settings_); }
         catch (const std::exception& e) {
             std::cerr << "Could not open Options: " << e.what() << '\n';
-            if (board_) { board_->setModalPaused(false); }
-            if(tutorial_) { tutorial_->setModalPaused(false); }
-            if(timeTrial_) { timeTrial_->setModalPaused(false); }
-            if(endless_) { endless_->setModalPaused(false); }
-            if(fossil_) { fossil_->setModalPaused(false); }
+            setGameModalPaused(false);
         }
         optionsPending_ = false;
         return;
@@ -712,22 +685,15 @@ void TitlePreview::update()
         if (options_->closeRequested()) {
             if (options_->cancelled()) {
                 options_.reset(); menu_->suspendInput();
-                if (board_) { board_->setModalPaused(false); }
-                if(tutorial_) { tutorial_->setModalPaused(false); }
-                if(timeTrial_) { timeTrial_->setModalPaused(false); }
-                if(endless_) { endless_->setModalPaused(false); }
-                if(fossil_) { fossil_->setModalPaused(false); }
+                setGameModalPaused(false);
                 return;
             }
             try {
                 if (options_->settings().customCursors) { ensureCursors(); }
                 if (applySettings_ && !applySettings_(options_->settings())) { options_->applyFailed(); return; }
                 settings_ = options_->settings(); options_.reset(); menu_->suspendInput();
-                if (board_) { board_->setDangerLineShake(settings_.dangerLineShake); board_->setModalPaused(false); }
-                if(tutorial_) { tutorial_->setModalPaused(false); }
-                if(timeTrial_) { timeTrial_->setModalPaused(false); }
-                if(endless_) { endless_->setModalPaused(false); }
-                if(fossil_) { fossil_->setModalPaused(false); }
+                if (board_) { board_->setDangerLineShake(settings_.dangerLineShake); }
+                setGameModalPaused(false);
             } catch (const std::exception& e) { std::cerr << "Could not apply Options: " << e.what() << '\n'; options_->applyFailed(); }
         }
         return;

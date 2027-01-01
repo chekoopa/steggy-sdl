@@ -46,6 +46,14 @@ int main(int argc,char** argv)
                 actor->blinkClock()==referenceActor.blinkClock(),"Shared Sidebar did not consume the live MT before Time Trial Update");
         }
         expect(audio.musicEvents.empty(),"Host invented an Intro/GameStart music transition during construction");
+        const auto focusTick=host.game().ticks();const auto focusRandom=host.randomState();const auto focusBlink=actor->blinkClock();
+        host.handleEvent(key(SDLK_UNKNOWN),false);
+        for(unsigned i=0;i<30;++i) { host.update(); }
+        expect(host.game().ticks()==focusTick&&sameRandom(host.randomState(),focusRandom)&&actor->blinkClock()==focusBlink,"Unfocused ordinary host advanced field, Sidebar or MT");
+        host.setModalPaused(true);host.setModalPaused(false);
+        for(unsigned i=0;i<10;++i) { host.update(); }
+        expect(host.game().ticks()==focusTick&&sameRandom(host.randomState(),focusRandom),"Closing modal without focus resumed ordinary host");
+        host.handleEvent(key(SDLK_UNKNOWN),true);
         const auto capture=[&](const char* name) {
             SDL_RenderSetClipRect(renderer.get(),nullptr);SDL_SetRenderDrawColor(renderer.get(),24,28,32,255);SDL_RenderClear(renderer.get());
             const SDL_Rect incoming{8,11,623,456};SDL_RenderSetClipRect(renderer.get(),&incoming);
