@@ -422,6 +422,9 @@ struct StompedSnapshotCodec {
             t.babiesHatched_,t.rewardsIssued_,t.cachedBottom_,t.angle_,t.aimX_,t.aimY_,t.recoilX_,t.recoilY_,t.bonusMask_,t.dangerTicks_,t.flashTicks_,t.gameOverAlpha_,t.flash_,
             t.collectionAlpha_,t.collectionTicks_,t.pulseAlpha_,t.titleAlpha_,t.promptAlpha_,t.pulseStep_,t.titleDelay_,t.titleFossil_,t.titlePart_,
             t.pointAwards_,t.impacts_,t.crushed_,t.falling_,t.debris_,t.shells_,t.explosions_,t.fallingDynamites_);
+        if(a.version>=13) { a(t.chargeSwap_,t.bombFlash_,t.pendingSwap_); }
+        else { check(!t.chargeSwap_.active_ && !t.chargeSwap_.pending_ && !t.chargeSwap_.offset_ &&
+            !t.bombFlash_ && !t.pendingSwap_ && !t.shots_.chargeOffset_,"Fossil charge controllers need version 2"); }
         check(!t.tutorial_ && !t.campaignComplete_ && t.phase_==FossilRuntime::Phase::Playing,"Lost, finished or Tutorial Fossil");
         check(t.angle_>=0 && t.angle_<360 && t.targetWidth_>=57 && t.targetWidth_<=490 &&
             t.motion_.mode_==t.field_.config.mode && t.flashTicks_<=25 && (t.bonusMask_&~127u)==0 &&
@@ -474,7 +477,7 @@ struct StompedSnapshotCodec {
     }
     template<class A> static void visit(A& a, FossilSnapshot& t) {
         a(t.mode,t.state,t.description,t.thumbnail);
-        check(t.stateVersion==1 && t.mode>=0 && t.mode<=1,"Fossil snapshot version or mode");
+        check(t.stateVersion>=1 && t.stateVersion<=2 && t.mode>=0 && t.mode<=1,"Fossil snapshot version or mode");
         check(t.description.size()<=19,"Save description length");
         if(t.thumbnail) { check(t.thumbnail->width==60 && t.thumbnail->height==60 && t.thumbnail->pixels.size()==3600,"Save thumbnail"); }
     }
@@ -1224,20 +1227,21 @@ EndlessSnapshot readEndless(const std::filesystem::path& path)
 }
 
 FossilSnapshot captureFossil(const FossilRuntime& game,const std::shared_ptr<ComboAnnouncements>& actor,
-    std::int32_t scoreTag,const FossilCampaignState& campaign)
+    std::int32_t scoreTag,const FossilCampaignState& campaign,unsigned stateVersion)
 {
     check(bool(actor),"Missing Fossil sidebar actor");
+    check(stateVersion>=1 && stateVersion<=2,"Unsupported Fossil version");
     StompedSnapshotCodec::validateCampaign(game,campaign);
-    WriteArchive writer;writer(game,*actor,scoreTag,campaign);
-    return {int(game.field().config.mode),std::move(writer.bytes),{},{},1};
+    WriteArchive writer;writer.version=stateVersion==1?12:13;writer(game,*actor,scoreTag,campaign);
+    return {int(game.field().config.mode),std::move(writer.bytes),{},{},stateVersion};
 }
 RestoredFossil restoreFossil(const FossilSnapshot& snapshot)
 {
-    check(snapshot.stateVersion==1 && snapshot.mode>=0 && snapshot.mode<=1,"Fossil version or mode");
+    check(snapshot.stateVersion>=1 && snapshot.stateVersion<=2 && snapshot.mode>=0 && snapshot.mode<=1,"Fossil version or mode");
     check(snapshot.state.size()<=8*1024*1024,"Fossil simulation size");
     RestoredFossil result{std::make_unique<FossilRuntime>(initialFossilRound(FossilMode(snapshot.mode)),FossilFragmentMask{1,1,{255}},0),
         std::make_shared<ComboAnnouncements>(),0,{}};
-    ReadArchive reader{snapshot.state};reader(*result.game,*result.sidebarActor,result.scoreTag,result.campaign);
+    ReadArchive reader{snapshot.state,0,snapshot.stateVersion==1?12u:13u};reader(*result.game,*result.sidebarActor,result.scoreTag,result.campaign);
     check(reader.offset==snapshot.state.size(),"Trailing simulation data");
     check(int(result.game->field().config.mode)==snapshot.mode,"Fossil mode metadata");
     StompedSnapshotCodec::validateCampaign(*result.game,result.campaign);
@@ -1251,8 +1255,8 @@ void saveFossil(const std::filesystem::path& path,const FossilSnapshot& snapshot
 }
 FossilSnapshot readFossil(const std::filesystem::path& path)
 {
-    auto bytes=readSaveBytes(path,"DYNFOS01");ReadArchive reader{bytes,8};check(reader.word()==1,"Unsupported Fossil version");
-    FossilSnapshot snapshot;reader.one(snapshot);check(reader.offset==bytes.size(),"Trailing save data");
+    auto bytes=readSaveBytes(path,"DYNFOS01");ReadArchive reader{bytes,8};const auto version=reader.word();check(version>=1 && version<=2,"Unsupported Fossil version");
+    FossilSnapshot snapshot;snapshot.stateVersion=unsigned(version);reader.one(snapshot);check(reader.offset==bytes.size(),"Trailing save data");
     restoreFossil(snapshot);return snapshot;
 }
 
@@ -1378,10 +1382,7 @@ void StompedSnapshotCodec::importNative(FossilRuntime& b,const NativeFossilSave&
     check(!g.flag(304) && !g.flag(305) && !g.flag(306),"Lost or finished native Fossil");
     check(g.integer(104)>=57 && g.integer(104)<=490 && g.integer(108)==g.integer(104)/2 && g.integer(112)==250 &&
         g.integer(116)==352 && g.integer(344)==0 && g.integer(260)==0 && sling.integer(2644)==250 && sling.integer(2648)==432,"Native Fossil coordinates or entrance target");
-    // Fossil currently has no charge-replacement/Thunderbolt runtime owner.
-    // Reject those explicit serialized controllers rather than discard them.
-    check(g.flag(177) && !s.replacing && !s.flash && !sling.flag(2724) && sling.integer(2732)==0,
-        "Unsupported native Fossil charge replacement or Thunderbolt");
+    check(g.flag(177),"Unsupported native Fossil initialization gate");
     check(s.flights.size()<=1024 && s.scene.size()+s.popups.size()<=20000 && s.marks.size()<=1500 && s.effects.size()<=1024,
         "Native Fossil object count");
     const auto nonnegative=[&](unsigned offset) { const auto v=g.integer(offset);check(v>=0,"Native negative Fossil counter");return unsigned(v); };
@@ -1428,14 +1429,21 @@ void StompedSnapshotCodec::importNative(FossilRuntime& b,const NativeFossilSave&
             std::isfinite(egg->x) && std::isfinite(egg->y) && std::abs(egg->x)<=10000 && std::abs(egg->y)<=10000,"Native Fossil carried egg");
         return CarriedEgg{{egg->type,egg->bonus},egg->x,egg->y,egg->spark};
     };
-    if(const auto egg=carried(s.loaded)) { shots.loaded_=EggFlight::launch(250,b.angle_,egg->egg.type,egg->egg.bonus);
-        shots.loaded_->placeLoaded(egg->x,egg->y);shots.loadedSpark_=egg->spark; }
+    const auto loaded=carried(s.loaded),replacing=carried(s.replacing);
+    const bool swapping=sling.flag(2724);const int offset=sling.integer(2732);
+    check((!swapping && !replacing && offset==0) ||
+        (swapping && offset>=0 && offset<=56 && (replacing?offset<=55:offset>0)),"Native Fossil replacement phase");
+    check(!replacing || replacing->spark==0,"Native Fossil pending replacement spark");
+    if(loaded) { shots.loaded_=EggFlight::launch(250,b.angle_,loaded->egg.type,loaded->egg.bonus);
+        shots.loaded_->placeLoaded(loaded->x,loaded->y);shots.loadedSpark_=loaded->spark; }
+    shots.chargeOffset_=offset;b.chargeSwap_.offset_=offset;b.chargeSwap_.active_=swapping;b.chargeSwap_.pending_=bool(replacing);
+    b.pendingSwap_=replacing?std::optional<QueuedEgg>{replacing->egg}:std::nullopt;
     shots.feeder_.held_=carried(s.held);shots.feeder_.thrown_=carried(s.thrown);check(!s.thrown || feeder.number(24)==4.f,"Native feeder horizontal velocity");
     auto& f=shots.feeder_;f.hidden_=feeder.number(16);f.bob_=feeder.number(12);f.phase_=unsigned(feeder.integer(20));f.throwVy_=feeder.number(28);
     f.blocked_=false;f.invalid_=feeder.flag(58);f.selectPending_=feeder.flag(57);f.specialAlert_=feeder.flag(48);
     f.alertTicks_=feeder.integer(52);f.alertVisible_=feeder.flag(56);check(f.phase_<360,"Native feeder phase");
     auto& launcher=shots.launcher_;launcher.angle_=b.angle_;launcher.handX_=sling.integer(32);launcher.handY_=sling.integer(36);
-    launcher.vertical_=0;launcher.recoilX_=sling.number(40);launcher.recoilY_=sling.number(44);launcher.following_=false;
+    launcher.vertical_=offset;launcher.recoilX_=sling.number(40);launcher.recoilY_=sling.number(44);launcher.following_=false;
     for(const auto& flight:s.flights) {
         check(flight.integer(4)>=0 && flight.integer(4)<=19 && flight.integer(8)>=0 && flight.integer(8)<=10 &&
             !flight.flag(44) && flight.words.at(32)<=1,"Native Fossil flight");
@@ -1444,6 +1452,14 @@ void StompedSnapshotCodec::importNative(FossilRuntime& b,const NativeFossilSave&
         auto egg=EggFlight::launch(250,b.angle_,unsigned(flight.integer(4)),unsigned(flight.integer(8)));
         egg.placeLoaded(flight.number(24),flight.number(28));egg.vx_=vx;egg.vy_=vy;
         shots.flights_.push_back({egg,flight.flag(32),shots.nextId_++,spark});
+    }
+    b.bombFlash_.reset();
+    if(s.flash) { const auto& flash=*s.flash;
+        check(loaded && flash.integer(24)>=0 && flash.integer(24)<=19,"Native Fossil flash requires loaded charge");
+        b.bombFlash_.emplace(BombFlash::State{flash.integer(12),flash.flag(16),flash.integer(20),unsigned(flash.integer(24))});
+        // Shared405590 invokes407E00 BEFORE reading the saved blink phase.
+        // The adopted loaded charge is therefore bomb0/bonus0 immediately.
+        shots.transformLoaded(0,0);
     }
     b.tank_=Tank{};b.ticks_=0;b.nextSceneOrder_=1;b.bonuses_=TimedBonuses{};
     b.bonuses_.angle_=nonnegative(296);b.bonuses_.nextOffset_=nonnegative(292);b.bonuses_.mask_=nonnegative(300);b.bonusMask_=b.bonuses_.mask_;

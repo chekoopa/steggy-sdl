@@ -8,8 +8,11 @@
 #include "kroney.h"
 #include "timed_bonuses.h"
 #include "fossil_score.h"
+#include "round_arrival.h"
+#include "bomb_flash.h"
 #include <functional>
 #include <utility>
+struct AudioSink;
 
 // Fossil simulation; the session owns Museum/campaign progression. Round
 // transitions retain common actors, flights, effects, statistics and both RNGs.
@@ -44,10 +47,14 @@ public:
     void aim(int localX, int y);
     void aimScripted(int localX, int y);
     EndlessShotRequest click();
-    void setPaused(bool value) { paused_ = value; }
+    void setPaused(bool value) { paused_ = value; syncAudioLoops(); }
+    void setAudio(AudioSink*);
+    void suspendAudio(bool value) { audioSuspended_=value;syncAudioLoops(); }
+    void setResultsAudio(bool value) { audioResults_=value;syncAudioLoops(); }
+    void setBeforeCommonUpdate(std::function<void()> callback) { beforeCommonUpdate_=std::move(callback); }
     bool paused() const { return paused_; }
     bool isTutorial() const { return tutorial_; }
-    void setGates(EndlessShotGates value) { gates_ = value; }
+    void setGates(EndlessShotGates value) { gates_ = value; syncAudioLoops(); }
     EndlessShotGates gates() const;
     const EndlessShotGates& scriptGates() const { return gates_; }
     const FossilField& field() const { return field_; }
@@ -110,12 +117,22 @@ public:
     void clearScriptedGrid();
     void placeScriptedEgg(EggCellPosition, unsigned type, unsigned bonus = 0);
     void setScriptedHatch(EggCellPosition, int remaining);
+    void beginScriptedCharge(unsigned type,std::optional<unsigned> bonus = {});
+    bool activeChargeSwap() const { return chargeSwap_.active(); }
+    int chargeOffset() const { return chargeSwap_.offset(); }
+    bool beginThunderbolt();
+    void cancelThunderbolt();
+    const BombFlash* bombFlash() const { return bombFlash_ ? &*bombFlash_ : nullptr; }
+    bool activeBombFlash() const { return bool(bombFlash_); }
 private:
     friend struct StompedSnapshotCodec;
     void updateGame(bool ending);
     std::optional<QueuedEgg> nextCharge();
     void sampleGrid();
-    void updateEffects();
+    unsigned updateEffects();
+    void sound(const char*) const;
+    void reactTank(unsigned);
+    void syncAudioLoops();
     void updateCollection();
     void collectedFragment();
     void updateTransition();
@@ -138,6 +155,9 @@ private:
     GridHatchMarks hatchMarks_;
     TimedBonuses bonuses_;
     EndlessShotGates gates_;
+    ChargeSwap chargeSwap_;
+    std::optional<BombFlash> bombFlash_;
+    std::optional<QueuedEgg> pendingSwap_;
     Phase phase_ = Phase::Playing;
     bool paused_ = false, tutorial_ = false, ready_ = false, collected_ = false;
     bool museumRequested_ = false, museumRequestPending_ = false, museumActive_ = false;
@@ -166,4 +186,8 @@ private:
     std::vector<EggShellFragment> shells_;
     std::vector<EggExplosion> explosions_;
     std::vector<FallingDynamite> fallingDynamites_;
+    AudioSink* audio_ = nullptr;
+    bool audioSuspended_ = false, audioResults_ = false;
+    std::optional<bool> publishedGrind_,publishedTickTock_;
+    std::function<void()> beforeCommonUpdate_;
 };

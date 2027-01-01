@@ -17,5 +17,6 @@ This remains a diagnostic executable with a fixed terminal boundary. For
 ordinary play, use dynomite-sdl.exe -> Fossil Challenge -> Strategic/Panic;
 it includes Inchy, the final results screen, high scores and Replay.
 The main game also supports Fossil save/load, including an open Museum.
-Remaining field audio and the highest-combo reward are still being ported. Game assets
+The main game includes field audio, Tank voices and the highest-combo Thunderbolt
+reward, including save/load during its flash. Game assets
 are not included. The original Dynomite.exe is not needed or executed.

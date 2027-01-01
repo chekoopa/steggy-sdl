@@ -11,6 +11,10 @@
 #include <iostream>
 
 namespace {
+struct RecordedAudio : AudioSink {
+    std::vector<std::string> sounds;
+    void sound(const char* name) override { sounds.emplace_back(name); }
+};
 void expect(bool v,const char* text) { if(!v) { throw std::runtime_error(text); } }
 template<class F> void reject(F action,const char* text) { bool failed=false;try { action(); } catch(const std::exception&) { failed=true; }expect(failed,text); }
 FossilFragmentMask mask() { return {2,2,{0,255,255,0}}; }
@@ -111,6 +115,41 @@ void actorsAndCrushing() {
     for(unsigned i=0;i<20 && game.phase()!=FossilRuntime::Phase::GameOver;++i) { game.update(); }
     expect(game.phase()==FossilRuntime::Phase::GameOver,"Crushing never reached Game Over");reject([&] { captureFossil(game,actor,0,state); },"Game Over accepted");
 }
+void chargeControllers() {
+    for(unsigned phase:{0u,1u,55u,56u,57u,111u,112u}) {
+        FossilRuntime game(initialFossilRound(FossilMode::Strategic),mask(),919);auto actor=std::make_shared<ComboAnnouncements>();auto state=campaign(game);
+        game.aimScripted(250,123);game.beginScriptedCharge(4,7);
+        for(unsigned i=0;i<phase;++i) { game.update(); }
+        auto restored=restoreFossil(captureFossil(game,actor,17,state));same(game,actor,17,state,restored);
+        expect(game.chargeOffset()==restored.game->chargeOffset() && game.activeChargeSwap()==restored.game->activeChargeSwap(),
+            "Restored replacement clock or active gate differs");
+        if(game.activeChargeSwap()) { reject([&] { captureFossil(game,actor,17,state,1); },"Version1 silently dropped an active charge replacement"); }
+        for(unsigned i=0;i<120;++i) { game.update();restored.game->update();same(game,actor,17,state,restored); }
+        expect(!game.activeChargeSwap() && game.chargeOffset()==0 && game.shots().loaded()->type()==4 && game.shots().loaded()->bonus()==7,
+            "Restored replacement failed to lower, replace and raise its new charge");
+        auto legacy=restoreFossil(captureFossil(game,actor,17,state,1));same(game,actor,17,state,legacy);
+    }
+    for(unsigned phase:{0u,14u,15u,29u,30u,174u,175u}) {
+        RecordedAudio audible,attached;
+        FossilRuntime game(initialFossilRound(FossilMode::Panic),mask(),819);auto actor=std::make_shared<ComboAnnouncements>();auto state=campaign(game);
+        game.setAudio(&audible);
+        game.aimScripted(250,123);game.shots().reset(QueuedEgg{4,7},QueuedEgg{2,0});game.shots().loadedSparkForDraw()=1.5f;
+        expect(game.beginThunderbolt(),"Could not start a real Fossil Thunderbolt");
+        expect(audible.sounds==std::vector<std::string>{"thunderbolt"},"Controller-begin fixture did not emit exactly one thunderbolt");
+        for(unsigned i=0;i<phase;++i) { game.update(); }
+        const auto x=game.shots().loaded()->x(),y=game.shots().loaded()->y();const auto frozen=game.ticks();
+        auto restored=restoreFossil(captureFossil(game,actor,18,state));same(game,actor,18,state,restored);
+        restored.game->setAudio(&attached);restored.game->setAudio(&attached);
+        expect(attached.sounds.empty(),"Port restore or attaching a sink replayed the Thunderbolt event");same(game,actor,18,state,restored);
+        expect(restored.game->activeBombFlash() && restored.game->bombFlash()->state().remaining==int(175-phase),"Restored Thunderbolt phase was reset");
+        reject([&] { captureFossil(game,actor,18,state,1); },"Version1 silently dropped an active Thunderbolt");
+        for(unsigned i=phase;i<176;++i) { game.update();restored.game->update();same(game,actor,18,state,restored);
+            expect(game.ticks()==frozen && game.shots().loadedSpark()==1.5f && game.shots().loaded()->x()==x && game.shots().loaded()->y()==y,
+                "Restored Thunderbolt advanced common simulation or changed loaded egg coordinates/spark"); }
+        expect(!game.activeBombFlash() && game.shots().loaded()->type()==0 && game.shots().loaded()->bonus()==0,"Thunderbolt expiry failed to retain a bomb");
+        auto legacy=restoreFossil(captureFossil(game,actor,18,state,1));same(game,actor,18,state,legacy);
+    }
+}
 std::vector<std::uint8_t> read(const std::filesystem::path& path) { std::ifstream in(path,std::ios::binary);return {std::istreambuf_iterator<char>(in),{}}; }
 void write(const std::filesystem::path& path,const std::vector<std::uint8_t>& bytes) { std::ofstream out(path,std::ios::binary);out.write(reinterpret_cast<const char*>(bytes.data()),std::streamsize(bytes.size())); }
 void restamp(std::vector<std::uint8_t>& bytes) {
@@ -126,11 +165,19 @@ void envelope(const std::filesystem::path& directory) {
         restored.game->aimPoint()==std::make_pair(250,123),"Pause, tag, actual pointer or transient gates restored incorrectly");
     const auto path=directory/"slot.dsv";snapshot.description="Fossil test";snapshot.thumbnail=Image{60,60,std::vector<std::uint32_t>(3600,0xff198753u)};
     saveFossil(path,snapshot);auto loaded=readFossil(path);const auto valid=read(path);
-    expect(std::string(valid.begin(),valid.begin()+8)=="DYNFOS01" && valid[8]==1 && loaded.stateVersion==1 && loaded.state==snapshot.state &&
+    expect(std::string(valid.begin(),valid.begin()+8)=="DYNFOS01" && valid[8]==2 && loaded.stateVersion==2 && loaded.state==snapshot.state &&
         loaded.description==snapshot.description && loaded.thumbnail->pixels==snapshot.thumbnail->pixels,"Fossil envelope/preview did not round-trip");
+    const auto legacy=captureFossil(game,actor,INT32_MIN,state,1);const auto legacyPath=directory/"legacy-v1.dsv";
+    saveFossil(legacyPath,legacy);const auto legacyRead=readFossil(legacyPath);auto legacyRestored=restoreFossil(legacyRead);
+    expect(read(legacyPath)[8]==1 && legacyRead.stateVersion==1 && legacyRead.state==legacy.state &&
+        captureFossil(*legacyRestored.game,legacyRestored.sidebarActor,legacyRestored.scoreTag,legacyRestored.campaign,1).state==legacy.state,
+        "Original Fossil version1 layout failed to read/write exactly");
+    same(game,actor,INT32_MIN,state,legacyRestored);
+    auto wrongLayout=legacy;wrongLayout.stateVersion=2;reject([&] { restoreFossil(wrongLayout); },"Version1 payload accepted as version2");
+    wrongLayout=snapshot;wrongLayout.stateVersion=1;reject([&] { restoreFossil(wrongLayout); },"Version2 payload accepted as version1");
     reject([&] { readStomped(path); },"Fossil accepted as Stomped");reject([&] { readTimeTrial(path); },"Fossil accepted as Time Trial");reject([&] { readEndless(path); },"Fossil accepted as Endless");
     for(unsigned kind=0;kind<5;++kind) { auto damaged=valid;
-        if(kind==0) { damaged.resize(10); }if(kind==1) { damaged[40]^=1; }if(kind==2) { damaged[8]=2;restamp(damaged); }
+        if(kind==0) { damaged.resize(10); }if(kind==1) { damaged[40]^=1; }if(kind==2) { damaged[8]=3;restamp(damaged); }
         if(kind==3) { damaged[0]='X';restamp(damaged); }if(kind==4) { damaged.insert(damaged.end()-8,0);restamp(damaged); }
         write(path,damaged);reject([&] { readFossil(path); },"Malformed Fossil envelope accepted");
     }
@@ -182,7 +229,7 @@ void nativeSaves(const ImageLoader& resources) {
         for(unsigned kind=0;kind<6;++kind) { auto bad=native;
             if(kind==0) { bad.common.game.words[304]=1; }if(kind==1) { bad.common.game.words[305]=1; }if(kind==2) { bad.common.game.words[306]=1; }
             if(kind==3) { bad.common.game.words[108]=1; }if(kind==4) { bad.common.flash=NativeSaveFields{}; }if(kind==5) { bad.common.sling.words[2724]=1; }
-            reject([&] { importNativeFossil(bad,factory); },"Finished or unsupported native Fossil controller accepted");
+            reject([&] { importNativeFossil(bad,factory); },"Finished or malformed native Fossil controller accepted");
         }
     }
     // Explicit synthetic derivatives of a provided common save; these are not
@@ -228,15 +275,51 @@ void nativeSaves(const ImageLoader& resources) {
     imported=importNativeFossil(rex,factory);expect(imported.game->completionBonusScore()==10000,"Completed loaded Rex lost its already-awarded completion state");
     const auto score=imported.game->score();imported.game->awardCompletionBonus();expect(imported.game->score()==score,"Loaded completed Rex awarded its direct10000 twice");
     restored=restoreFossil(captureFossil(*imported.game,imported.sidebarActor,imported.scoreTag,imported.campaign));same(*imported.game,imported.sidebarActor,imported.scoreTag,imported.campaign,restored);
+    for(unsigned phase:{0u,14u,15u,29u,30u,174u,175u}) {
+        auto controller=manual;controller.museum.reset();controller.common.loaded=NativeSavedEgg{4,7,1.25f,250,432};
+        controller.common.replacing=NativeSavedEgg{3,4,0,0,0};controller.common.sling.words[2724]=1;controller.common.sling.words[2732]=20;
+        BombFlash expected(4);for(unsigned i=0;i<phase;++i) { expected.update(); }const auto flash=expected.state();
+        controller.common.flash=NativeSaveFields{};controller.common.flash->words={{12,unsigned(flash.remaining)},{16,unsigned(flash.bomb)},
+            {20,unsigned(flash.toggleTicks)},{24,flash.originalType}};
+        imported=importNativeFossil(controller,factory);
+        expect(imported.game->activeChargeSwap() && imported.game->chargeOffset()==20 && imported.game->activeBombFlash() &&
+            imported.game->bombFlash()->state().bomb==flash.bomb && imported.game->shots().loaded()->type()==0 &&
+            imported.game->shots().loaded()->bonus()==0 && imported.game->shots().loadedSpark()==1.25f &&
+            imported.game->shots().loaded()->x()==250 && imported.game->shots().loaded()->y()==432,
+            "Native flash adoption lost swap/phase or failed its in-place bomb transform before reading saved phase");
+        restored=restoreFossil(captureFossil(*imported.game,imported.sidebarActor,imported.scoreTag,imported.campaign));
+        expect(restored.game->shots().loaded()->type()==0,"Port restore projected the flash phase over its actual saved loaded type");
+        reject([&] { captureFossil(*imported.game,imported.sidebarActor,imported.scoreTag,imported.campaign,1); },"Legacy writer accepted native flash/swap state");
+        for(unsigned i=phase;i<176;++i) {
+            imported.game->update();restored.game->update();same(*imported.game,imported.sidebarActor,imported.scoreTag,imported.campaign,restored);
+            expect(imported.game->ticks()==0 && imported.game->chargeOffset()==20,"Loaded flash advanced ordinary clocks or the suspended replacement");
+        }
+        for(unsigned i=0;i<112;++i) { imported.game->update();restored.game->update();same(*imported.game,imported.sidebarActor,imported.scoreTag,imported.campaign,restored); }
+        expect(!imported.game->activeBombFlash() && !imported.game->activeChargeSwap() && imported.game->shots().loaded()->type()==3 &&
+            imported.game->shots().loaded()->bonus()==4,"Native replacement egg was modified by flash load or failed to finish after flash expiry");
+        controller.museum=manual.museum;imported=importNativeFossil(controller,factory);
+        const auto frozenState=captureFossil(*imported.game,imported.sidebarActor,imported.scoreTag,imported.campaign).state;
+        const auto random=imported.game->randomPreview();for(unsigned i=0;i<30;++i) { imported.game->update(); }
+        expect(captureFossil(*imported.game,imported.sidebarActor,imported.scoreTag,imported.campaign).state==frozenState &&
+            imported.game->randomPreview()==random,"Open imported Museum advanced flash/swap or consumed RNG");
+    }
 }
 }
 int main(int argc,char** argv) {
     try {
-        expect(argc==2 || argc==3,"Expected build directory and optional original data directory");
+        expect(argc>=2 && argc<=4,"Expected build directory, optional original data directory and optional historical version1 snapshot");
         const auto directory=std::filesystem::u8path(argv[1])/("fossil-snapshot-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
         std::filesystem::create_directories(directory);struct Cleanup { std::filesystem::path path;~Cleanup() { std::error_code e;std::filesystem::remove_all(path,e); } } cleanup{directory};
-        initialRounds();effectsAndTransition(FossilMode::Strategic);effectsAndTransition(FossilMode::Panic);actorsAndCrushing();envelope(directory);
-        if(argc==3) { nativeSaves(ImageLoader(std::filesystem::u8path(argv[2]))); }
+        initialRounds();effectsAndTransition(FossilMode::Strategic);effectsAndTransition(FossilMode::Panic);actorsAndCrushing();chargeControllers();envelope(directory);
+        if(argc>=3) { nativeSaves(ImageLoader(std::filesystem::u8path(argv[2]))); }
+        if(argc==4) {
+            const auto path=std::filesystem::u8path(argv[3]);const auto original=read(path);const auto historical=readFossil(path);
+            expect(historical.stateVersion==1,"Historical fixture is not the previous version1 format");auto old=restoreFossil(historical);
+            expect(captureFossil(*old.game,old.sidebarActor,old.scoreTag,old.campaign,1).state==historical.state,"Historical version1 payload changed while reading/re-encoding");
+            auto upgraded=restoreFossil(captureFossil(*old.game,old.sidebarActor,old.scoreTag,old.campaign));
+            for(unsigned i=0;i<20;++i) { old.game->update();upgraded.game->update();same(*old.game,old.sidebarActor,old.scoreTag,old.campaign,upgraded); }
+            expect(read(path)==original,"Historical version1 fixture was modified");
+        }
         std::cout<<"Fossil snapshot checks passed\n";return 0;
     } catch(const std::exception& e) { std::cerr<<e.what()<<'\n';return 1; }
 }

@@ -365,7 +365,9 @@ void TitlePreview::loadNativeSave(const std::string& resource)
                 throw std::invalid_argument("Unsupported native Museum button label");
             });
         while(!menu_->ready()) { menu_->loadNext(); }
-        adoptFossil(std::move(restored));return;
+        adoptFossil(std::move(restored));
+        if(audio_&&save.common.flash) { audio_->sound("thunderbolt"); }
+        return;
     }
     if(header.mode=="Endless Puzzle") {
         const auto save=NativeEndlessSave::parse(resources_.readBinary(resource,32*1024*1024));

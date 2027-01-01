@@ -1,4 +1,5 @@
 #include "fossil_runtime.h"
+#include "audio_sink.h"
 #include "grid_entrance.h"
 #include <algorithm>
 #include <cmath>
@@ -31,6 +32,8 @@ std::optional<QueuedEgg> FossilRuntime::nextCharge()
 EndlessShotGates FossilRuntime::gates() const
 {
     auto result=gates_;
+    if(bombFlash_) { result.dialog340=true; }
+    if(chargeSwap_.active()) { result.chargeFlash2724=1; }
     if(lost()) { result.lost304=1; }
     if(phase_==Phase::GameOver || campaignComplete_) { result.gameOver305=1; }
     if(collected_) { result.aimOnly128=1; }
@@ -38,7 +41,7 @@ EndlessShotGates FossilRuntime::gates() const
 }
 void FossilRuntime::aim(int x,int y)
 {
-    if(paused_||museumActive_||museumRequested_||campaignComplete_||gates_.inputBlocked580==1||lost()) { return; }
+    if(paused_||museumActive_||museumRequested_||campaignComplete_||gates_.countdown336!=0||gates_.inputBlocked580!=0) { return; }
     aimScripted(x,y);
 }
 void FossilRuntime::aimScripted(int x,int y)
@@ -52,6 +55,25 @@ EndlessShotRequest FossilRuntime::click()
     const auto request=shots_.click(gates(),[this](unsigned type) { queue_.fired(type); });
     if(request.accepted) { fragmentStarted_=true; }
     return request;
+}
+void FossilRuntime::beginScriptedCharge(unsigned type,std::optional<unsigned> bonus)
+{
+    if(type>19||(bonus&&*bonus>10)) { throw std::invalid_argument("Unsupported Fossil charge"); }
+    auto egg=nextCharge();
+    if(!egg) { throw std::runtime_error("Missing Fossil charge"); }
+    egg->type=type;if(bonus) { egg->bonus=*bonus; }
+    pendingSwap_=egg;chargeSwap_.begin();
+}
+bool FossilRuntime::beginThunderbolt()
+{
+    if(!shots_.loaded()) { return false; }
+    sound("thunderbolt");bombFlash_.emplace(shots_.loaded()->type());shots_.transformLoaded(0,0);
+    return true;
+}
+void FossilRuntime::cancelThunderbolt()
+{
+    if(!bombFlash_) { return; }
+    shots_.transformLoaded(0);bombFlash_.reset();
 }
 void FossilRuntime::advanceFragment(const FossilRoundConfig& config,const FossilFragmentMask& mask)
 {
@@ -164,7 +186,9 @@ void FossilRuntime::destroyEgg(const RemovedEgg& egg, bool destroyed)
     debris_.destroy(x,y,egg.cell,bonusMask_,[this] { return random_.fallback(); },[this] { return nextSceneOrder_++; },[&] {
         const auto target = bonusTarget();
         bonuses_.collectTo(egg,field_.grid,field_.config.width,target.first,target.second,nextSceneOrder_++);
+        sound("popbonus");
     });
+    if(egg.cell&0x100u) { sound("mama1"); }
     const auto type = egg.cell&255;
     if (type >= 1 && type <= 20) {
         for (unsigned piece = 0; piece < 4; ++piece) {
@@ -176,10 +200,9 @@ void FossilRuntime::destroyEgg(const RemovedEgg& egg, bool destroyed)
 }
 void FossilRuntime::resolveImpact(const EndlessImpact& impact)
 {
-    const auto next = [this] { return random_.fallback(); };
     const bool bomb = impact.type == 0 && impact.state == EggFlight::State::Detonated;
     if (bomb) {
-        tank_.react(100,dangerTicks_ != 0,next);
+        sound("explosion");reactTank(100);
         const auto explode = [&](EggCellPosition p, bool large) {
             const int x = 250-field_.config.width/2+p.column*33+(p.row%2 ? 16 : 0)+16;
             const int y = int(double(field_.grid.originY)+p.row*33)+16;
@@ -187,10 +210,20 @@ void FossilRuntime::resolveImpact(const EndlessImpact& impact)
             explosions_.back().update();
         };
         explode(impact.cell,true);
-        for (const auto p : impact.resolution.bombTargets) { explode(p,false); }
+        for (const auto p : impact.resolution.bombTargets) {
+            explode(p,false);sound("explosion");
+            const auto egg=std::find_if(impact.resolution.matched.begin(),impact.resolution.matched.end(),[&](const auto& value) {
+                return value.position.column==p.column&&value.position.row==p.row;
+            });
+            if(egg!=impact.resolution.matched.end()) { destroyEgg(*egg,true); }
+        }
+    }else {
+        if(impact.state==EggFlight::State::Attached&&impact.resolution.matched.size()>=3) {
+            sound("breakegg");sound("explosion");if(bonusMask_&14) { sound("scoremultiplier"); }
+        }
+        for(const auto& egg:impact.resolution.matched) { destroyEgg(egg,true); }
     }
-    for (const auto& egg : impact.resolution.matched) { destroyEgg(egg,true); }
-    if (!bomb && !impact.resolution.matched.empty()) { tank_.react(unsigned(impact.resolution.matched.size()),dangerTicks_ != 0,next); }
+    if (!bomb && !impact.resolution.matched.empty()) { reactTank(unsigned(impact.resolution.matched.size())); }
     for (const auto& egg : impact.resolution.detached) {
         falling_.emplace_back(egg,field_.grid,field_.config.width); falling_.back().sceneOrder = nextSceneOrder_++;
         removeDynamite(egg.position,false);
@@ -245,7 +278,7 @@ void FossilRuntime::sampleGrid()
     cachedBottom_ = int(int(double(grid.lastRow)*33.0-16.0)+double(grid.originY));
     if (cachedBottom_ <= 352) { dangerTicks_ = 0; }
     else {
-        if (dangerTicks_ == 0) { flash_ = true; flashTicks_ = 0; }
+        if (dangerTicks_ == 0) { flash_ = true; flashTicks_ = 0;grid.serializedTail[22]=1; }
         ++dangerTicks_;
     }
     if (++flashTicks_ > 25) { flashTicks_ = 0; flash_ = !flash_; }
@@ -264,6 +297,7 @@ void FossilRuntime::sampleGrid()
         }
         // 0x416F16 masks the baby/bonus bits before crushing effects.
         for (const auto& egg : crushed_) { destroyEgg({egg.position,egg.cell&255},false); }
+        if(!crushed_.empty()) { sound("breakegg"); }
         return;
     }
     // 0x4174C0 counts ordinary cells in the last eleven rows, trims the
@@ -298,7 +332,7 @@ void FossilRuntime::collectedFragment()
     scoring_.beginCollection();
     kroney_.setDuration(1000.f);
 }
-void FossilRuntime::updateEffects()
+unsigned FossilRuntime::updateEffects()
 {
     const auto rewards=debris_.update();
     if(rewards) { queue_.reward(); rewardsIssued_+=rewards; }
@@ -306,12 +340,14 @@ void FossilRuntime::updateEffects()
         list.erase(std::remove_if(list.begin(),list.end(),[](auto& item) { return !item.update(); }),list.end());
     };
     update(explosions_); update(shells_); update(fallingDynamites_);
+    return rewards;
 }
 void FossilRuntime::updateCollection()
 {
     // 0x40A410 tests the OLD alpha before changing it. The first hold tick
     // occurs one update after alpha reaches 255.
     if(collectionAlpha_==0) {
+        sound("chime");
         collectionTicks_=0;
         if(field_.config.part==3) { bonuses_.clearEffects();bonusMask_=0; }
     }
@@ -320,6 +356,7 @@ void FossilRuntime::updateCollection()
         collectionBonusAwarded_=true;rawFossilPoints_+=field_.config.part==3?200:100;
         scoring_.awardFragment(field_.config.part,bonusMask_);addScorePopups(nullptr,std::make_pair(250,270));
     }
+    if(collectionTicks_==50||collectionTicks_==90||collectionTicks_==130||collectionTicks_==200) { sound("inchypop"); }
     collectionAlpha_=std::min(255u,collectionAlpha_+5);
     if(cachedBottom_>-66) { field_.grid.originY-=2.f; }
     if(collectionTicks_==400) {
@@ -360,30 +397,43 @@ void FossilRuntime::updateGame(bool ending)
     if(paused_||gates_.countdown336>0||museumActive_||(!ending&&(museumRequested_||campaignComplete_))) { return; }
     validate(field_.grid);
     grindLoopDesired_=(bonusMask_&0x70u)||field_.config.width!=targetWidth_;
+    syncAudioLoops();
     // 0x40B420 uses the previous common-update mask and cached bottom here.
     if((bonusMask_&16)&&cachedBottom_>-43) {
         field_.grid.originY=float(double(field_.grid.originY)-(field_.grid.originY<0.f?0.05:0.1));
     }
     if(gates_.dialog340) { return; }
+    if(bombFlash_) {
+        const auto event=bombFlash_->update();
+        if(event.loadedType) { shots_.transformLoaded(*event.loadedType); }
+        if(!event.active) { bombFlash_.reset(); }
+        return;
+    }
     ++ticks_; impacts_.clear(); crushed_.clear();comboAnnouncements_.clear();
+    if(beforeCommonUpdate_) { beforeCommonUpdate_(); }
     const auto next=[this] { return random_.fallback(); };
     pointAwards_=bonuses_.updateActive(65); bonusMask_=bonuses_.mask();
     for(const auto& award:pointAwards_) {
+        sound("scoremultiplier");
         scoring_.awardPointBonus(award.type,award.multiplierMask);addScorePopups();
         const auto target=bonusTarget();
         debris_.pointBonus(target.first,target.second,next,[this] { return nextSceneOrder_++; },false);
     }
-    shots_.beginTick();
+    if(chargeSwap_.update()&&pendingSwap_) { shots_.load(*pendingSwap_);pendingSwap_.reset(); }
+    shots_.setChargeOffset(chargeSwap_.offset());shots_.beginTick();
     shots_.updateFeeder([this] { return nextCharge(); },phase_==Phase::GameOver||campaignComplete_,lost(),shots_.started());
+    if(shots_.feeder().alertSound()) { sound("alert"); }
     tank_.update(next);
     // Shared debris helpers include the birth update. Advance pre-existing
     // particles before projectile callbacks; FallingEgg has no birth update.
-    updateEffects();
+    const auto rewards=updateEffects();
     hatchMarks_.updateWithPeriod(field_.grid,field_.config.width,field_.hatchPeriodTicks,next);
     field_.dynamites.update(); sampleGrid();
     impacts_=shots_.updateFlights(field_.grid,field_.config.width,[&](StompedGrid& grid,const EggFlight& egg) {
+        sound("egglands");
         placeGeneratedEgg(grid,field_.dynamites,egg.landing(),egg.type(),egg.bonus(),next);
     },[this](const EndlessImpact& impact) { resolveImpact(impact); });
+    for(unsigned pending=rewards;pending;--pending) { sound("reward"); }
     ready_=updateGridEntrance(field_.grid,0,ready_);
     if(shots_.started()&&phase_!=Phase::GameOver&&!campaignComplete_) { ++gameTime_; }
     bonuses_.updateScene();
@@ -402,7 +452,12 @@ void FossilRuntime::updateGame(bool ending)
     else if(--titleDelay_>0) { titleAlpha_=std::min(255u,titleAlpha_+5); }
     else { titleDelay_=0; if(titleAlpha_) { --titleAlpha_; } }
     kroneyEvents_=kroney_.update(shots_.started(),lost()?1:0);
-    if(kroneyEvents_.elapsed) { motion_.timerElapsed(); }
+    if(kroneyEvents_.threeSecondWarning) { sound("whirleysiren"); }
+    if(kroneyEvents_.alarm==Kroney::Alarm::First) { sound("xwhirleyscoming1"); }
+    else if(kroneyEvents_.alarm==Kroney::Alarm::Second) { sound("xwhirleyscoming2"); }
+    else if(kroneyEvents_.alarm==Kroney::Alarm::Alternate) { sound("xtimesrunningout"); }
+    syncAudioLoops();
+    if(kroneyEvents_.elapsed) { motion_.timerElapsed();sound(field_.config.mode==FossilMode::Panic?"speedup":"footfall"); }
     if(phase_==Phase::GameOver) { gameOverAlpha_=std::min(255u,gameOverAlpha_+2); }
     else if(phase_==Phase::Crushing) {
         field_.grid.originY+=32.f;
@@ -414,7 +469,38 @@ void FossilRuntime::updateGame(bool ending)
     else if(collected_) { updateCollection(); }
     else {
         motion_.updatePlaying(field_,hatchMarks_,{std::uint8_t(fragmentStarted_),std::uint8_t(ready_),dangerTicks_,bonusMask_},next);
+        if(field_.grid.serializedTail[22]) { field_.grid.serializedTail[22]=0;sound("aooga"); }
         // 0x40A8D4: this separate alpha belongs only to the playing branch.
         promptAlpha_=fragmentStarted_ ? (promptAlpha_>3 ? promptAlpha_-3 : 0) : std::min(255u,promptAlpha_+3);
     }
+    syncAudioLoops();
+}
+void FossilRuntime::sound(const char* name) const
+{
+    if(audio_&&!audioSuspended_) { audio_->sound(name); }
+}
+void FossilRuntime::reactTank(unsigned count)
+{
+    tank_.react(count,dangerTicks_!=0,[this] { return random_.fallback(); });
+    if(tank_.pose()==Tank::Pose::Speaking) {
+        constexpr const char* names[]={"","fireinthehole","charge","kaboom","blastit"};sound(names[tank_.wordFrame()]);
+    }
+}
+void FossilRuntime::setAudio(AudioSink* audio)
+{
+    if(audio_!=audio) {
+        if(audio_) { audio_->loop(SoundLoop::Grind,false);audio_->loop(SoundLoop::TickTock,false); }
+        audio_=audio;publishedGrind_.reset();publishedTickTock_.reset();
+    }
+    syncAudioLoops();
+}
+void FossilRuntime::syncAudioLoops()
+{
+    if(!audio_) { return; }
+    const bool running=!audioSuspended_&&(audioResults_||(!paused_&&gates_.countdown336<=0&&!gates_.dialog340));
+    const auto publish=[&](SoundLoop kind,bool active,std::optional<bool>& previous) {
+        if(!previous||*previous!=active) { audio_->loop(kind,active);previous=active; }
+    };
+    publish(SoundLoop::Grind,running&&grindLoopDesired_,publishedGrind_);
+    publish(SoundLoop::TickTock,running&&kroney_.soundLoopDesired(),publishedTickTock_);
 }

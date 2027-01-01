@@ -25,7 +25,7 @@ private:
     CommonFieldView common_;
     FossilRoundConfig config_;
     FossilFragmentImages images_;
-    UiImage selected_,outline_,cleared_,buttons_;
+    UiImage selected_,outline_,cleared_,buttons_,bolt_;
     SdlUiFont font_;
     Properties properties_;
     bool museumHover_=false,museumPressed_=false;

@@ -35,6 +35,7 @@ FossilView::FossilView(SDL_Renderer* renderer,const ImageLoader& resources,const
       selected_(renderer,images_.selected),outline_(renderer,makeFossilFragmentOutline(images_.selected,
           {Uint8(config.outlineRgb>>16),Uint8(config.outlineRgb>>8),Uint8(config.outlineRgb),255})),
       cleared_(renderer,resources.load("images/cleared")),buttons_(renderer,resources.load("images/pausebuttons",false)),
+      bolt_(renderer,resources.load("images/bolt")),
       font_(renderer,BitmapFont::load(resources,"data/AnnounceFont.txt")),
       properties_(Properties::parse(resources.readText("properties/default.xml")))
 {
@@ -95,6 +96,13 @@ void FossilView::draw(FossilRuntime& runtime,int pointerX,int pointerY,
     }
     auto frame=makeCommonFieldFrame(runtime,config.width,250,runtime.lost(),runtime.gameOverAlpha());
     frame.genericScore=runtime.score();frame.scorePopups=&runtime.scorePopups();
+    frame.chargeSwap=runtime.activeChargeSwap();
+    frame.whiteBackground=runtime.bombFlash()&&runtime.bombFlash()->bomb();
+    frame.beforeMenuOverlap=[&](SdlUiGraphics& g) {
+        if(runtime.bombFlash()&&runtime.bombFlash()->visible()) {
+            const auto size=bolt_.bounds();bolt_.draw(g,255-size.w/2,350-size.h/2);
+        }
+    };
     frame.menuOverlapAfterClock=true;
     frame.hideTutorialGameOver=false;
     SDL_Point recoil{};
