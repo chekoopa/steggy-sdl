@@ -1,4 +1,5 @@
 #include "common_gameplay_effects.h"
+#include "stomped_score.h"
 
 std::pair<int,int> gameplayCellOrigin(const StompedGrid& grid,int width,EggCellPosition cell)
 {
@@ -7,6 +8,27 @@ std::pair<int,int> gameplayCellOrigin(const StompedGrid& grid,int width,EggCellP
 std::pair<int,int> gameplayCellCenter(const StompedGrid& grid,int width,EggCellPosition cell)
 {
     const auto xy=gameplayCellOrigin(grid,width,cell);return {xy.first+16,xy.second+16};
+}
+
+std::optional<std::pair<int,int>> gameplayScorePosition(const ScoreAward& award,const EggResolution* resolution,
+    const StompedGrid& grid,int width,std::pair<int,int> fallback)
+{
+    using Kind=ScoreAward::Kind;
+    if(award.kind==Kind::Baby) {
+        const auto xy=gameplayCellOrigin(grid,width,award.cell);
+        return std::pair<int,int>{xy.first+16,xy.second+6};
+    }
+    if(award.kind!=Kind::Match&&award.kind!=Kind::Bomb) { return fallback; }
+    if(!resolution) { return std::nullopt; }
+    std::int64_t x=0,y=0,count=0;
+    const auto collect=[&](EggCellPosition cell) {
+        const auto xy=gameplayCellOrigin(grid,width,cell);
+        x+=xy.first;y+=xy.second;++count;
+    };
+    if(award.kind==Kind::Bomb) { for(const auto cell:resolution->bombTargets) { collect(cell); } }
+    else { for(const auto& egg:resolution->matched) { collect(egg.position); } }
+    if(!count) { return std::nullopt; }
+    return std::pair<int,int>{int(x/count),int(y/count)};
 }
 
 void CommonGameplayEffects::destroy(int x,int y,std::uint32_t cell,unsigned mask,

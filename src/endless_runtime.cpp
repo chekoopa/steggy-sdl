@@ -181,28 +181,12 @@ void EndlessRuntime::resolveImpact(const EndlessImpact& impact)
 }
 void EndlessRuntime::addScorePopups(const EggResolution* resolution, std::optional<std::pair<int,int>> origin)
 {
-    const auto world = [&](EggCellPosition p) {
-        return gameplayCellOrigin(field_.grid,field_.width,p);
-    };
     for (const auto& award : scoring_.lastAwards()) {
-        using Kind = ScoreAward::Kind;
-        auto xy = origin.value_or(bonusTarget());
-        if (award.kind == Kind::Baby) {
-            xy = world(award.cell); xy.first += 16; xy.second += 6;
-        } else if (award.kind == Kind::Match || award.kind == Kind::Bomb) {
-            if (!resolution) { continue; }
-            std::int64_t x = 0, y = 0, count = 0;
-            const auto collect = [&](EggCellPosition p) {
-                const auto point = world(p); x += point.first; y += point.second; ++count;
-            };
-            if (award.kind == Kind::Bomb) { for (const auto p : resolution->bombTargets) { collect(p); } }
-            else { for (const auto& egg : resolution->matched) { collect(egg.position); } }
-            if (!count) { continue; }
-            xy = {int(x/count),int(y/count)};
-        }
+        const auto xy=gameplayScorePosition(award,resolution,field_.grid,field_.width,origin.value_or(bonusTarget()));
+        if(!xy) { continue; }
         const auto text = award.text();
         const auto size = scoreMeasure_ ? scoreMeasure_(text) : std::pair<int,int>{0,0};
-        scorePopups_.emplace_back(xy.first,xy.second,text,size.first,size.second);
+        scorePopups_.emplace_back(xy->first,xy->second,text,size.first,size.second);
     }
 }
 void EndlessRuntime::destroyAirborneEgg(int x, int y, unsigned type)

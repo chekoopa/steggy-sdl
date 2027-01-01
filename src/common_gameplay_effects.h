@@ -10,6 +10,12 @@
 std::pair<int,int> gameplayCellOrigin(const StompedGrid&,int width,EggCellPosition);
 std::pair<int,int> gameplayCellCenter(const StompedGrid&,int width,EggCellPosition);
 
+struct ScoreAward;
+// Match/bomb awards require nonempty resolver targets; other awards use
+// the caller's mode-specific fallback, except the baby cell offset.
+std::optional<std::pair<int,int>> gameplayScorePosition(const ScoreAward&,const EggResolution*,
+    const StompedGrid&,int width,std::pair<int,int> fallback);
+
 // Borrowed common gameplay state. Modes retain ownership and archive layout.
 struct CommonGameplayEffects {
     EggDebris& debris;

@@ -594,28 +594,14 @@ void StompedBoardPreview::updateFlights()
 void StompedBoardPreview::addScorePopups(bool updateImmediately)
 {
     if (tutorial_) { return; } // 0x40F0DE returns before native score/popup creation.
-    const auto world = [&](EggCellPosition p) {
-        return gameplayCellOrigin(grid_,boardWidth(),p);
-    };
     for (const auto& award : scoring_.lastAwards()) {
-        using Kind = ScoreAward::Kind;
-        int x = 250, y = 270;
-        if (award.kind == Kind::Point) { x += boardWidth()/2; y = 190; }
-        else if (award.kind == Kind::Baby) {
-            const auto xy = world(award.cell); x = xy.first+16; y = xy.second+6;
-        } else if (award.kind == Kind::Match || award.kind == Kind::Bomb) {
-            std::int64_t sumX = 0, sumY = 0;
-            std::size_t count = 0;
-            const auto accumulate = [&](EggCellPosition p) {
-                const auto xy = world(p); sumX += xy.first; sumY += xy.second; ++count;
-            };
-            if (award.kind == Kind::Bomb) { for (const auto p : resolution_.bombTargets) { accumulate(p); } }
-            else { for (const auto& egg : resolution_.matched) { accumulate(egg.position); } }
-            if (!count) { continue; }
-            x = int(sumX/std::int64_t(count)); y = int(sumY/std::int64_t(count));
-        }
+        using Kind=ScoreAward::Kind;
+        const auto fallback=award.kind==Kind::Point?std::pair<int,int>{250+boardWidth()/2,190}:
+            std::pair<int,int>{250,270};
+        const auto xy=gameplayScorePosition(award,&resolution_,grid_,boardWidth(),fallback);
+        if(!xy) { continue; }
         const auto text = award.text();
-        popups_.emplace_back(x,y,text,popupFont_.layout(text).width,popupFont_.height(),
+        popups_.emplace_back(xy->first,xy->second,text,popupFont_.layout(text).width,popupFont_.height(),
             progress_.clearing() || award.kind == Kind::Clear,roundNumber() == 1);
         if (updateImmediately && !popups_.back().update()) { popups_.pop_back(); }
     }
