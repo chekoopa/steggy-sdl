@@ -290,6 +290,42 @@ void fossilAudio(SDL_Renderer* renderer,const ImageLoader& resources) {
     host.setAudio(nullptr);
 }
 
+void tutorialAudioFocus(SDL_Renderer* renderer,const ImageLoader& resources) {
+    struct Recording : AudioSink {
+        std::array<bool,3> loops{};unsigned sounds=0,musicCount=0;
+        void sound(const char*) override { ++sounds; }
+        void loop(SoundLoop kind,bool active) override { loops.at(std::size_t(kind))=active; }
+        void music(MusicCue) override { ++musicCount; }
+        bool silent() const { return std::none_of(loops.begin(),loops.end(),[](bool v) { return v; }); }
+    };
+    for(int route=0;route<4;++route) {
+        Recording first,second;
+        TutorialHost host(renderer,7,resources,EggRandom(381,762));host.setAudio(&first);host.handleEvent(SDL_Event{},true);
+        for(unsigned i=0;i<2000&&!host.session().step();++i) { host.update(); }
+        for(int state=2;state<=3;++state) { expect(host.session().button(100),"Focus route Continue rejected");for(unsigned i=0;i<2000&&(!host.session().step()||host.session().step()->state!=state);++i) { host.update(); } }
+        expect(host.session().button(1000+route),"Focus route mode link rejected");
+        constexpr int entries[]={51,67,80,100};
+        for(unsigned i=0;i<2000&&(!host.session().step()||host.session().step()->state!=entries[route]);++i) { host.update(); }
+        expect(host.session().step()&&host.session().step()->state==entries[route],"Focus route failed to enter actual backend");
+        if(route==0) { auto& game=host.session().runtime();game.setGates({});game.editKroney().setDuration(4);for(unsigned i=0;i<49;++i) { game.update(); } }
+        if(route==2) { auto& game=host.session().fossil()->runtime();game.setGates({});game.editKroney().setDuration(4);for(unsigned i=0;i<49;++i) { game.update(); } }
+        const auto desired=first.loops;const auto time=host.session().activeTicks();
+        if(route==0||route==2) { expect(desired[std::size_t(SoundLoop::TickTock)],"Clock fixture did not produce an actual retained loop"); }
+        host.handleEvent(SDL_Event{},false);for(unsigned i=0;i<10;++i) { host.update(); }
+        expect(first.silent()&&host.session().activeTicks()==time,"Unfocused Tutorial leaked loops or advanced its backend");
+        host.setModalPaused(true);host.setModalPaused(false);
+        expect(first.silent(),"Closing modal while unfocused resumed loops");
+        host.handleEvent(SDL_Event{},true);expect(first.loops==desired,"Focus return lost the desired loop state");
+        host.setModalPaused(true);host.setAudio(&second);
+        expect(first.silent()&&second.silent(),"Replacing sink while modal leaked a loop");
+        for(unsigned i=0;i<10;++i) { host.update(); }
+        expect(host.session().activeTicks()==time,"Modal replacement advanced the backend");
+        const auto sounds=second.sounds;host.setModalPaused(false);
+        expect(second.loops==desired&&second.sounds==sounds,"Modal resume lost loops or replayed one-shot sounds");
+        host.setAudio(nullptr);expect(second.silent()&&first.musicCount==0&&second.musicCount==0,"Audio teardown leaked loops or changed Tutorial music");
+    }
+}
+
 int main(int argc,char** argv)
 {
     try {
@@ -300,6 +336,7 @@ int main(int argc,char** argv)
         std::unique_ptr<SDL_Renderer,decltype(&SDL_DestroyRenderer)> renderer(SDL_CreateSoftwareRenderer(surface.get()),SDL_DestroyRenderer);
         expect(bool(renderer),SDL_GetError()); ImageLoader resources(std::filesystem::u8path(argv[1]));
         const auto output=std::filesystem::u8path(argv[2]); std::filesystem::create_directories(output);
+        tutorialAudioFocus(renderer.get(),resources);
         fossilAudio(renderer.get(),resources);
         Route route(renderer.get(),resources,output); basics(route); stomped(route); fossil(route); timeTrial(route);
         std::cout<<"Main-menu Tutorial full 0 through 111 route passed with real SDL shots, danger/loss, Whirley, Mama Meter, Museum and return to Intro\n";

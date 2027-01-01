@@ -8,6 +8,7 @@
 #include "time_trial_view.h"
 #include "inchy_sidebar_view.h"
 #include <stdexcept>
+#include <array>
 
 namespace {
 bool contains(SDL_Rect bounds,int x,int y) { const SDL_Point p{x,y};return SDL_PointInRect(&p,&bounds)!=0; }
@@ -16,8 +17,17 @@ struct TutorialHost::Impl : Sexy::ButtonListener {
     struct GameAudio : AudioSink {
         AudioSink* target=nullptr;
         bool suspended=false;
+        std::array<bool,3> desired{};
         void sound(const char* name) override { if(target&&!suspended) { target->sound(name); } }
-        void loop(SoundLoop kind,bool active) override { if(target) { target->loop(kind,active); } }
+        void loop(SoundLoop kind,bool active) override {
+            desired.at(std::size_t(kind))=active;
+            if(target) { target->loop(kind,active&&!suspended); }
+        }
+        void suspend(bool value) {
+            if(suspended==value) { return; }
+            suspended=value;
+            for(unsigned i=0;i<desired.size();++i) { if(target) { target->loop(SoundLoop(i),desired[i]&&!suspended); } }
+        }
         void music(MusicCue) override {} // Tutorial leaves the existing app music alone.
     } gameAudio;
     SDL_Renderer* renderer;
@@ -46,6 +56,7 @@ struct TutorialHost::Impl : Sexy::ButtonListener {
         if(teaching->stomped()) { teaching->stomped()->setAudio(nullptr); }
         if(teaching->fossil()) { teaching->fossil()->runtime().setAudio(nullptr); }
         if(teaching->timeTrial()) { teaching->timeTrial()->setAudio(nullptr); }
+        for(unsigned i=0;i<gameAudio.desired.size();++i) { gameAudio.loop(SoundLoop(i),false); }
     }
     void bindAudio() {
         auto* sink=audio?&gameAudio:nullptr;
@@ -58,12 +69,8 @@ struct TutorialHost::Impl : Sexy::ButtonListener {
         case Backend::TimeTrial: teaching->timeTrial()->setAudio(sink);break;
         }
     }
-    void suspendAudio(bool value) {
-        gameAudio.suspended=value;
-        teaching->runtime().suspendAudio(value);
-        if(teaching->fossil()) { teaching->fossil()->runtime().suspendAudio(value); }
-    }
-    bool modal=false,inputActive=false,newGameRequest=false,exitRequest=false,optionsRequest=false;
+    void suspendAudio(bool value) { gameAudio.suspend(value); }
+    bool focused=true,modal=false,inputActive=false,newGameRequest=false,exitRequest=false,optionsRequest=false;
     Impl(SDL_Renderer* r,Uint32 id,const ImageLoader& source,EggRandom random,std::shared_ptr<ComboAnnouncements> sharedActor)
         : renderer(r),windowId(id),resources(source),actor(sharedActor ? sharedActor : std::make_shared<ComboAnnouncements>()),
           actorView(r,source),sidebar(r,source.load("images/sidebar")),buttons(r,source.load("images/sidebarbuttons",false)),
@@ -84,7 +91,6 @@ struct TutorialHost::Impl : Sexy::ButtonListener {
         },[this](EggRandom continued) {
             const auto config=initialFossilRound(FossilMode::Strategic);const auto images=loadFossilFragmentImages(resources,config);
             auto game=std::make_unique<FossilRuntime>(config,images.footprint,std::move(continued),true);
-            game->suspendAudio(gameAudio.suspended);
             return std::make_unique<FossilSession>(std::move(game),
                 [this](const FossilMuseumCollection& collection) { auto museum=std::make_unique<FossilMuseum>(renderer,windowId,resources,collection);museum->setAudio(audio ? &gameAudio : nullptr);return museum; },
                 [this](const FossilRoundConfig& round) { return loadFossilFragmentImages(resources,round).footprint; });
@@ -93,7 +99,6 @@ struct TutorialHost::Impl : Sexy::ButtonListener {
     }
     ~Impl() {
         detachAudio();
-        if(audio) { audio->loop(SoundLoop::Grind,false);audio->loop(SoundLoop::Rumble,false);audio->loop(SoundLoop::TickTock,false); }
     }
     bool pending() const { return newGameRequest || exitRequest || optionsRequest; }
     void ButtonDepress(int id) override {
@@ -122,11 +127,12 @@ struct TutorialHost::Impl : Sexy::ButtonListener {
                 contains(museum->leftBounds(),screenX,screenY) || contains(museum->rightBounds(),screenX,screenY))) { return 1; }
         }return 0;
     }
-    bool event(const SDL_Event& e,bool focused) {
+    bool event(const SDL_Event& e,bool active) {
+        focused=active;
         controls.setFocused(focused && !modal);
         if(!focused || modal) { cancelInput();return false; }
         inputActive=true;suspendAudio(false);
-        if(teaching->completed() || pending()) { return true; }
+        if(teaching->completed() || pending()) { suspendAudio(true);return true; }
         if(e.type==SDL_MOUSEMOTION && e.motion.windowID==windowId) { screenX=e.motion.x;screenY=e.motion.y; }
         else if((e.type==SDL_MOUSEBUTTONDOWN || e.type==SDL_MOUSEBUTTONUP) && e.button.windowID==windowId) { screenX=e.button.x;screenY=e.button.y; }
         if(overlay.handleEvent(e,!teaching->paused())) { return true; }
@@ -148,7 +154,7 @@ struct TutorialHost::Impl : Sexy::ButtonListener {
         return controls.cursorKind()!=0;
     }
     void update() {
-        if(modal || pending() || teaching->paused() || teaching->completed() || teaching->unsupportedEntry()) { return; }
+        if(!focused || modal || pending() || teaching->paused() || teaching->completed() || teaching->unsupportedEntry()) { return; }
         const int request=overlay.takeRequest();
         if(request>=0) {
             if(teaching->button(request) && audio) { audio->sound("click"); }
@@ -220,14 +226,9 @@ void TutorialHost::setAudio(AudioSink* audio) {
 }
 void TutorialHost::setModalPaused(bool value)
 {
-    impl_->modal=value;impl_->suspendAudio(value);
-    if(impl_->teaching->stomped() && !impl_->teaching->fossil() && !impl_->teaching->timeTrial()) {
-        impl_->teaching->stomped()->setModalPaused(value);
-    }
-    if(value) {
-        impl_->cancelInput();
-        if(impl_->audio) { impl_->audio->loop(SoundLoop::Grind,false);impl_->audio->loop(SoundLoop::Rumble,false);impl_->audio->loop(SoundLoop::TickTock,false); }
-    }
+    impl_->modal=value;
+    if(value) { impl_->cancelInput(); }
+    else { impl_->suspendAudio(!impl_->focused||impl_->pending()); }
 }
 bool TutorialHost::modalPaused() const { return impl_->modal; }
 TutorialSession& TutorialHost::session() { return *impl_->teaching; }
