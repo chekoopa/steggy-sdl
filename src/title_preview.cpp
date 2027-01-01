@@ -745,8 +745,9 @@ void TitlePreview::update()
     }
     if (board_) {
         const bool endedTick = !board_->paused() && board_->pressure().phase() == StompedPressure::Phase::GameOver;
-        board_->update();
+        // Native common 406AA0 updates Inchy before the field/scene callbacks.
         if (endedTick && !scoreChecked_ && gameOverTicks_ == 124 && audio_) { audio_->sound("inchypop"); }
+        board_->update();
         if (endScreen_ && !board_->paused()) { endScreen_->update(); }
         if (endedTick && !scoreChecked_ && ++gameOverTicks_ >= 350) {
             scoreChecked_ = true;

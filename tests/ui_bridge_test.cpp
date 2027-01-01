@@ -2959,6 +2959,12 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
         output.write(reinterpret_cast<const char*>(bytes.data()),std::streamsize(bytes.size()));
         expect(bool(output),"Could not write the native Game Over fixture");
     }
+    {
+        // Controlled same-tick scene expiry at the imported Inchy pop boundary.
+        auto boundary=importedLoss;boundary.game.words[308]=226;
+        boundary.scene={native_fixture::scene(7,220,651)};boundary.scene[0].fields.words[24]=0;
+        writeNewNativeStomped(newGameLossDirectory.path/"pop-reward.sav",boundary);
+    }
     importedLoss.game.words[306] = 1; importedLoss.game.words[308] = 0;
     importedLoss.flights = {native_fixture::flight(3,0,250,550,0,-1)};
     importedLoss.scene = {native_fixture::scene(9,220,200)};
@@ -2995,7 +3001,15 @@ void originalTitleCapture(const std::filesystem::path& data, const std::filesyst
     {
         RecordedAudio speech;
         TitlePreview over(renderer.get(),7,newGameLossResources,"properties/default.xml"); over.setAudio(&speech);
-        over.loadNativeSave("over226.sav");
+        over.loadNativeSave("pop-reward.sav");speech.sounds.clear();
+        expect(over.board()->debris().hatchlings.size()==1,"Pop/reward fixture lost its staged native hatchling");
+        over.handleEvent(key(SDLK_ESCAPE),true);over.update();
+        expect(speech.sounds.empty()&&over.gameOverPose().body==1,"Pause advanced the pop/reward boundary");
+        over.handleEvent(key(SDLK_ESCAPE),true);over.update();
+        expect(speech.sounds==std::vector<std::string>{"inchypop","reward"}&&over.gameOverPose().body==0,
+            "Stomped Inchy pop did not precede same-tick scene reward");
+        over.update();expect(speech.sounds.size()==2,"Pop/reward boundary repeated its sounds");
+        speech.sounds.clear();over.loadNativeSave("over226.sav");
         expect(over.gameOverPose().body == 1,"Imported Inchy pop clock was reset");
         over.update();
         expect(over.gameOverPose().body == 0 && std::count(speech.sounds.begin(),speech.sounds.end(),"inchypop") == 1,
