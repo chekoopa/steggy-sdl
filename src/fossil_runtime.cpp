@@ -187,25 +187,14 @@ void FossilRuntime::resolveImpact(const EndlessImpact& impact)
     const bool bomb = impact.type == 0 && impact.state == EggFlight::State::Detonated;
     if (bomb) {
         sound("explosion");reactTank(100);
-        const auto explode = [&](EggCellPosition p, bool large) {
-            const int x = 250-field_.config.width/2+p.column*33+(p.row%2 ? 16 : 0)+16;
-            const int y = int(double(field_.grid.originY)+p.row*33)+16;
-            explosions_.emplace_back(x,y,large); explosions_.back().drawOrder = nextSceneOrder_++;
-            explosions_.back().update();
-        };
-        explode(impact.cell,true);
-        for (const auto p : impact.resolution.bombTargets) {
-            explode(p,false);sound("explosion");
-            const auto egg=std::find_if(impact.resolution.matched.begin(),impact.resolution.matched.end(),[&](const auto& value) {
-                return value.position.column==p.column&&value.position.row==p.row;
-            });
-            if(egg!=impact.resolution.matched.end()) { destroyEgg(*egg,true); }
-        }
+        CommonGameplayEffects{debris_,shells_,explosions_,fallingDynamites_,nextSceneOrder_}.resolveDestruction(impact.cell,impact.resolution,field_.grid,field_.config.width,
+            [this](const char* name) { sound(name); },[this](const RemovedEgg& egg) { destroyEgg(egg,true); });
     }else {
         if(impact.state==EggFlight::State::Attached&&impact.resolution.matched.size()>=3) {
             sound("breakegg");sound("explosion");if(bonusMask_&14) { sound("scoremultiplier"); }
         }
-        for(const auto& egg:impact.resolution.matched) { destroyEgg(egg,true); }
+        CommonGameplayEffects{debris_,shells_,explosions_,fallingDynamites_,nextSceneOrder_}.resolveDestruction({},impact.resolution,field_.grid,field_.config.width,
+            [this](const char* name) { sound(name); },[this](const RemovedEgg& egg) { destroyEgg(egg,true); });
     }
     if (!bomb && !impact.resolution.matched.empty()) { reactTank(unsigned(impact.resolution.matched.size())); }
     for (const auto& egg : impact.resolution.detached) {

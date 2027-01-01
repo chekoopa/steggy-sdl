@@ -105,26 +105,13 @@ void TimeTrialRuntime::resolveImpact(const EndlessImpact& impact)
     const bool bomb = impact.type == 0 && impact.state == EggFlight::State::Detonated;
     if (bomb) {
         sound("explosion");reactTank(100);
-        const auto explode = [&](EggCellPosition p, bool large) {
-            const int x = 250-field_.width/2+p.column*33+(p.row%2 ? 16 : 0)+16;
-            const int y = int(double(field_.grid.originY)+p.row*33)+16;
-            explosions_.emplace_back(x,y,large); explosions_.back().drawOrder = nextSceneOrder_++;
-            explosions_.back().update();
-        };
-        explode(impact.cell,true);
-        for (const auto p : impact.resolution.bombTargets) {
-            // 0x417020: each occupied target's flash and explosion sound
-            // precede its own 0x415A20 debris/baby callback.
-            explode(p,false);sound("explosion");
-            const auto egg=std::find_if(impact.resolution.matched.begin(),impact.resolution.matched.end(),[&](const auto& item) {
-                return item.position.column==p.column&&item.position.row==p.row;
-            });
-            if(egg!=impact.resolution.matched.end()) { destroyEgg(*egg,true); }
-        }
+        CommonGameplayEffects{debris_,shells_,explosions_,fallingDynamites_,nextSceneOrder_}.resolveDestruction(impact.cell,impact.resolution,field_.grid,field_.width,
+            [this](const char* name) { sound(name); },[this](const RemovedEgg& egg) { destroyEgg(egg,true); });
     } else if(impact.state==EggFlight::State::Attached) {
         if(impact.resolution.matched.size()>=3) { sound("breakegg");sound("explosion"); }
     }
-    if(!bomb) { for (const auto& egg : impact.resolution.matched) { destroyEgg(egg,true); } }
+    if(!bomb) { CommonGameplayEffects{debris_,shells_,explosions_,fallingDynamites_,nextSceneOrder_}.resolveDestruction({},impact.resolution,field_.grid,field_.width,
+            [this](const char* name) { sound(name); },[this](const RemovedEgg& egg) { destroyEgg(egg,true); }); }
     if (!bomb && !impact.resolution.matched.empty()) { reactTank(unsigned(impact.resolution.matched.size())); }
     for (const auto& egg : impact.resolution.detached) {
         falling_.emplace_back(egg,field_.grid,field_.width); falling_.back().sceneOrder = nextSceneOrder_++;

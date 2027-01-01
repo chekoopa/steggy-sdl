@@ -632,29 +632,9 @@ void StompedBoardPreview::removeDynamite(EggCellPosition cell, bool destroyed)
 
 void StompedBoardPreview::addDestructionEffects(std::optional<EggCellPosition> bombImpact)
 {
-    const auto center = [&](EggCellPosition p) {
-        return std::pair<int,int>{250-boardWidth()/2+p.column*33+(p.row%2 ? 16 : 0)+16,
-            int(double(grid_.originY)+p.row*33)+16};
-    };
-    const auto explode = [&](EggCellPosition p, bool large) {
-        const auto xy = center(p);
-        explosions_.emplace_back(xy.first,xy.second,large);
-        explosions_.back().drawOrder = nextSceneOrder_++;
-        explosions_.back().update(); // Scene effects created by the projectile update run this same tick.
-    };
-    if (bombImpact) {
-        explode(*bombImpact,true);
-        for (const auto p : resolution_.bombTargets) {
-            // 0x417020 emits each target flash/sound before its own debris.
-            explode(p,false);playSound("explosion");
-            const auto egg=std::find_if(resolution_.matched.begin(),resolution_.matched.end(),[&](const auto& item) {
-                return item.position.column==p.column&&item.position.row==p.row;
-            });
-            if(egg!=resolution_.matched.end()) { addEggEffects(egg->position,egg->cell,true); }
-        }
-        return;
-    }
-    for (const auto& egg : resolution_.matched) { addEggEffects(egg.position,egg.cell,true); }
+    CommonGameplayEffects{debris_,shells_,explosions_,fallingDynamites_,nextSceneOrder_}.resolveDestruction(bombImpact,resolution_,grid_,boardWidth(),
+        [this](const char* name) { playSound(name); },
+        [this](const RemovedEgg& egg) { addEggEffects(egg.position,egg.cell,true); });
 }
 
 void StompedBoardPreview::addEggEffects(EggCellPosition cell, std::uint32_t word, bool destroyed)

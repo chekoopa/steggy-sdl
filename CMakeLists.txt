@@ -91,7 +91,7 @@ target_link_libraries(egg_queue PUBLIC stomped_catalog)
 
 add_library(grid_objects STATIC src/grid_objects.cpp)
 add_library(common_gameplay_effects STATIC src/common_gameplay_effects.cpp)
-target_link_libraries(common_gameplay_effects PUBLIC egg_effects grid_objects)
+target_link_libraries(common_gameplay_effects PUBLIC egg_effects grid_objects egg_resolution)
 target_link_libraries(grid_objects PUBLIC egg_queue)
 
 add_library(egg_feeder STATIC src/egg_feeder.cpp)

@@ -32,3 +32,27 @@ void CommonGameplayEffects::updateAnimations()
 {
     advanceGameplayEffects(explosions);advanceGameplayEffects(shells);advanceGameplayEffects(dynamites);
 }
+
+void CommonGameplayEffects::resolveDestruction(std::optional<EggCellPosition> impact,const EggResolution& resolution,
+    const StompedGrid& grid,int width,const Sound& sound,
+    const std::function<void(const RemovedEgg&)>& destroyTarget)
+{
+    if(!impact) {
+        for(const auto& egg:resolution.matched) { destroyTarget(egg); }
+        return;
+    }
+    const auto explode=[&](EggCellPosition cell,bool large) {
+        const int x=250-width/2+cell.column*33+(cell.row%2?16:0)+16;
+        const int y=int(double(grid.originY)+cell.row*33)+16;
+        explosions.emplace_back(x,y,large);explosions.back().drawOrder=nextOrder++;
+        explosions.back().update();
+    };
+    explode(*impact,true);
+    for(const auto cell:resolution.bombTargets) {
+        explode(cell,false);if(sound) { sound("explosion"); }
+        const auto egg=std::find_if(resolution.matched.begin(),resolution.matched.end(),[&](const auto& value) {
+            return value.position.column==cell.column&&value.position.row==cell.row;
+        });
+        if(egg!=resolution.matched.end()) { destroyTarget(*egg); }
+    }
+}
